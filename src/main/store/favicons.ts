@@ -73,7 +73,7 @@ export class Favicons {
     return this.get(`https://${hostname}${page.path}`, now) ?? (alias ? this.get(`https://${alias}${page.path}`, now) : null);
   }
 
-  put(url: string, data: Uint8Array, iconUrl = '', now = Date.now()): void {
+  put(url: string, data: Uint8Array, iconUrl = '', now = Date.now(), options?: { originOnly?: boolean }): void {
     const page = faviconPage(url);
     if (!page || !data.length || data.length > FAVICON_MAX_BYTES) return;
     const hash = createHash('sha256').update(data).digest('hex');
@@ -82,14 +82,19 @@ export class Favicons {
       this.store.prepare('DELETE FROM favicon_pages WHERE updated<=?').run(cutoff);
       this.store.prepare('DELETE FROM favicons WHERE updated<=?').run(cutoff);
       this.store.prepare('INSERT INTO favicon_blobs VALUES(?,?,?) ON CONFLICT(hash) DO UPDATE SET updated=excluded.updated').run(hash, data, now);
-      this.store.prepare(`
-        INSERT INTO favicon_pages VALUES(?,?,?,?,?,?)
-        ON CONFLICT(url) DO UPDATE SET icon_url=excluded.icon_url,hash=excluded.hash,updated=excluded.updated
-      `).run(page.url, page.origin, page.path, iconUrl, hash, now);
-      this.store.prepare(`
-        INSERT INTO favicons VALUES(?,?,?)
-        ON CONFLICT(origin) DO UPDATE SET hash=excluded.hash,updated=excluded.updated WHERE ?
-      `).run(page.origin, hash, now, page.path === '/' ? 1 : 0);
+      if (!options?.originOnly) {
+        this.store.prepare(`
+          INSERT INTO favicon_pages VALUES(?,?,?,?,?,?)
+          ON CONFLICT(url) DO UPDATE SET icon_url=excluded.icon_url,hash=excluded.hash,updated=excluded.updated
+        `).run(page.url, page.origin, page.path, iconUrl, hash, now);
+      }
+      const rootFallback = iconUrl === '' || iconUrl === `${page.origin}/favicon.ico`;
+      if (options?.originOnly || page.path === '/' || rootFallback) {
+        this.store.prepare(`
+          INSERT INTO favicons VALUES(?,?,?)
+          ON CONFLICT(origin) DO UPDATE SET hash=excluded.hash,updated=excluded.updated WHERE ?
+        `).run(page.origin, hash, now, options?.originOnly || page.path === '/' ? 1 : 0);
+      }
       this.store.db.exec(DELETE_ORPHANS);
       this.store.prepare(`
         DELETE FROM favicon_blobs WHERE hash IN (

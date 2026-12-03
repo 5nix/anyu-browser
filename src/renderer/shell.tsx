@@ -48,7 +48,7 @@ type TabDrag = {
   node: HTMLElement;
   tabs: TabState[];
 };
-type TabSettle = { drag: TabDrag; releaseRect: DOMRect | null };
+type TabSettle = { drag: TabDrag; releaseRects: Map<HTMLElement, DOMRect> | null };
 type PendingMove = { order: TabState[]; previous: TabState[] };
 
 function sameSlots(a: TabState[], b: TabState[]) {
@@ -96,7 +96,8 @@ function Tabs({ state }: { state: ShellState }) {
     }
 
     const moved = commit && d.destination !== d.from;
-    setSettle({ drag: d, releaseRect: moved ? d.node.getBoundingClientRect() : null });
+    const releaseRects = moved ? new Map(d.nodes.map(node => [node, node.getBoundingClientRect()] as const)) : null;
+    setSettle({ drag: d, releaseRects });
     if (moved) {
       const order = [...d.tabs];
       order.splice(d.destination, 0, order.splice(d.from, 1)[0]);
@@ -127,9 +128,10 @@ function Tabs({ state }: { state: ShellState }) {
     }));
     const source = slots[d.from];
     const shift = d.position - d.start + nextScroll - d.initialScroll;
-    const center = source.start + source.size / 2 + shift;
     const candidates = slots.filter(slot => d.tabs[slot.i].pinned === d.tabs[d.from].pinned);
     const first = candidates[0], last = candidates[candidates.length - 1];
+    const offset = Math.max(first.start - source.start, Math.min(last.start + last.size - source.size - source.start, shift));
+    const center = source.start + source.size / 2 + offset;
 
     // Start at the source and only cross slots in the direction the tab has moved.
     d.destination = d.from;
@@ -141,7 +143,6 @@ function Tabs({ state }: { state: ShellState }) {
         break;
       }
     }
-    const offset = Math.max(first.start - source.start, Math.min(last.start + last.size - source.size - source.start, shift));
     const span = source.size + d.gap;
     if (nextScroll !== currentScroll) {
       if (d.horizontal) el.scrollLeft = nextScroll;
@@ -219,17 +220,23 @@ function Tabs({ state }: { state: ShellState }) {
 
   useLayoutEffect(() => {
     if (!settle) return;
-    const { drag: { nodes, node, horizontal }, releaseRect } = settle;
+    const { drag: { nodes, node, horizontal }, releaseRects } = settle;
     const clear = () => setSettle(current => current === settle ? null : current);
-    if (releaseRect) {
-      // The reordered DOM now occupies the destination slots. Invert just the dragged tab.
+    if (releaseRects) {
+      // The reordered DOM now occupies the destination slots. Invert every tab that still needs to glide.
       nodes.forEach(tab => { tab.style.transition = 'none'; tab.style.transform = ''; });
-      const targetRect = node.getBoundingClientRect();
-      const delta = horizontal ? releaseRect.left - targetRect.left : releaseRect.top - targetRect.top;
-      if (Math.abs(delta) > 0.5) {
-        node.style.transform = translate(horizontal, delta);
-        void node.getBoundingClientRect();
+      let inverted = false;
+      for (const tab of nodes) {
+        const before = releaseRects.get(tab);
+        if (!before) continue;
+        const after = tab.getBoundingClientRect();
+        const delta = horizontal ? before.left - after.left : before.top - after.top;
+        if (Math.abs(delta) > 0.5) {
+          tab.style.transform = translate(horizontal, delta);
+          inverted = true;
+        }
       }
+      if (inverted) void node.getBoundingClientRect();
       nodes.forEach(tab => { tab.style.transition = ''; });
     } else {
       // Flush the settling class before clearing the drag transforms.

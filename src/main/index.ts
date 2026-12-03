@@ -646,9 +646,8 @@ async function start(): Promise<void> {
       const notReady = (): MonitorUrlTestResult => ({ ok: false, reason: 'not-ready', message: t('set.nodes.monitorNotReady') });
       if (!ready()) return notReady();
       try {
-        const session = await probeSession(ports);
-        if (!ready()) return notReady();
-        const trace = await fetchText(session, url.href);
+        // Use the browser session so interactive checks obey the browser listener's gate and private-network rules.
+        const trace = await fetchText(browserSession(), url.href);
         if (!ready()) return notReady();
         const { ip, country } = parseTrace(trace);
         if (!isIP(ip) || !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'not-trace', message: t('set.nodes.monitorNotTrace') };

@@ -55,7 +55,13 @@ function isAuthPage(url: string): boolean {
 }
 
 export function mayAttributeRedirect(from: string, to: string): boolean {
-  return webIconUrl(to) && faviconOrigin(to) === faviconOrigin(from) && !isAuthPage(to);
+  if (!webIconUrl(to) || isAuthPage(to)) return false;
+  const a = URL.parse(from), b = URL.parse(to);
+  if (!a || !b) return false;
+  if (a.origin === b.origin) return true;
+  if (a.port || b.port) return false;
+  const sameOrWww = b.hostname === a.hostname || b.hostname === `www.${a.hostname}` || a.hostname === `www.${b.hostname}`;
+  return sameOrWww && (b.protocol === a.protocol || (a.protocol === 'http:' && b.protocol === 'https:'));
 }
 
 type IconLink = { url: string; rel?: string; type?: string; sizes?: string };
@@ -216,10 +222,10 @@ export class FaviconFetcher extends EventEmitter<{ stored: [] }> {
       const code = `(${shortcutHeadLinks.toString()})(${JSON.stringify(html)}, ${JSON.stringify(response.url)}, ${readIconLinks.toString()})`;
       links = await chrome.executeJavaScript(code).catch(() => []);
     }
-    await this.resolve(page, response?.url ?? page, links, chrome, signal, () => !this.cache.hasPage(page), true);
+    await this.resolve(page, response?.url ?? page, links, chrome, signal, () => !this.cache.hasPage(page), true, true);
   }
 
-  private async resolve(page: string, documentUrl: string, links: IconLink[], chrome: WebContents, signal: AbortSignal, current: () => boolean, cache: boolean): Promise<string | null> {
+  private async resolve(page: string, documentUrl: string, links: IconLink[], chrome: WebContents, signal: AbortSignal, current: () => boolean, cache: boolean, shortcutDiscovery = false): Promise<string | null> {
     const active = () => !signal.aborted && this.canBrowse() && !chrome.isDestroyed() && current();
     const fallback = `${new URL(documentUrl).origin}/favicon.ico`;
     const sorted = links.sort((a, b) => iconScore(b) - iconScore(a));
@@ -240,7 +246,8 @@ export class FaviconFetcher extends EventEmitter<{ stored: [] }> {
       if (!active()) return null;
       if (data?.length) {
         if (cache) {
-          this.cache.put(page, data, inline ? 'data:' : url);
+          const originOnly = shortcutDiscovery && url === fallback && !links.some(link => link.url === fallback);
+          this.cache.put(page, data, inline ? 'data:' : url, Date.now(), originOnly ? { originOnly: true } : undefined);
           this.emit('stored');
         }
         return PNG_PREFIX + data.toString('base64');

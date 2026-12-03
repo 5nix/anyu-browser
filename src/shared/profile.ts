@@ -206,7 +206,8 @@ function monitorUrlsValue(v: unknown): string[] {
   for (const entry of v) {
     if (typeof entry !== 'string') fail('monitorUrls', 'profileInvalid');
     const url = entry.trim();
-    if (!url || url.length > 2048 || !URL.canParse(url) || new URL(url).protocol !== 'https:') fail('monitorUrls', 'profileInvalid');
+    const parsed = URL.parse(url);
+    if (!url || url.length > 2048 || !parsed || parsed.protocol !== 'https:' || parsed.username || parsed.password) fail('monitorUrls', 'profileInvalid');
     if (!out.includes(url)) out.push(url);
   }
   return out;

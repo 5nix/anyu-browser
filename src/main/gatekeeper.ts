@@ -200,29 +200,49 @@ export class Gatekeeper extends EventEmitter {
     return { nodes: rows, selected: proxy.selected };
   }
 
-  delays = (sourceId?: string) => this.serial(async () => {
-    const profile = this.o.profile();
-    const source = profile.proxy.sources.find(source => source.id === sourceId);
-    // Subscription nodes are not loaded into the core in external mode.
-    if (sourceId !== undefined && (!source || profile.connectionMode === 'external')) return;
-    const names = source
-      ? source.nodes.map(node => coreNodeName(source.id, String(node.name)))
-      : (await this.proxies()).map(node => String(node.name));
-    const results = source
-      ? await this.controller.nodeDelays(names, HEALTH_URL)
+  delays = async (sourceId?: string) => {
+    const snapshot = await this.serial(async () => {
+      if (!this.core.running) return null;
+      const profile = this.o.profile();
+      const source = profile.proxy.sources.find(item => item.id === sourceId);
+      // Subscription nodes are not loaded into the core in external mode.
+      if (sourceId !== undefined && (!source || profile.connectionMode === 'external')) return null;
+      const names = source
+        ? source.nodes.map(node => coreNodeName(source.id, String(node.name)))
+        : (await this.proxies()).map(node => String(node.name));
+      return { source: source ? source.id : null, names, generation: this.facts.generation };
+    });
+    if (!snapshot || snapshot.names.length === 0) return;
+    // Probe outside the serial queue so large groups never delay pause() or reverify() closing the gate.
+    const results = snapshot.source !== null
+      ? await this.controller.nodeDelays(snapshot.names, HEALTH_URL)
       : await this.controller.delays(HEALTH_URL);
-    for (const name of names) {
-      const ms = results[name];
-      const outcome: DelayOutcome = typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? { status: 'measured', ms } : { status: 'timeout' };
-      this.delayOutcomes.set(name, outcome);
-      if (outcome.status === 'timeout') this.countries.delete(name);
-    }
-    const selected = this.selectedName();
-    // A latency timeout alone never closes the gate in external mode: the exit probe is the
-    // authority there, and a stale timeout must not stick (see boot()).
-    if (selected && (!source || names.includes(selected)) && profile.connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'node-changed', hasNode: false });
-    else this.emit('change', this.view);
-  });
+    await this.serial(async () => {
+      if (!this.core.running) return;
+      const profile = this.o.profile();
+      const currentSource = snapshot.source !== null ? profile.proxy.sources.find(item => item.id === snapshot.source) : undefined;
+      if (snapshot.source !== null && (!currentSource || profile.connectionMode === 'external')) return;
+      const activeNames = new Set(
+        currentSource
+          ? currentSource.nodes.map(node => coreNodeName(currentSource.id, String(node.name)))
+          : sourceProxies(profile.proxy).map(node => String(node.name)),
+      );
+      if (profile.connectionMode === 'external') activeNames.add(EXTERNAL_NODE_NAME);
+      const tested = snapshot.names.filter(name => activeNames.has(name));
+      if (tested.length === 0) return;
+      for (const name of tested) {
+        const ms = results[name];
+        const outcome: DelayOutcome = typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? { status: 'measured', ms } : { status: 'timeout' };
+        this.delayOutcomes.set(name, outcome);
+        if (outcome.status === 'timeout') this.countries.delete(name);
+      }
+      const selected = this.selectedName();
+      // A latency timeout alone never closes the gate in external mode: the exit probe is the
+      // authority there, and a stale timeout must not stick (see boot()).
+      if (selected && snapshot.generation === this.facts.generation && (!currentSource || tested.includes(selected)) && profile.connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'node-changed', hasNode: false });
+      else this.emit('change', this.view);
+    });
+  };
 
   private validateSubscription(url: string, via: SubscriptionVia): void {
     if (typeof url !== 'string' || url.length > 2048 || !URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol) || (via !== 'direct' && via !== 'proxy')) throw new Error(t('core.subscriptionUrl'));

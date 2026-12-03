@@ -1,7 +1,8 @@
 import { ACCENTS, type Accent } from '../../shared/appearance.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Permission, CheckItem, PanelData, SearchEngine, SettingsSection, ShellState, UpdateError } from '../../shared/ipc.ts';
+import type { Permission, CheckItem, MonitorUrlTestResult, PanelData, SearchEngine, SettingsSection, ShellState, UpdateError } from '../../shared/ipc.ts';
 import { MAX_MONITOR_URLS, type Profile, type SubscriptionVia } from '../../shared/profile.ts';
+import { availableMonitorPresets, DEFAULT_TRACE_URL, monitorHttpsUrl, monitorTraceSuggestion, TRACE_PATH } from '../../shared/monitor-urls.ts';
 import { DEFAULT_PROFILE_ID, MAX_PROFILE_NAME_LENGTH } from '../../shared/profiles.ts';
 import { t, setLocale, type LocalePreference } from '../../shared/i18n/index.ts';
 import { SEARCH_PRESETS, isSearchEngine, subscriptionFetchBlock } from '../../shared/url.ts';
@@ -72,6 +73,64 @@ function OverviewSection({ active, state, data, act, confirm, checks, runChecks,
   </section>;
 }
 
+function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props['act']; busy: Props['busy'] }) {
+  const savedKey = JSON.stringify(savedUrls);
+  const [monitors, setMonitors] = useState(() => savedUrls.length ? savedUrls : ['']);
+  const [results, setResults] = useState(() => new Map<string, MonitorUrlTestResult>());
+  useEffect(() => { setMonitors(savedUrls.length ? savedUrls : ['']); }, [savedKey]);
+
+  const edit = (index: number, value: string) => setMonitors(prev => prev.map((url, i) => i === index ? value : url));
+  const addPreset = (url: string) => setMonitors(prev => {
+    const blank = prev.findIndex(value => !value.trim());
+    if (blank >= 0) return prev.map((value, i) => i === blank ? url : value);
+    return prev.length < MAX_MONITOR_URLS ? [...prev, url] : prev;
+  });
+  const save = () => act(async () => {
+    const urls = [...new Set(monitors.map(url => url.trim()).filter(Boolean))];
+    const updated = await cave.updateProfile({ monitorUrls: urls });
+    setMonitors(updated.profile.monitorUrls.length ? updated.profile.monitorUrls : ['']);
+  }, 'connection');
+  const presets = availableMonitorPresets(monitors);
+  const saving = busy.has('connection');
+
+  return <div class="source-editor monitor-editor">
+    <div class="editor-head"><div class="label conn-label"><b>{t('set.nodes.monitorUrl')}</b><small id="monitor-url-hint">{t('set.nodes.monitorUrlHint')}</small></div></div>
+    {monitors.map((url, i) => {
+      const value = url.trim();
+      const parsed = monitorHttpsUrl(value);
+      const suggestion = monitorTraceSuggestion(value);
+      const result = results.get(value);
+      const key = `monitor:${value}`;
+      const testing = busy.has(key);
+      return <div class="monitor-entry" key={i}>
+        <div class="monitor-row">
+          <input id={i === 0 ? 'monitor-url' : undefined} aria-label={t('set.nodes.monitorUrl')} aria-describedby="monitor-url-hint" type="url" autoComplete="off" value={url} disabled={saving} onInput={e => edit(i, e.currentTarget.value)} placeholder={DEFAULT_TRACE_URL} spellcheck={false} />
+          <button class="btn" disabled={!parsed || testing || saving} onClick={() => act(async () => {
+            const outcome = await cave.testMonitorUrl(value);
+            setResults(prev => new Map(prev).set(value, outcome));
+          }, key)}>{t(testing ? 'set.nodes.monitorTesting' : 'set.nodes.monitorTest')}</button>
+          <button class="icon-btn sm" aria-label={t('set.nodes.close')} disabled={saving} onClick={() => setMonitors(prev => prev.length > 1 ? prev.filter((_, j) => j !== i) : [''])}><Icon name="x" /></button>
+        </div>
+        {value && (parsed?.pathname !== TRACE_PATH) && <div class="monitor-guidance">
+          <small>{t(parsed || suggestion ? 'set.nodes.monitorPathWarning' : 'set.nodes.monitorInvalid')}</small>
+          {suggestion && <button class="btn link" disabled={saving} onClick={() => edit(i, suggestion)}>{t('set.nodes.monitorComplete')}</button>}
+        </div>}
+        <div role="status" class={result?.ok ? 'monitor-success' : 'monitor-warning'}>
+          {result && !testing && (result.ok ? t('set.nodes.monitorTestPassed', { ip: result.ip, country: result.country }) : result.message)}
+        </div>
+      </div>;
+    })}
+    {presets.length > 0 && <div class="monitor-presets">
+      <small>{t('set.nodes.monitorPresets')}</small>
+      {presets.map(({ host, url }) => <button key={url} class="btn" disabled={saving || monitors.filter(value => value.trim()).length >= MAX_MONITOR_URLS} onClick={() => addPreset(url)}><Icon name="plus" />{host}</button>)}
+    </div>}
+    <div class="editor-actions">
+      <button class="btn" disabled={saving || monitors.length >= MAX_MONITOR_URLS} onClick={() => setMonitors(prev => [...prev, ''])}><Icon name="plus" />{t('set.nodes.monitorAdd')}</button>
+      <button id="save-monitor" class="btn primary" disabled={saving} onClick={save}>{t('set.nodes.saveMonitor')}</button>
+    </div>
+  </div>;
+}
+
 // Source cards and rows are derived from the same state sent by the main process.
 function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const [editor, setEditor] = useState(false), [subUrl, setSubUrl] = useState(''), [subVia, setSubVia] = useState<SubscriptionVia>('direct');
@@ -82,14 +141,19 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const mode = data.profile.connectionMode;
   const [ext, setExt] = useState<ExternalDraft>(() => ({ ...data.profile.externalProxy, port: data.profile.externalProxy.port ? String(data.profile.externalProxy.port) : '' }));
   const setExtField = (key: keyof ExternalDraft, value: string) => setExt(prev => ({ ...prev, [key]: value }));
-  const [monitors, setMonitors] = useState<string[]>(() => data.profile.monitorUrls.length ? [...data.profile.monitorUrls] : ['']);
+  const [collapsedDraft, setCollapsedDraft] = useState<string[] | null>(null);
+  const collapsedSources = collapsedDraft ?? data.collapsedSources;
+  const toggleSource = (id: string) => {
+    const next = collapsedSources.includes(id) ? collapsedSources.filter(source => source !== id) : [...collapsedSources, id];
+    setCollapsedDraft(next);
+    void act(() => cave.setCollapsedSources(next)).finally(() => setCollapsedDraft(current => current === next ? null : current));
+  };
   const infoTip = (detail: string) => <span class="info-tip" tabIndex={0} aria-label={t('set.nodes.details')} onClick={e => { e.preventDefault(); e.stopPropagation(); }}><Icon name="info" /><span class="info-pop">{detail}</span></span>;
   const connRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (connRef.current?.contains(document.activeElement)) return;
     const p = data.profile.externalProxy;
     setExt({ ...p, port: p.port ? String(p.port) : '' });
-    setMonitors(data.profile.monitorUrls.length ? [...data.profile.monitorUrls] : ['']);
   }, [data.profile]);
   const saveConnection = () => act(() => cave.updateProfile({
     externalProxy: { ...ext, protocol: ext.protocol as 'socks5' | 'http', host: ext.host.trim(), port: Number(ext.port) || 0 },
@@ -107,9 +171,17 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     if (await confirm(t('set.nodes.removeTitle'), t('set.nodes.removeBody', { name: sourceName }), t('set.nodes.remove'), true)) await act(() => cave.removeSource(id));
   };
   const gateOpen = state.gate.state === 'open';
-  const showHero = !nodes.some(n => n.delay.status !== 'timeout') && !state.setup.pending;
+  const showHero = !editor && !nodes.some(n => n.delay.status !== 'timeout') && !state.setup.pending;
   const editorRef = useRef<HTMLDivElement>(null);
   const pasteRef = useRef<HTMLDivElement>(null);
+  const openSourceEditor = () => {
+    if (!gateOpen) setSubVia('direct');
+    setPasteOpen(false);
+    if (editor) {
+      editorRef.current?.scrollIntoView({ block: 'nearest' });
+      editorRef.current?.querySelector<HTMLInputElement>('#sub-url')?.focus();
+    } else setEditor(true);
+  };
   const importFile = () => act(() => cave.importSubscriptionFile(), 'import-file');
   const fetchSubscription = () => act(async () => { await cave.addSubscription(subUrl.trim(), showHero ? 'direct' : subVia); setSubUrl(''); setEditor(false); }, 'sub-update');
   const subBlock = subscriptionFetchBlock(subUrl, showHero ? 'direct' : subVia, gateOpen);
@@ -149,33 +221,48 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
         <ExternalCredentials value={ext} set={setExtField} fieldClass="editor-field" />
         <div class="editor-actions"><button id="save-connection" class="btn primary" disabled={busy.has('connection')} onClick={saveConnection}>{t('set.nodes.saveConnection')}</button></div>
       </div>}
-      <div class="source-editor">
-        <div class="editor-head"><div class="label conn-label"><b>{t('set.nodes.monitorUrl')}</b><small>{t('set.nodes.monitorUrlHint')} {infoTip(t('set.nodes.monitorUrlDetail'))}</small></div></div>
-        {monitors.map((url, i) => <div class="monitor-row"><input id={i === 0 ? 'monitor-url' : undefined} value={url} onInput={e => setMonitors(prev => prev.map((u, j) => j === i ? e.currentTarget.value : u))} placeholder="https://www.cloudflare.com/cdn-cgi/trace" spellcheck={false} /><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setMonitors(prev => prev.length > 1 ? prev.filter((_, j) => j !== i) : [''])}><Icon name="x" /></button></div>)}
-        <div class="editor-actions"><button class="btn" disabled={monitors.length >= MAX_MONITOR_URLS} onClick={() => setMonitors(prev => [...prev, ''])}><Icon name="plus" />{t('set.nodes.monitorAdd')}</button><button id="save-monitor" class="btn primary" disabled={busy.has('connection')} onClick={() => act(() => cave.updateProfile({ monitorUrls: [...new Set(monitors.map(u => u.trim()).filter(Boolean))] }), 'connection')}>{t('set.nodes.saveMonitor')}</button></div>
-      </div>
+      <MonitorUrls savedUrls={data.profile.monitorUrls} act={act} busy={busy} />
     </div>
     </div>
     <div class="sources-group">
-    {(nodes.length > 0 || data.profile.proxy.sources.length > 0) && <div class="nodes-toolbar"><h3>{t('set.nodes.nodeHeading')}</h3><button id="delays" disabled={busy.has('delays') || !nodes.length} onClick={() => act(() => cave.testDelays(), 'delays')} class="btn"><Icon name="zap" />{t('set.nodes.delays')}</button></div>}
+    <div class="nodes-toolbar">
+      <h3>{t('set.nodes.nodeHeading')}</h3>
+      <button class="btn" onClick={openSourceEditor}><Icon name="plus" />{t('set.nodes.addSource')}</button>
+    </div>
     {data.profile.proxy.sources.map(source => {
       const rows = nodes.filter(n => n.source === source.id), origin = source.origin.kind === 'subscription' ? source.origin.url : source.origin.kind === 'file' ? source.origin.filename : t('set.nodes.pasted');
-      const detail = [origin, source.origin.kind === 'subscription' ? t(source.origin.via === 'direct' ? 'set.nodes.viaDirect' : 'set.nodes.viaProxy') : '', t('set.nodes.count', { count: rows.length })].filter(Boolean).join(' · ');
+      const collapsed = collapsedSources.includes(source.id);
+      const bodyId = `source-body-${source.id}`;
+      const delayKey = `delays:${source.id}`;
+      const detail = [
+        t('set.nodes.count', { count: rows.length }),
+        collapsed && selected?.source === source.id ? t('set.nodes.activeGroup') : '',
+        origin,
+        source.origin.kind === 'subscription' ? t(source.origin.via === 'direct' ? 'set.nodes.viaDirect' : 'set.nodes.viaProxy') : '',
+      ].filter(Boolean).join(' · ');
+      const sourceIcon = <span class="source-icon"><Icon name={source.origin.kind === 'subscription' ? 'rss' : 'file'} /></span>;
       return <div class="source-card" data-source={source.id} key={source.id}>
-        <header><span class="source-icon"><Icon name={source.origin.kind === 'subscription' ? 'rss' : 'file'} /></span><div class="label">{renaming === source.id ? <input class="source-name" value={name} maxLength={256} onInput={e => setName(e.currentTarget.value)} /> : <b title={source.name}>{source.name}</b>}<small title={detail}>{detail}</small></div>
+        <header>
+          {renaming === source.id
+            ? <>{sourceIcon}<div class="label"><input class="source-name" value={name} maxLength={256} onInput={e => setName(e.currentTarget.value)} /><small title={detail}>{detail}</small></div></>
+            : <button class="source-toggle" aria-expanded={!collapsed} aria-controls={bodyId} onClick={() => toggleSource(source.id)}>
+                <span class="source-chevron"><Icon name="chevron-right" /></span>{sourceIcon}
+                <span class="label"><b title={source.name}>{source.name}</b><small title={detail}>{detail}</small></span>
+              </button>}
           {renaming === source.id ? <><button class="btn link source-save" disabled={!name.trim()} onClick={() => act(async () => { await cave.renameSource(source.id, name); setRenaming(null); })}>{t('set.nodes.saveName')}</button><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setRenaming(null)}><Icon name="x" /></button></> : <>
+          <button class="btn link source-delay" disabled={busy.has(delayKey) || !rows.length || mode === 'external'} onClick={() => act(() => cave.testDelays(source.id), delayKey)}><Icon name="zap" />{t('set.nodes.delays')}</button>
           <button class="btn link source-update" disabled={busy.has(source.id) || (source.origin.kind === 'subscription' && source.origin.via === 'proxy' && !gateOpen)} onClick={() => {
             if (source.origin.kind === 'subscription') void act(() => cave.updateSource(source.id), source.id);
             else if (source.origin.kind === 'file') void act(() => cave.updateSourceFile(source.id), source.id);
-            else { setReplacement(''); setEditingSource(source.id); }
+            else { if (collapsed) toggleSource(source.id); setReplacement(''); setEditingSource(source.id); }
           }}>{t(source.origin.kind === 'subscription' ? 'set.nodes.update' : 'set.nodes.reimport')}</button>
           <button class="icon-btn sm source-rename" aria-label={t('set.nodes.rename')} title={t('set.nodes.rename')} onClick={() => { setName(source.name); setRenaming(source.id); }}><Icon name="pencil" /></button><button class="icon-btn sm source-remove" aria-label={t('set.nodes.remove')} title={t('set.nodes.remove')} onClick={() => void remove(source.id, source.name)}><Icon name="trash-2" /></button></>}
         </header>
-        <div class="source-body">{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setEditingSource(null)}>{t('set.dialog.cancel')}</button><button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button></div></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
+        <div class="source-body" id={bodyId} hidden={collapsed}>{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setEditingSource(null)}>{t('set.dialog.cancel')}</button><button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button></div></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
       </div>;
     })}
-    {!showHero && <div class="new-source"><Icon name="plus" /><b>{t('set.nodes.newSource')}</b><button id="add-source" class="btn" onClick={() => { if (!gateOpen) setSubVia('direct'); setPasteOpen(false); setEditor(true); }}><Icon name="link" />{t('set.nodes.url')}</button><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div>}
-    {editor && !showHero && <div id="source-editor" ref={editorRef} class="source-editor">
+    <div class="new-source"><Icon name="plus" /><b>{t('set.nodes.newSource')}</b><button id="add-source" class="btn" onClick={openSourceEditor}><Icon name="link" />{t('set.nodes.url')}</button><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div>
+    {editor && <div id="source-editor" ref={editorRef} class="source-editor">
       <div class="editor-head"><div class="label"><b>{t('set.nodes.addTitle')}</b></div><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setEditor(false)}><Icon name="x" /></button></div>
       <label class="editor-field"><span>{t('set.nodes.url')}</span><input id="sub-url" value={subUrl} onInput={e => setSubUrl(e.currentTarget.value)} placeholder="https://…" spellcheck={false} /></label>
       <label class="editor-field"><span>{t('set.nodes.method')}</span><select id="sub-via" value={subVia} onChange={e => setSubVia(e.currentTarget.value as SubscriptionVia)}><option value="direct">{t('set.nodes.direct')}</option><option value="proxy">{t('set.nodes.proxy')}</option></select></label>

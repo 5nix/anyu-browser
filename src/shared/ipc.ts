@@ -115,7 +115,12 @@ export interface ShellState {
 export interface PermissionEntry { origin: string; permission: Permission; decision: 'allow' | 'deny' }
 export interface SiteUaInfo { origin: string; preference: UaPreference; effective: UaMode; builtin: UaMode | null }
 
+export type MonitorUrlTestResult =
+  | { ok: true; ip: string; country: string }
+  | { ok: false; reason: 'not-trace' | 'network' | 'not-ready'; message: string };
+
 export interface PanelData {
+  collapsedSources: string[];
   permissions: PermissionEntry[];
   uaOverrides: UaOverrideEntry[];
   profile: Profile;
@@ -212,7 +217,9 @@ export interface CaveCalls {
   renameSource(id: string, name: string): void;
   removeSource(id: string): void;
   selectNode(source: string, name: string): void;
-  testDelays(): void;
+  testDelays(sourceId?: string): void;
+  testMonitorUrl(url: string): MonitorUrlTestResult;
+  setCollapsedSources(ids: string[]): void;
   measureExit(): { country: string; colo: string };
   pause(): void;
   resume(): void;
@@ -268,7 +275,7 @@ export const CALLS: Record<keyof CaveCalls, true> = {
   setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, listDownloads: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
 
   siteInfo: true, removePermission: true, setSiteUa: true, panelData: true, updateProfile: true, importSubscriptionFile: true, importSubscriptionText: true, addSubscription: true, updateSource: true, updateSourceFile: true, updateSourceText: true, renameSource: true, removeSource: true,
-  selectNode: true, testDelays: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,
+  selectNode: true, testDelays: true, testMonitorUrl: true, setCollapsedSources: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,
   clearSite: true, resetEnvironment: true, revealProfile: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
   setSaveDiagnosticLog: true, exportDiagnosticLog: true,
   listProfiles: true, createProfile: true, renameProfile: true, deleteProfile: true, launchProfile: true, switchProfile: true, importProfileDirectory: true, revealProfileDir: true,

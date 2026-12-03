@@ -41,4 +41,19 @@ export class Controller {
   async delays(url: string): Promise<Record<string, number>> {
     return this.call<Record<string, number>>('GET', `/group/${GROUP}/delay?url=${encodeURIComponent(url)}&timeout=5000`).catch(() => ({}));
   }
+
+  /** Tests only the requested proxies, with at most six core requests in flight. */
+  async nodeDelays(names: string[], url: string): Promise<Record<string, number>> {
+    const query = `url=${encodeURIComponent(url)}&timeout=5000`;
+    const pending = names.values();
+    const results = Object.create(null) as Record<string, number>;
+    await Promise.all(Array.from({ length: Math.min(names.length, 6) }, async () => {
+      for (const name of pending) {
+        const result = await this.call<{ delay?: number }>('GET', `/proxies/${encodeURIComponent(name)}/delay?${query}`).catch(() => null);
+        const ms = result?.delay;
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) results[name] = ms;
+      }
+    }));
+    return results;
+  }
 }

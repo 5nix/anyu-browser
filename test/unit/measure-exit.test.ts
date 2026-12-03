@@ -24,9 +24,10 @@ registerHooks({
   },
 });
 
-const { Gatekeeper } = await import('../../src/main/gatekeeper.ts');
+const { Controller } = await import('../../src/main/proxy/controller.ts');
+const { Gatekeeper, HEALTH_URL } = await import('../../src/main/gatekeeper.ts');
 const { defaultProfile } = await import('../../src/shared/profile.ts');
-const { selectedCoreName } = await import('../../src/main/proxy-sources.ts');
+const { coreNodeName, selectedCoreName } = await import('../../src/main/proxy-sources.ts');
 const { reduceGate } = await import('../../src/main/gate.ts');
 
 const g = globalThis as unknown as { __traceFetch: (url: string) => Promise<Response> };
@@ -81,4 +82,62 @@ test('measuring rejects an unusable trace or a stopped core', async (t) => {
   await assert.rejects(gk.measureExit(), /Invalid exit trace/);
   Object.defineProperty(gk, 'core', { value: { running: false } });
   await assert.rejects(gk.measureExit(), /Core is not running/);
+});
+
+test('per-node latency uses only the named proxies and caps requests in flight', async t => {
+  const names = ['cave:["s","港 / #1"]', 'timeout', 'invalid', 'n4', 'n5', 'n6', 'n7', 'n8'];
+  const target = 'https://check.example/health?a=1&b=2';
+  const calls: { url: URL; init?: RequestInit }[] = [];
+  let inFlight = 0;
+  let peak = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string, init?: RequestInit) => {
+    const url = new URL(input);
+    calls.push({ url, init });
+    peak = Math.max(peak, ++inFlight);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    --inFlight;
+    const name = decodeURIComponent(url.pathname.split('/')[2]);
+    if (name === 'timeout') return new Response('', { status: 504 });
+    return Response.json({ delay: name === 'invalid' ? 0 : 42 });
+  });
+
+  const controller = new Controller(12345, 'secret');
+  const delays = await controller.nodeDelays(names, target);
+  assert.equal(peak, 6);
+  assert.deepEqual(calls.map(({ url }) => url.pathname), names.map(name => `/proxies/${encodeURIComponent(name)}/delay`));
+  for (const { url, init } of calls) {
+    assert.equal(url.origin, 'http://127.0.0.1:12345');
+    assert.equal(init?.method, 'GET');
+    assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer secret');
+    assert.equal(url.searchParams.get('url'), target);
+    assert.equal(url.searchParams.get('timeout'), '5000');
+  }
+  assert.deepEqual({ ...delays }, Object.fromEntries(names.filter(name => !['timeout', 'invalid'].includes(name)).map(name => [name, 42])));
+  assert.deepEqual(Object.keys(await controller.nodeDelays([], target)), []);
+  assert.equal(calls.length, names.length);
+});
+
+test('testing one source preserves other delays and closes only for a timeout on its active node', async t => {
+  const { gk, profile } = await world(t);
+  profile.proxy.sources.push({
+    id: 'other', name: 'other', origin: { kind: 'text' },
+    nodes: [{ name: 'A', type: 'socks5' }], updatedAt: null,
+  });
+  const active = coreNodeName('s', 'A');
+  const other = coreNodeName('other', 'A');
+  t.mock.method(gk.controller, 'delays', async () => ({ [active]: 21, [other]: 35 }));
+  const perNode = t.mock.method(gk.controller, 'nodeDelays', async () => ({}));
+  t.mock.method(gk.controller, 'reload', async () => {});
+  t.mock.method(gk.controller, 'closeConnections', async () => {});
+
+  await gk.delays();
+  await gk.delays('other');
+  assert.deepEqual(perNode.mock.calls[0].arguments, [[other], HEALTH_URL]);
+  assert.deepEqual((await gk.nodes()).nodes.find(row => row.source === 's' && row.name === 'A')?.delay, { status: 'measured', ms: 21 });
+  assert.equal(gk.open, true);
+
+  await gk.delays('s');
+  assert.deepEqual(perNode.mock.calls[1].arguments, [[active, coreNodeName('s', 'B')], HEALTH_URL]);
+  assert.deepEqual((await gk.nodes()).nodes.find(row => row.source === 'other')?.delay, { status: 'timeout' });
+  assert.equal(gk.open, false);
 });

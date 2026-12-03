@@ -17,7 +17,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProfileStore } from './profile.ts';
 import { ProfileManager } from './profiles.ts';
 import { diagnosticLog } from './diagnostic-log.ts';
-import { browserSession, pinNetwork, pinSessions, reservePorts } from './network.ts';
+import { browserSession, fetchText, pinNetwork, pinSessions, probeSession, reservePorts } from './network.ts';
+import { isIP } from 'node:net';
+import { parseTrace } from './gate.ts';
+import { monitorHttpsUrl } from '../shared/monitor-urls.ts';
 import { applyFingerprint, buildIdentity, emulationCommands, type Identity, type PlatformHints } from './fingerprint.ts';
 import { applyPermissions } from './permissions.ts';
 import { applyContentBlocker } from './content-blocker.ts';
@@ -30,7 +33,7 @@ import { Browser } from './shell/browser.ts';
 import type { ShellWindow } from './shell/window.ts';
 import { registerProbeScheme, runProbe, selfCheckSession } from './probe.ts';
 import { evaluateChecks, renderReport } from './checks.ts';
-import { CALLS, channel, type CheckItem, type Handlers, type PanelData, type TabLayout } from '../shared/ipc.ts';
+import { CALLS, channel, type CheckItem, type Handlers, type MonitorUrlTestResult, type PanelData, type TabLayout } from '../shared/ipc.ts';
 import { openStore, Favicons, Prefs, History, Sessions, Bookmarks, Downloads as DownloadRepository, Shortcuts, SiteSettings, clearBrowsingData } from './store/index.ts';
 import { t, setLocale, systemLocale, type LocalePreference } from '../shared/i18n/index.ts';
 import { SETUP_KEYS, type ProfilePatch, type SetupChoices } from '../shared/profile.ts';
@@ -146,6 +149,12 @@ async function start(): Promise<void> {
     database = openStore(':memory:');
   }
   const prefs = new Prefs(database);
+  const collapsedSources = () => prefs.get<string[]>('collapsedSources', []);
+  const saveCollapsedSources = (ids: string[]) => {
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) throw new Error('invalid collapsed sources');
+    const known = new Set(profile().proxy.sources.map(source => source.id));
+    prefs.set('collapsedSources', [...new Set(ids.filter(id => known.has(id)))]);
+  };
   const saveDiagnosticLog = () => prefs.get<boolean>('saveDiagnosticLog', false) === true;
   await diagnosticLog.initialize(profileDir, saveDiagnosticLog()).catch(error => console.error('Diagnostic log:', error));
   const savedDownloadsDir = prefs.get<string>('downloadsDir', '');
@@ -380,6 +389,7 @@ async function start(): Promise<void> {
       hostPlatform: hostHints.platform,
       nodes: await gate.nodes().catch(() => ({ nodes: [], selected: profile().proxy.selected })),
       restartNeeded,
+      collapsedSources: collapsedSources(),
       runtime: { electron: process.versions.electron, chrome: process.versions.chrome, mihomo: MIHOMO_VERSION },
     };
   }
@@ -618,9 +628,35 @@ async function start(): Promise<void> {
     },
     updateSourceText: (id, text) => gate.updateSourceContent(id, text, 'text'),
     renameSource: (id, name) => gate.renameSource(id, name),
-    removeSource: (id) => gate.removeSource(id),
+    removeSource: async (id) => {
+      try { await gate.removeSource(id); }
+      finally { saveCollapsedSources(collapsedSources()); }
+    },
+    setCollapsedSources: saveCollapsedSources,
     selectNode: (source, name) => gate.select(source, name),
-    testDelays: () => gate.delays(),
+    testDelays: (sourceId) => {
+      if (sourceId !== undefined && typeof sourceId !== 'string') throw new Error('invalid source');
+      return gate.delays(sourceId);
+    },
+    testMonitorUrl: async (input): Promise<MonitorUrlTestResult> => {
+      const url = monitorHttpsUrl(input);
+      if (!url) return { ok: false, reason: 'network', message: t('set.nodes.monitorInvalid') };
+      const generation = gate.facts.generation;
+      const ready = () => gate.open && gate.core.running && gate.facts.generation === generation;
+      const notReady = (): MonitorUrlTestResult => ({ ok: false, reason: 'not-ready', message: t('set.nodes.monitorNotReady') });
+      if (!ready()) return notReady();
+      try {
+        const session = await probeSession(ports);
+        if (!ready()) return notReady();
+        const trace = await fetchText(session, url.href);
+        if (!ready()) return notReady();
+        const { ip, country } = parseTrace(trace);
+        if (!isIP(ip) || !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'not-trace', message: t('set.nodes.monitorNotTrace') };
+        return { ok: true, ip, country };
+      } catch {
+        return ready() ? { ok: false, reason: 'network', message: t('set.nodes.monitorNetwork') } : notReady();
+      }
+    },
     measureExit: () => gate.measureExit(),
     pause: () => gate.pause(),
     resume: () => gate.resume(),
@@ -762,6 +798,8 @@ async function start(): Promise<void> {
       if (e.sender === win.bookmarks.webContents && !['getState', 'bookmarkChildren', 'bookmarkMove', 'bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove', 'importBookmarks', 'newTab'].includes(name)) return;
       if (e.sender === win.bookmarks.webContents && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
       if (['clearData', 'updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'updateSource', 'updateSourceFile', 'updateSourceText', 'renameSource', 'removeSource', 'selectNode', 'testDelays'].includes(name) && e.sender !== win.settings.webContents && !(e.sender === win.welcome.webContents && ['updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'selectNode', 'testDelays'].includes(name))) throw new Error('forbidden');
+      if (['testMonitorUrl', 'setCollapsedSources'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
+      if (name === 'testDelays' && e.sender === win.welcome.webContents && args[0] !== undefined) throw new Error('forbidden');
       if (name === 'measureExit' && e.sender !== win.settings.webContents && e.sender !== win.welcome.webContents) throw new Error('forbidden');
       if (name === 'siteInfo' && e.sender !== win.overlay.webContents) return;
       if ((name === 'removePermission' || name === 'setSiteUa') && e.sender !== win.settings.webContents) {

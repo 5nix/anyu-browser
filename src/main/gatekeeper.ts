@@ -200,9 +200,17 @@ export class Gatekeeper extends EventEmitter {
     return { nodes: rows, selected: proxy.selected };
   }
 
-  delays = () => this.serial(async () => {
-    const names = (await this.proxies()).map(node => String(node.name));
-    const results = await this.controller.delays(HEALTH_URL);
+  delays = (sourceId?: string) => this.serial(async () => {
+    const profile = this.o.profile();
+    const source = profile.proxy.sources.find(source => source.id === sourceId);
+    // Subscription nodes are not loaded into the core in external mode.
+    if (sourceId !== undefined && (!source || profile.connectionMode === 'external')) return;
+    const names = source
+      ? source.nodes.map(node => coreNodeName(source.id, String(node.name)))
+      : (await this.proxies()).map(node => String(node.name));
+    const results = source
+      ? await this.controller.nodeDelays(names, HEALTH_URL)
+      : await this.controller.delays(HEALTH_URL);
     for (const name of names) {
       const ms = results[name];
       const outcome: DelayOutcome = typeof ms === 'number' && Number.isFinite(ms) && ms > 0 ? { status: 'measured', ms } : { status: 'timeout' };
@@ -212,7 +220,7 @@ export class Gatekeeper extends EventEmitter {
     const selected = this.selectedName();
     // A latency timeout alone never closes the gate in external mode: the exit probe is the
     // authority there, and a stale timeout must not stick (see boot()).
-    if (selected && this.o.profile().connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'node-changed', hasNode: false });
+    if (selected && (!source || names.includes(selected)) && profile.connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'node-changed', hasNode: false });
     else this.emit('change', this.view);
   });
 

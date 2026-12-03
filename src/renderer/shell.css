@@ -48,12 +48,12 @@ body.top .tab.active:not(.pinned) { min-width: 72px; }
   body.top .tab .title, body.top .tab:not(.active) .close, body.top .tab:not(.active) .audio { display: none; }
   body.top .tab .fav { margin: auto; }
 }
-/* Inactive tabs have a separator and a hover background shaped like the active tab. */
+/* Inactive tabs have a separator and a concentric inset hover pill (r-tab - 2px). */
 body.top .tab:hover, body.top .tab:active { background: none; }
 body.top .tab + .tab::before { content: ''; position: absolute; left: -2px; top: calc(50% - 8px); height: 16px; width: 1px; background: var(--sep); pointer-events: none; }
 body.top #tablist:is(.reordering, .settling) .tab + .tab:not(.active)::before,
 body.top .tab:not(.active):hover::before, body.top .tab.active + .tab::before, body.top .tab:hover + .tab:not(.active)::before { display: none; }
-body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-tab) var(--r-tab) 0 0; pointer-events: none; }
+body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 2px 0; z-index: -1; border-radius: calc(var(--r-tab) - 2px); pointer-events: none; }
 body.top .tab:not(.active):hover::after { background: var(--tab-frame-hover); }
 body.top .tab:not(.active):active::after { background: var(--frame-press); }
 /* The active tab is cut from the toolbar band: same colour, square bottom, concave feet. The feet

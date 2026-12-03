@@ -32,78 +32,226 @@ function reportAnchors() {
 }
 
 type DisplayTab = { tab: TabState; leaving: boolean };
+type TabDrag = {
+  id: number;
+  pointer: number;
+  from: number;
+  destination: number;
+  start: number;
+  position: number;
+  initialScroll: number;
+  horizontal: boolean;
+  gap: number;
+  moved: boolean;
+  frame: number;
+  nodes: HTMLElement[];
+  node: HTMLElement;
+  tabs: TabState[];
+};
+type TabSettle = { drag: TabDrag; releaseRect: DOMRect | null };
+type PendingMove = { order: TabState[]; previous: TabState[] };
+
+function sameSlots(a: TabState[], b: TabState[]) {
+  return a.length === b.length && a.every((tab, i) => tab.id === b[i].id && tab.pinned === b[i].pinned);
+}
+
+function translate(horizontal: boolean, distance: number) {
+  return `translate${horizontal ? 'X' : 'Y'}(${distance}px)`;
+}
+
+function transformTransitions(node: HTMLElement) {
+  return node.getAnimations().filter(animation =>
+    animation instanceof CSSTransition && animation.transitionProperty === 'transform');
+}
+
 function Tabs({ state }: { state: ShellState }) {
   const list = useRef<DisplayTab[]>([]);
   const [, update] = useState(0);
   const tablist = useRef<HTMLDivElement>(null);
   const suppressClick = useRef(false);
-  const pending = useRef<number[] | null>(null);
-  const drag = useRef<{ id: number; pointer: number; from: number; destination: number; start: number; position: number; initialScroll: number; horizontal: boolean; moved: boolean; frame: number; nodes: HTMLElement[]; node: HTMLElement; tabs: TabState[] } | null>(null);
-  const finish = (commit: boolean) => {
-    const d = drag.current, el = tablist.current;
-    if (!d || !el) return;
+  const [pending, setPending] = useState<PendingMove | null>(null);
+  const drag = useRef<TabDrag | null>(null);
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [settle, setSettle] = useState<TabSettle | null>(null);
+
+  const releaseDrag = (d: TabDrag, el: HTMLDivElement) => {
     drag.current = null;
     cancelAnimationFrame(d.frame);
-    el.classList.remove('reordering'); d.node.classList.remove('dragging');
-    d.nodes.forEach(n => { n.style.transform = ''; });
     if (el.hasPointerCapture(d.pointer)) el.releasePointerCapture(d.pointer);
-    if (commit && d.moved && d.destination !== d.from) {
-      const order = d.tabs.map(t => t.id);
-      order.splice(d.destination, 0, order.splice(d.from, 1)[0]);
-      pending.current = order;
-      update(n => n + 1);
-      void cave.moveTab(d.id, d.destination);
-    }
-    if (d.moved) { suppressClick.current = true; setTimeout(() => { suppressClick.current = false; }, 0); }
   };
+
+  const finish = (commit: boolean, animate = true) => {
+    const d = drag.current, el = tablist.current;
+    if (!d || !el) return;
+    releaseDrag(d, el);
+    if (!d.moved) return;
+
+    suppressClick.current = true;
+    setTimeout(() => { suppressClick.current = false; }, 0);
+    setDraggingId(null);
+    if (!animate) {
+      d.nodes.forEach(node => { node.style.transform = ''; });
+      for (const node of d.nodes) transformTransitions(node).forEach(animation => animation.cancel());
+      return;
+    }
+
+    const moved = commit && d.destination !== d.from;
+    setSettle({ drag: d, releaseRect: moved ? d.node.getBoundingClientRect() : null });
+    if (moved) {
+      const order = [...d.tabs];
+      order.splice(d.destination, 0, order.splice(d.from, 1)[0]);
+      const move = { order, previous: state.tabs };
+      setPending(move);
+      void cave.moveTab(d.id, d.destination).catch(() => {
+        setPending(current => current === move ? null : current);
+      });
+    }
+  };
+
   const paint = (scroll: boolean) => {
     const d = drag.current, el = tablist.current;
     if (!d || !el || !d.moved) return;
     const bounds = el.getBoundingClientRect();
-    const edge = d.horizontal ? [bounds.left, bounds.right] : [bounds.top, bounds.bottom];
-    const speed = d.position < edge[0] + 28 ? -8 : d.position > edge[1] - 28 ? 8 : 0;
-    if (scroll) { if (d.horizontal) el.scrollLeft += speed; else el.scrollTop += speed; }
     const currentScroll = d.horizontal ? el.scrollLeft : el.scrollTop;
-    const candidates = d.nodes.map((n, i) => ({ i, center: (d.horizontal ? bounds.left + el.clientLeft + n.offsetLeft - el.offsetLeft + n.offsetWidth / 2 - currentScroll : bounds.top + el.clientTop + n.offsetTop - el.offsetTop + n.offsetHeight / 2 - currentScroll) })).filter(x => d.tabs[x.i].pinned === d.tabs[d.from].pinned);
-    d.destination = candidates.reduce((best, x) => d.position > x.center ? x.i : best, candidates[0].i);
-    const size = (d.horizontal ? d.node.offsetWidth : d.node.offsetHeight) + 2;
-    // The dragged tab stops at the first and last slot it may take.
-    const offset = (n: HTMLElement) => d.horizontal ? n.offsetLeft : n.offsetTop;
-    const first = d.nodes[candidates[0].i], last = d.nodes[candidates[candidates.length - 1].i];
-    const lower = offset(first) - offset(d.node), upper = offset(last) + (d.horizontal ? last.offsetWidth - d.node.offsetWidth : last.offsetHeight - d.node.offsetHeight) - offset(d.node);
-    d.nodes.forEach((n, i) => {
-      const shift = i === d.from ? Math.max(lower, Math.min(upper, d.position - d.start + currentScroll - d.initialScroll)) : d.from < d.destination && i > d.from && i <= d.destination ? -size : d.from > d.destination && i >= d.destination && i < d.from ? size : 0;
-      n.style.transform = d.horizontal ? `translateX(${shift}px)` : `translateY(${shift}px)`;
+    const start = d.horizontal ? bounds.left : bounds.top;
+    const end = d.horizontal ? bounds.right : bounds.bottom;
+    const speed = d.position < start + 28 ? -8 : d.position > end - 28 ? 8 : 0;
+    const maxScroll = d.horizontal ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
+    const nextScroll = scroll ? Math.max(0, Math.min(maxScroll, currentScroll + speed)) : currentScroll;
+
+    // Offsets describe the current flex slots even while their transforms are animating.
+    const slots = d.nodes.map((node, i) => ({
+      i,
+      start: d.horizontal ? node.offsetLeft : node.offsetTop,
+      size: d.horizontal ? node.offsetWidth : node.offsetHeight,
+    }));
+    const source = slots[d.from];
+    const shift = d.position - d.start + nextScroll - d.initialScroll;
+    const center = source.start + source.size / 2 + shift;
+    const candidates = slots.filter(slot => d.tabs[slot.i].pinned === d.tabs[d.from].pinned);
+    const first = candidates[0], last = candidates[candidates.length - 1];
+
+    // Start at the source and only cross slots in the direction the tab has moved.
+    d.destination = d.from;
+    for (const slot of candidates) {
+      const midpoint = slot.start + slot.size / 2;
+      if (slot.i > d.from && center > midpoint) d.destination = slot.i;
+      if (slot.i < d.from && center < midpoint) {
+        d.destination = slot.i;
+        break;
+      }
+    }
+    const offset = Math.max(first.start - source.start, Math.min(last.start + last.size - source.size - source.start, shift));
+    const span = source.size + d.gap;
+    if (nextScroll !== currentScroll) {
+      if (d.horizontal) el.scrollLeft = nextScroll;
+      else el.scrollTop = nextScroll;
+    }
+    d.nodes.forEach((node, i) => {
+      const distance = i === d.from ? offset
+        : d.from < i && i <= d.destination ? -span
+        : d.destination <= i && i < d.from ? span
+        : 0;
+      node.style.transform = distance ? translate(d.horizontal, distance) : '';
     });
   };
+
   const startDrag = (e: PointerEvent) => {
     const target = e.target as HTMLElement, node = target.closest<HTMLElement>('.tab'), el = tablist.current;
     if (drag.current || e.button !== 0 || !node || !el || target.closest('button') || node.classList.contains('leaving')) return;
+    if (settle) {
+      for (const tab of settle.drag.nodes) transformTransitions(tab).forEach(animation => animation.cancel());
+      setSettle(null);
+    }
     const nodes = [...el.querySelectorAll<HTMLElement>('.tab:not(.leaving)')];
-    const tabs = next.filter(x => !x.leaving).map(x => x.tab), from = nodes.indexOf(node), tab = tabs[from];
+    const from = nodes.indexOf(node), tab = ordered[from];
     if (!tab) return;
     const horizontal = state.tabLayout === 'top', start = horizontal ? e.clientX : e.clientY;
-    drag.current = { id: tab.id, pointer: e.pointerId, from, destination: from, start, position: start, initialScroll: horizontal ? el.scrollLeft : el.scrollTop, horizontal, moved: false, frame: 0, nodes, node, tabs };
+    const style = getComputedStyle(el);
+    const gap = parseFloat(horizontal ? style.columnGap : style.rowGap) || 0;
+    drag.current = {
+      id: tab.id, pointer: e.pointerId, from, destination: from, start, position: start,
+      initialScroll: horizontal ? el.scrollLeft : el.scrollTop, horizontal, gap,
+      moved: false, frame: 0, nodes, node, tabs: ordered,
+    };
     el.setPointerCapture(e.pointerId);
     void cave.activate(tab.id);
   };
+
   const moveDrag = (e: PointerEvent) => {
-    const d = drag.current, el = tablist.current;
-    if (!d || !el || d.pointer !== e.pointerId) return;
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
     d.position = d.horizontal ? e.clientX : e.clientY;
-    if (!d.moved && Math.abs(d.position - d.start) >= 4) {
-      d.moved = true; el.classList.add('reordering'); d.node.classList.add('dragging');
-      const tick = () => { if (!drag.current) return; paint(true); if (drag.current) drag.current.frame = requestAnimationFrame(tick); };
-      tick();
-    } else if (d.moved) paint(false);
+    if (d.moved || Math.abs(d.position - d.start) < 4) return;
+
+    d.moved = true;
+    setDraggingId(d.id);
+    const tick = () => {
+      if (drag.current !== d) return;
+      paint(true);
+      d.frame = requestAnimationFrame(tick);
+    };
+    d.frame = requestAnimationFrame(tick);
   };
+
   useLayoutEffect(() => {
+    const el = tablist.current;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && drag.current) { e.preventDefault(); finish(false); } };
-    // No cancel on blur: pressing a tab activates it and focus moves to the page, which blurs this
-    // document mid-press. A press that really ends elsewhere arrives as pointercancel.
+    // Activating a tab can blur the shell. Pointer cancellation handles a press that ends elsewhere.
     addEventListener('keydown', key);
-    return () => { finish(false); removeEventListener('keydown', key); };
+    return () => {
+      if (drag.current && el) releaseDrag(drag.current, el);
+      removeEventListener('keydown', key);
+    };
   }, []);
+
+  const usePendingOrder = pending !== null && sameSlots(pending.previous, state.tabs);
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const clear = () => setPending(current => current === pending ? null : current);
+    if (!usePendingOrder) {
+      clear();
+      return;
+    }
+    const timer = setTimeout(clear, 400);
+    return () => clearTimeout(timer);
+  }, [pending, usePendingOrder]);
+
+  useLayoutEffect(() => {
+    if (!settle) return;
+    const { drag: { nodes, node, horizontal }, releaseRect } = settle;
+    const clear = () => setSettle(current => current === settle ? null : current);
+    if (releaseRect) {
+      // The reordered DOM now occupies the destination slots. Invert just the dragged tab.
+      nodes.forEach(tab => { tab.style.transition = 'none'; tab.style.transform = ''; });
+      const targetRect = node.getBoundingClientRect();
+      const delta = horizontal ? releaseRect.left - targetRect.left : releaseRect.top - targetRect.top;
+      if (Math.abs(delta) > 0.5) {
+        node.style.transform = translate(horizontal, delta);
+        void node.getBoundingClientRect();
+      }
+      nodes.forEach(tab => { tab.style.transition = ''; });
+    } else {
+      // Flush the settling class before clearing the drag transforms.
+      void node.getBoundingClientRect();
+    }
+    nodes.forEach(tab => { tab.style.transform = ''; });
+
+    const moving = new Set(nodes.filter(tab => transformTransitions(tab).length > 0));
+    if (moving.size === 0) {
+      clear();
+      return;
+    }
+    const end = (event: TransitionEvent) => {
+      if (event.propertyName === 'transform' && moving.delete(event.currentTarget as HTMLElement) && moving.size === 0) clear();
+    };
+    for (const tab of moving) tab.addEventListener('transitionend', end);
+    const timer = setTimeout(clear, 220);
+    return () => {
+      clearTimeout(timer);
+      for (const tab of nodes) tab.removeEventListener('transitionend', end);
+    };
+  }, [settle]);
   useLayoutEffect(() => {
     const el = tablist.current;
     if (!el) return;
@@ -121,12 +269,18 @@ function Tabs({ state }: { state: ShellState }) {
     sync();
     return () => { observer.disconnect(); el.removeEventListener('scroll', sync); el.removeEventListener('wheel', wheel); };
   });
+  const ordered = usePendingOrder
+    ? pending.order.map(tab => state.tabs.find(current => current.id === tab.id)!)
+    : state.tabs;
   useLayoutEffect(() => {
-    if (!drag.current) tablist.current?.querySelector<HTMLElement>('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const d = drag.current;
+    if (!d) return;
+    if (d.horizontal !== (state.tabLayout === 'top') || !sameSlots(d.tabs, ordered)) finish(false, false);
+    else paint(false);
+  });
+  useLayoutEffect(() => {
+    if (!drag.current && !settle) tablist.current?.querySelector<HTMLElement>('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [state.active, state.tabLayout]);
-  const ids = state.tabs.map(t => t.id);
-  if (pending.current && (pending.current.every((id, i) => ids[i] === id) || pending.current.length !== ids.length || pending.current.some(id => !ids.includes(id)))) pending.current = null;
-  const ordered = pending.current ? pending.current.map(id => state.tabs.find(t => t.id === id)!) : state.tabs;
   const open = new Set(state.tabs.map((t) => t.id));
   const leaving = list.current.filter((item) => !open.has(item.tab.id)).map((item) => ({ ...item, leaving: true }));
   // Keep departing nodes at their previous positions while their exit animation runs.
@@ -137,19 +291,34 @@ function Tabs({ state }: { state: ShellState }) {
   }
   list.current = next;
   return <div id="tabs" onContextMenu={e => { if ((e.target as HTMLElement).closest('.tab, button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-    <div id="tablist" ref={tablist} role="tablist" onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={e => { if (drag.current?.pointer === e.pointerId) { moveDrag(e); paint(false); finish(true); } }} onPointerCancel={() => finish(false)} onLostPointerCapture={() => finish(false)} onClickCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }} onContextMenuCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}>{next.map(({ tab, leaving }) => <Tab key={tab.id} tab={tab} active={tab.id === state.active} leaving={leaving} remove={() => {
-      list.current = list.current.filter((item) => item.tab.id !== tab.id);
-      update((n) => n + 1);
-    }} />)}</div>
+    <div id="tablist" ref={tablist} role="tablist" class={settle ? 'settling' : draggingId !== null ? 'reordering' : ''}
+      onPointerDown={startDrag} onPointerMove={moveDrag}
+      onPointerUp={e => {
+        if (drag.current?.pointer !== e.pointerId) return;
+        moveDrag(e);
+        paint(false);
+        finish(true);
+      }}
+      onPointerCancel={e => { if (drag.current?.pointer === e.pointerId) finish(false); }}
+      onLostPointerCapture={e => { if (drag.current?.pointer === e.pointerId) finish(false); }}
+      onClickCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}
+      onContextMenuCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}>
+      {next.map(({ tab, leaving }) => <Tab key={tab.id} tab={tab} active={tab.id === state.active} leaving={leaving}
+        dragging={tab.id === draggingId} settling={tab.id === settle?.drag.id} canScroll={() => !drag.current && !settle}
+        remove={() => {
+          list.current = list.current.filter((item) => item.tab.id !== tab.id);
+          update((n) => n + 1);
+        }} />)}
+    </div>
     <button id="new-tab" class="icon-btn" title={t('newTabTooltip')} onClick={() => cave.run('tab.new')}><Icon name="plus" /><span class="label">{t('newTab')}</span></button>
   </div>;
 }
-function Tab({ tab, active, leaving, remove }: { tab: TabState; active: boolean; leaving: boolean; remove: () => void }) {
+function Tab({ tab, active, leaving, dragging, settling, canScroll, remove }: { tab: TabState; active: boolean; leaving: boolean; dragging: boolean; settling: boolean; canScroll: () => boolean; remove: () => void }) {
   const [entering, setEntering] = useState(true);
-  return <div data-tab-id={tab.id} class={`tab${tab.pinned ? ' pinned' : ''}${entering ? ' entering' : ''}${active ? ' active' : ''}${leaving ? ' leaving' : ''}`} role="tab" tabIndex={0} aria-selected={active} title={tab.title}
+  return <div data-tab-id={tab.id} class={`tab${tab.pinned ? ' pinned' : ''}${entering ? ' entering' : ''}${active ? ' active' : ''}${leaving ? ' leaving' : ''}${dragging ? ' dragging' : ''}${settling ? ' settling' : ''}`} role="tab" tabIndex={0} aria-selected={active} title={tab.title}
     onContextMenu={(e) => { e.preventDefault(); if (!leaving) void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}
     onKeyDown={(e) => { if (!leaving && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const x = Math.max(0, r.x), y = Math.max(0, r.y); void cave.openTabMenu(tab.id, { x, y, width: Math.max(0, Math.min(innerWidth, r.right) - x), height: Math.max(0, Math.min(innerHeight, r.bottom) - y) }); } }}
-    onAnimationEnd={(e) => { if (e.target !== e.currentTarget) return; if (leaving) remove(); else { setEntering(false); if (active) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }}
+    onAnimationEnd={(e) => { if (e.target !== e.currentTarget) return; if (leaving) remove(); else { setEntering(false); if (active && canScroll()) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }}
     onClick={() => cave.activate(tab.id)} onAuxClick={(e) => { if (e.button === 1) cave.closeTab(tab.id); }}>
     <span class="fav">{tab.kind === 'web' && tab.loading ? <Icon name="loader-circle" className="spin" /> : tab.kind === 'web' && tab.favicon ? <img src={tab.favicon} alt="" /> : <Icon name={tab.kind === 'settings' ? 'settings' : tab.kind === 'history' ? 'history' : tab.kind === 'bookmarks' ? 'bookmark' : 'globe'} />}</span>
     <span class="title">{tab.title}</span>{(tab.audible || tab.muted) && <button class="audio" title={t(tab.muted ? 'tab_unmute' : 'tab_mute')} aria-label={t(tab.muted ? 'tab_unmute' : 'tab_mute')} onClick={(e) => { e.stopPropagation(); void cave.setTabMuted(tab.id, !tab.muted); }}><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></button>}<button class="close" title={t('command_tab_close')} onClick={(e) => { e.stopPropagation(); cave.closeTab(tab.id); }}><Icon name="x" /></button>

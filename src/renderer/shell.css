@@ -48,16 +48,17 @@ body.top .tab.active:not(.pinned) { min-width: 72px; }
   body.top .tab .title, body.top .tab:not(.active) .close, body.top .tab:not(.active) .audio { display: none; }
   body.top .tab .fav { margin: auto; }
 }
-/* Inactive tabs: a separator between neighbours, and a pill inside the tab on hover. */
+/* Inactive tabs have a separator and a hover background shaped like the active tab. */
 body.top .tab:hover, body.top .tab:active { background: none; }
-body.top .tab + .tab::before { content: ''; position: absolute; left: -2px; top: calc(50% - 8px); height: 16px; width: 1px; background: var(--sep); }
+body.top .tab + .tab::before { content: ''; position: absolute; left: -2px; top: calc(50% - 8px); height: 16px; width: 1px; background: var(--sep); pointer-events: none; }
+body.top #tablist:is(.reordering, .settling) .tab + .tab:not(.active)::before,
 body.top .tab:not(.active):hover::before, body.top .tab.active + .tab::before, body.top .tab:hover + .tab:not(.active)::before { display: none; }
-body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 2px 0; z-index: -1; border-radius: var(--r-tab); pointer-events: none; }
+body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: var(--r-tab) var(--r-tab) 0 0; pointer-events: none; }
 body.top .tab:not(.active):hover::after { background: var(--tab-frame-hover); }
 body.top .tab:not(.active):active::after { background: var(--frame-press); }
 /* The active tab is cut from the toolbar band: same colour, square bottom, concave feet. The feet
    stand outside the tab's box and take no pointer events, so the tab's hit area is its own box. */
-body.top .tab.active { background: var(--band); box-shadow: none; }
+body.top .tab.active { background: var(--band); box-shadow: none; z-index: 1; }
 body.top .tab.active::before, body.top .tab.active::after { content: ''; display: block; position: absolute; top: auto; bottom: 0; width: var(--foot); height: var(--foot); pointer-events: none; }
 body.top .tab.active::before { left: calc(-1 * var(--foot)); background: radial-gradient(circle at 0 0, transparent calc(var(--foot) - .4px), var(--band) calc(var(--foot) + .2px)); }
 body.top .tab.active::after { right: calc(-1 * var(--foot)); background: radial-gradient(circle at 100% 0, transparent calc(var(--foot) - .4px), var(--band) calc(var(--foot) + .2px)); }
@@ -100,8 +101,12 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
 @keyframes tab-out-y { to { height: 0; opacity: 0; } }
 
 /* ---- shared parts ---- */
-#tablist.reordering .tab { transition: transform 120ms var(--ease-out); }
-#tablist.reordering .tab.dragging { transition: none; z-index: 2; box-shadow: var(--shadow-raised); }
+#tablist { position: relative; }
+#tablist:is(.reordering, .settling) { overflow-anchor: none; }
+#tablist.reordering .tab { transition: transform var(--dur-fast) var(--ease-out); }
+#tablist.settling .tab { transition: transform var(--dur-tab) var(--ease-out); }
+#tablist .tab:is(.dragging, .settling) { z-index: 3; }
+#tablist.reordering .tab.dragging { transition: none; box-shadow: var(--shadow-raised); }
 .tab { touch-action: none; }
 
 .icon-btn:hover:not(:disabled) { background: var(--frame-hover); }

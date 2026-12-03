@@ -312,6 +312,7 @@ async function start(): Promise<void> {
   app.once('will-quit', () => {
     profileManager.releaseCurrentLock();
     browser.stopSessionSaving();
+    favicons.cancelRequests();
     if (!dbClosed) {
       dbClosed = true;
       prefs.set('cleanExit', true);
@@ -439,7 +440,7 @@ async function start(): Promise<void> {
       return history.list(query, before, limit).map(row => ({ url: row.url, title: row.title, lastVisit: row.last_visit, visits: row.visits, favicon: favicons.get(row.url) }));
     },
     shortcuts: () => shortcuts.list(),
-    saveShortcut: (input) => { shortcuts.save(input); browser.broadcast(); },
+    saveShortcut: (input) => { shortcuts.save(input); browser.broadcast(); browser.refreshShortcutFavicons(win); },
     removeShortcut: (id) => { shortcuts.remove(id); browser.broadcast(); },
     newTab: (url) => void win.newTab(url),
     closeTab: (id) => win.closeTab(id),

@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+
 // Schema changes applied in version order.
-export const migrations = [{ version: 1, up: `
+export const migrations: { version: number; up: string; migrate?: (db: DatabaseSync) => void }[] = [{ version: 1, up: `
 CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE history (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT NOT NULL DEFAULT '', visits INTEGER NOT NULL DEFAULT 0, typed INTEGER NOT NULL DEFAULT 0, last_visit INTEGER NOT NULL);
 CREATE INDEX history_last_visit ON history(last_visit);
@@ -17,4 +20,22 @@ CREATE TABLE history_visits (id INTEGER PRIMARY KEY, url TEXT NOT NULL, visited 
 CREATE INDEX history_visits_time ON history_visits(visited);
 CREATE INDEX history_visits_url ON history_visits(url);
 INSERT INTO history_visits(url, visited, typed) SELECT url, last_visit, CASE WHEN typed > 0 THEN 1 ELSE 0 END FROM history;
-` }, { version: 4, up: `CREATE TABLE favicons (origin TEXT PRIMARY KEY, data BLOB NOT NULL, updated INTEGER NOT NULL);` }];
+` }, { version: 4, up: `CREATE TABLE favicons (origin TEXT PRIMARY KEY, data BLOB NOT NULL, updated INTEGER NOT NULL);` }, { version: 5, up: `
+ALTER TABLE favicons RENAME TO legacy_favicons;
+CREATE TABLE favicon_blobs (hash TEXT PRIMARY KEY, data BLOB NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE favicons (origin TEXT PRIMARY KEY, hash TEXT NOT NULL REFERENCES favicon_blobs(hash) ON DELETE CASCADE, updated INTEGER NOT NULL);
+CREATE TABLE favicon_pages (url TEXT PRIMARY KEY, origin TEXT NOT NULL, path TEXT NOT NULL, icon_url TEXT NOT NULL, hash TEXT NOT NULL REFERENCES favicon_blobs(hash) ON DELETE CASCADE, updated INTEGER NOT NULL);
+CREATE INDEX favicon_pages_origin_path ON favicon_pages(origin, path);
+CREATE INDEX favicon_pages_hash ON favicon_pages(hash);
+CREATE INDEX favicons_hash ON favicons(hash);
+`, migrate(db) {
+  const blob = db.prepare('INSERT INTO favicon_blobs VALUES(?,?,?) ON CONFLICT(hash) DO UPDATE SET updated=max(updated,excluded.updated)');
+  const origin = db.prepare('INSERT INTO favicons VALUES(?,?,?)');
+  for (const row of db.prepare('SELECT origin,data,updated FROM legacy_favicons').iterate()) {
+    const data = row.data as Uint8Array;
+    const hash = createHash('sha256').update(data).digest('hex');
+    blob.run(hash, data, row.updated);
+    origin.run(row.origin, hash, row.updated);
+  }
+  db.exec('DROP TABLE legacy_favicons');
+} }];

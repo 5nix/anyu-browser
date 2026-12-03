@@ -10,13 +10,13 @@ import { openStore, migrations, Prefs, History, Bookmarks, Sessions, SiteSetting
 test('migration, persistence and damaged files', () => {
   const dir = mkdtempSync(join(tmpdir(),'cave-store-')); const file = join(dir,'store.db');
   try {
-    let store = openStore(file); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,4); new Prefs(store).set('a',42); store.close();
+    let store = openStore(file); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,5); new Prefs(store).set('a',42); store.close();
     store = openStore(file); assert.equal(new Prefs(store).get('a',0),42); store.close();
     writeFileSync(file,'garbage'); store = openStore(file); assert.ok(store.recovered && existsSync(store.recovered)); store.close();
     const db = new DatabaseSync(file); db.exec('PRAGMA user_version=999'); db.close();
     assert.throws(() => openStore(file), /Unknown database version/);
     const old = join(dir, 'old.db'); const oldDb = new DatabaseSync(old); oldDb.exec('PRAGMA user_version=0'); oldDb.close();
-    store = openStore(old); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,4); store.close();
+    store = openStore(old); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,5); store.close();
   } finally { rmSync(dir,{ recursive:true, force:true }); }
 });
 
@@ -124,7 +124,7 @@ test('version one database upgrades without losing sessions', () => {
     db.exec(migrations[0].up); db.exec('PRAGMA user_version=1');
     db.prepare('INSERT INTO sessions(saved,data) VALUES(?,?)').run(1, JSON.stringify({ version: 1 })); db.close();
     const store = openStore(file);
-    try { assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 4); assert.deepEqual(new Sessions(store).latest(), { version: 1 }); }
+    try { assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 5); assert.deepEqual(new Sessions(store).latest(), { version: 1 }); }
     finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -7,6 +7,8 @@ import { GestureGate, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } f
 // which window it is in; the window that holds it is its host and hears what happens to it.
 import { WebContentsView, type BrowserWindowConstructorOptions, type WebContents } from 'electron';
 import { browserSession } from '../network.ts';
+import { faviconPageKey } from '../store/favicons.ts';
+import { mayAttributeRedirect } from './favicons.ts';
 import { diagnosticLog, diagnosticUrl } from '../diagnostic-log.ts';
 import type { CertificateDetails, TabState } from '../../shared/ipc.ts';
 
@@ -18,7 +20,7 @@ export const originOf = (url: string): string => (URL.canParse(url) ? new URL(ur
 export interface TabHost {
   gateState(): string;
   favicon(url: string): string | null;
-  fetchFavicon(tab: Tab, url: string, icons: string[]): Promise<string | null>;
+  fetchFavicon(tab: Tab, url: string, icons: string[], active: () => boolean, cache: boolean): Promise<string | null>;
   hasCertificateException(url: string): boolean;
   historyVisit(url: string, title: string): void;
   historyTitle(url: string, title: string): void;
@@ -199,36 +201,52 @@ export class Tab {
     });
     void wc.debugger.sendCommand('Page.enable').catch(() => undefined);
     void wc.debugger.sendCommand('Network.enable').catch(() => undefined);
-    for (const e of ['page-title-updated', 'did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'audio-state-changed'] as const) wc.on(e as any, changed);
-    let faviconCandidates: { origin: string; urls: string[] } | undefined;
+    for (const e of ['page-title-updated', 'did-start-loading', 'did-stop-loading', 'did-navigate', 'audio-state-changed'] as const) wc.on(e as any, changed);
     let faviconGeneration = -1;
     let faviconRequest = 0;
+    let cacheFavicon = true;
+    let faviconPage: string | null = null;
+    let documentPending = false;
     const loadFavicon = (icons: string[]) => {
       const url = wc.getURL(), generation = this.generation;
       faviconGeneration = generation;
       const request = ++faviconRequest;
-      void this.host?.fetchFavicon(this, url, icons).then(icon => {
-        if (icon && request === faviconRequest && generation === this.generation && !wc.isDestroyed()) {
+      const active = () => request === faviconRequest && generation === this.generation
+        && !wc.isDestroyed() && faviconPageKey(wc.getURL()) === faviconPageKey(url);
+      void this.host?.fetchFavicon(this, url, icons, active, cacheFavicon).then(icon => {
+        if (icon && active()) {
           this.favicon = icon;
           changed();
         }
-      });
+      }).catch(() => undefined);
     };
     wc.on('page-favicon-updated', (_event, urls) => {
-      faviconCandidates = { origin: originOf(wc.getURL()), urls };
-      loadFavicon(urls);
+      if (!documentPending) loadFavicon(urls);
     });
     wc.on('did-finish-load', () => {
       const url = wc.getURL();
       this.host?.committed(this, url);
-      // Electron only emits the favicon event when the URL list changes, including across reloads.
-      if (!this.favicon && faviconGeneration !== this.generation) {
-        loadFavicon(faviconCandidates?.origin === originOf(url) ? faviconCandidates.urls : []);
+      if (!documentPending && faviconGeneration !== this.generation) loadFavicon([]);
+    });
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      const page = faviconPageKey(url);
+      if (isMainFrame && !documentPending && page !== faviconPage) {
+        faviconPage = page;
+        this.favicon = this.host?.favicon(url) ?? null;
       }
+      changed();
     });
     wc.on('did-stop-loading', () => { this.pendingUrl = ''; });
     // A gesture ends with the page it was made on. Not at navigation start: will-navigate runs after did-start-navigation and still needs it.
-    wc.on('did-navigate', (_event, url) => { this.gesture.reset(); this.pendingUrl = ''; this.insecure = this.certificateAccepted || (this.host?.hasCertificateException(url) ?? false); this.host?.committed(this, url); if (/^https?:/i.test(url)) this.host?.historyVisit(url, wc.getTitle()); });
+    wc.on('did-navigate', (_event, url) => {
+      documentPending = false;
+      faviconPage = faviconPageKey(url);
+      this.gesture.reset();
+      this.pendingUrl = '';
+      this.insecure = this.certificateAccepted || (this.host?.hasCertificateException(url) ?? false);
+      this.host?.committed(this, url);
+      if (/^https?:/i.test(url)) this.host?.historyVisit(url, wc.getTitle());
+    });
     wc.on('page-title-updated', (_event, title) => { const url = wc.getURL(); if (/^https?:/i.test(url)) this.host?.historyTitle(url, title); });
     wc.on('did-start-navigation', (e) => {
       if (e.isMainFrame) {
@@ -240,6 +258,8 @@ export class Tab {
       this.host?.findNavigation(this);
       this.retryPending = false;
       failures.start(e.url);
+      cacheFavicon = true;
+      documentPending = true;
       if (/^https?:/i.test(e.url)) this.saved = null;
       this.favicon = this.host?.favicon(e.url) ?? null;
       this.target = e.url;
@@ -254,7 +274,19 @@ export class Tab {
       this.crashed = false;
       changed();
     });
-    wc.on('did-redirect-navigation', (e) => { if (e.isMainFrame) this.host?.navigated(this); if (e.isMainFrame && !e.isSameDocument) { failures.redirect(e.url); this.target = e.url; if (this.pendingUrl) this.pendingUrl = e.url; this.certificateAccepted = false; this.challenge = null; } });
+    wc.on('did-redirect-navigation', (e) => {
+      if (!e.isMainFrame) return;
+      this.host?.navigated(this);
+      if (e.isSameDocument) return;
+      failures.redirect(e.url);
+      cacheFavicon &&= mayAttributeRedirect(this.target, e.url);
+      this.favicon = this.host?.favicon(e.url) ?? null;
+      this.target = e.url;
+      if (this.pendingUrl) this.pendingUrl = e.url;
+      this.certificateAccepted = false;
+      this.challenge = null;
+      changed();
+    });
     wc.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
       if (isMainFrame) diagnosticLog.record('did-fail-load', { tabId: this.id, url: diagnosticUrl(url), code, description });
       if (!isMainFrame || code === -3 || !failures.accepts(url)) return; // -3: aborted, by the user or by another navigation

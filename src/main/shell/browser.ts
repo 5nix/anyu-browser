@@ -89,6 +89,7 @@ export class Browser extends EventEmitter {
   private commands: Commands;
   private host: WindowHost;
   private quitting = false;
+  private gateWasOpen = false;
   private offeredSession: SessionSnapshot | null = null;
   private sessionTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionInterval: ReturnType<typeof setInterval>;
@@ -165,7 +166,7 @@ export class Browser extends EventEmitter {
       getZoom: (origin) => o.siteSettings.getZoom(origin),
       setZoom: (origin, value) => { o.siteSettings.setZoom(origin, value); for (const w of this.windows) w.applyOriginZoom(origin, value); },
       favicon: (url) => o.favicons.get(url),
-      fetchFavicon: (tab, url, icons, chrome) => o.favicons.load(tab.wc.session, url, icons, chrome),
+      fetchFavicon: (tab, url, icons, chrome, active, cache) => o.favicons.load(url, icons, chrome, { page: tab.wc, active, cache }),
       historyVisit: (url, title) => o.history.visit(url, title, false),
       historyTitle: (url, title) => o.history.setTitle(url, title),
       load: (wc, url) => this.navigator.load(wc, url),
@@ -277,6 +278,7 @@ export class Browser extends EventEmitter {
     this.front = win;
     this.updateMenu();
     win.newTab(url);
+    this.refreshShortcutFavicons(win);
     return win;
   }
 
@@ -309,6 +311,7 @@ export class Browser extends EventEmitter {
       this.windows.push(win);
       this.front = win;
       win.restoreWindow(saved);
+      this.refreshShortcutFavicons(win);
     }
     this.updateMenu();
   }
@@ -353,9 +356,17 @@ export class Browser extends EventEmitter {
     this.broadcast();
   }
 
+  refreshShortcutFavicons(win = this.current): void {
+    if (!win?.alive || this.quitting || !this.o.canBrowse()) return;
+    for (const { url } of this.o.shortcuts()) void this.o.favicons.loadShortcut(url, win.chrome.webContents);
+  }
+
   /** Called on every gate change. */
   gateChanged(open: boolean): void {
     if (open && this.navigator.release()) this.notice = null;
+    if (open && !this.gateWasOpen) this.refreshShortcutFavicons();
+    if (!open) this.o.favicons.cancelRequests();
+    this.gateWasOpen = open;
     this.broadcast();
   }
 

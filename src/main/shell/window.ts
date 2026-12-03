@@ -34,7 +34,7 @@ export interface WindowHost {
   suggest(win: ShellWindow, input: string): { items: LocalSuggestion[]; unavailable: boolean };
   activateSuggestion(target: LocalTab): boolean;
   favicon(url: string): string | null;
-  fetchFavicon(tab: Tab, url: string, icons: string[], chrome: WebContents): Promise<string | null>;
+  fetchFavicon(tab: Tab, url: string, icons: string[], chrome: WebContents, active: () => boolean, cache: boolean): Promise<string | null>;
   historyVisit(url: string, title: string): void;
   historyTitle(url: string, title: string): void;
   rendererDir: string;
@@ -873,8 +873,8 @@ export class ShellWindow implements TabHost {
   // ---- what the window's tabs tell it (TabHost) ----
 
   favicon(url: string): string | null { return this.host.favicon(url); }
-  fetchFavicon(tab: Tab, url: string, icons: string[]): Promise<string | null> {
-    return this.host.fetchFavicon(tab, url, icons, this.chrome.webContents);
+  fetchFavicon(tab: Tab, url: string, icons: string[], active: () => boolean, cache: boolean): Promise<string | null> {
+    return this.host.fetchFavicon(tab, url, icons, this.chrome.webContents, active, cache);
   }
   historyVisit(url: string, title: string): void { this.host.historyVisit(url, title); }
   historyTitle(url: string, title: string): void { this.host.historyTitle(url, title); }

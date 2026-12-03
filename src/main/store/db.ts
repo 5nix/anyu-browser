@@ -17,6 +17,7 @@ function initialize(file: string): DatabaseSync {
       db.exec('BEGIN');
       try {
         db.exec(migration.up);
+        migration.migrate?.(db);
         db.exec(`PRAGMA user_version = ${migration.version}`);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }

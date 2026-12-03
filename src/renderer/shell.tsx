@@ -21,7 +21,8 @@ const STATUS_MARK: Record<string, string | undefined> = { open: 'check', closed:
 let reported = '';
 function reportAnchors() {
   const anchors: Partial<Record<SurfaceName, Rect>> = {};
-  for (const el of document.querySelectorAll<HTMLElement>('[data-anchor]')) {
+  const visible = document.body.classList.contains('chrome-edge') ? [] : document.querySelectorAll<HTMLElement>('[data-anchor]');
+  for (const el of visible) {
     const r = el.getBoundingClientRect();
     anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
   }
@@ -371,6 +372,8 @@ function App() {
       setLocale(s.locale); document.documentElement.lang = s.locale === 'zh' ? 'zh-CN' : 'en';
       if (!editing.current && s.focus === 'page' && previous.current?.focus !== 'page') (document.activeElement as HTMLElement | null)?.blur();
       if (addressMenuOpen.current && previous.current?.surface?.name === 'contextMenu' && s.surface?.name !== 'contextMenu' && s.focus !== 'chrome') { addressMenuOpen.current = false; editing.current = false; }
+      document.body.classList.toggle('fullscreen', s.fullscreen);
+      document.body.classList.toggle('chrome-edge', s.chromeHidden && !s.chromeRevealed);
       previous.current = s;
       setState(s);
     };
@@ -379,7 +382,14 @@ function App() {
     cave.on('focusAddress', () => { address.current?.focus(); });
     cave.on('cancelAddressEdit', () => { addressMenuOpen.current = false; if (editing.current) address.current?.blur(); });
     cave.on('openFind', () => { if (findBox.current && findInput.current) { findBox.current.hidden = false; findInput.current.focus(); findInput.current.select(); } });
-    cave.on('resetFind', () => { if (findBox.current) findBox.current.hidden = true; if (findInput.current) findInput.current.value = ''; if (findCount.current) findCount.current.textContent = ''; setFindText(''); });
+    cave.on('resetFind', ({ keepText }) => {
+      if (findBox.current) findBox.current.hidden = true;
+      if (findCount.current) findCount.current.textContent = '';
+      if (!keepText) {
+        if (findInput.current) findInput.current.value = '';
+        setFindText('');
+      }
+    });
     cave.on('found', (r) => { if (r.tabId === previous.current?.active && findCount.current && findInput.current?.value === r.query && !findBox.current?.hidden) findCount.current.textContent = t('findCount', { active: r.active, total: r.total }); });
     void cave.getState().then(receive);
     const pointer = (e: PointerEvent) => { if (editing.current && !(e.target as Element).closest('#address-form')) address.current?.blur(); };
@@ -400,11 +410,6 @@ function App() {
     if (!editing.current && address.current) address.current.value = active?.kind === 'settings' ? '' : addressDisplay(active?.url ?? '').full;
     reportAnchors();
   });
-  const closeFind = () => {
-    if (findBox.current) findBox.current.hidden = true;
-    if (findCount.current) findCount.current.textContent = '';
-    cave.stopFind(true); void cave.focusPage();
-  };
   const stepFind = (forward: boolean) => {
     if (!findInput.current?.value) return;
     if (findCount.current) findCount.current.textContent = '';
@@ -422,7 +427,7 @@ function App() {
   const running = state?.downloads.filter((d) => d.state === 'progressing').length ?? 0;
   return <>
     <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" />
-    {cave.platform === 'win32' && state?.tabLayout === 'side' && <div id="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5C9.3 8 7.5 10.8 3.6 10.6C2.5 10.5 2.4 11.9 3.5 12C7 12.4 9.8 10.5 12 8.8C14.2 10.5 17 12.4 20.5 12C21.6 11.9 21.5 10.5 20.4 10.6C16.5 10.8 14.7 8 12 3.5Z" /><circle cx="12" cy="16" r="2.2" /></svg></div>}
+    {cave.platform === 'win32' && state?.tabLayout === 'side' && !state.fullscreen && <div id="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5C9.3 8 7.5 10.8 3.6 10.6C2.5 10.5 2.4 11.9 3.5 12C7 12.4 9.8 10.5 12 8.8C14.2 10.5 17 12.4 20.5 12C21.6 11.9 21.5 10.5 20.4 10.6C16.5 10.8 14.7 8 12 3.5Z" /><circle cx="12" cy="16" r="2.2" /></svg></div>}
     {state?.tabLayout === 'side' && <div id="side-resize" onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) void cave.setSidebarWidth(e.clientX); }} onDblClick={() => cave.setSidebarWidth(METRICS.side)} />}
     <nav id="nav">
       <button id="back" class="icon-btn" title={t('command_page_back')} disabled={!active?.canBack} onClick={() => cave.run('page.back')}><Icon name="arrow-left" /></button>
@@ -459,12 +464,12 @@ function App() {
       {canBookmarkTab(active) && <button id="bookmark" type="button" class={`icon-btn${state?.bookmarked ? ' bookmarked' : ''}`} title={t('command_bookmark_toggle')} aria-label={t('command_bookmark_toggle')} data-anchor="bookmarkEdit" onClick={() => cave.run('bookmark.toggle')}><Icon name="star" /></button>}
       {state?.zoomError && <span id="zoom-error" role="status">{t('zoomSaveFailed')}</span>}
     </form>
-    <div id="find" ref={findBox} hidden><input id="find-input" ref={findInput} placeholder={t('findPlaceholder')} spellcheck={false}
-      onKeyDown={(e) => { if (e.key === 'Enter') stepFind(!e.shiftKey); if (e.key === 'Escape') closeFind(); }}
+    <div id="find" ref={findBox} hidden onKeyDown={e => { if (e.key === 'Escape') void cave.closeFind(); }}><input id="find-input" ref={findInput} placeholder={t('findPlaceholder')} spellcheck={false}
+      onKeyDown={(e) => { if (e.key === 'Enter') stepFind(!e.shiftKey); }}
       maxLength={4096} onInput={(e) => { setFindText(e.currentTarget.value); if (findCount.current) findCount.current.textContent = ''; if (e.currentTarget.value) cave.find(e.currentTarget.value, true); else cave.stopFind(); }} /><span id="find-count" ref={findCount} />
       <button id="find-previous" class="icon-btn" title={t('findPrevious')} aria-label={t('findPrevious')} disabled={!findText} onClick={() => stepFind(false)}><Icon name="chevron-up" /></button>
       <button id="find-next" class="icon-btn" title={t('findNext')} aria-label={t('findNext')} disabled={!findText} onClick={() => stepFind(true)}><Icon name="chevron-down" /></button>
-      <button id="find-close" class="icon-btn" title={t('closeFind')} onClick={closeFind}><Icon name="x" /></button></div>
+      <button id="find-close" class="icon-btn" title={t('closeFind')} onClick={() => cave.closeFind()}><Icon name="x" /></button></div>
     <div id="tools">
       <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
       <button id="status" class={`icon-btn${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} data-anchor="status" onClick={() => cave.toggleSurface('status')}>

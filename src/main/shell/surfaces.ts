@@ -67,13 +67,19 @@ export class Surfaces {
     this.changed();
   }
 
-  close(restore = true): void {
-    if (this.disposed || !this.open_) return;
+  close(restore = true, animate = true): void {
+    if (this.disposed) return;
+    if (!animate) {
+      if (this.hideTimer) clearTimeout(this.hideTimer);
+      this.hideTimer = null;
+      this.park();
+    }
+    if (!this.open_) return;
     this.open_ = null;
     this.shadow(null);
     this.closed();
     this.changed();
-    this.schedulePark(160);
+    if (animate) this.schedulePark(160);
     if (restore && this.overlay.webContents.isFocused()) {
       if (this.focusBefore && !this.focusBefore.isDestroyed()) this.focusBefore.focus();
       else this.fallbackFocus();

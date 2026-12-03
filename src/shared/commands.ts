@@ -16,7 +16,8 @@ export interface CommandSpec {
 
 export const COMMANDS = {
   'app.quit': { label: 'command_app_quit', key: 'Ctrl+Shift+Q', macKey: 'Cmd+Q' },
-  'window.fullscreen': { label: 'command_window_fullscreen', key: 'F11', macKey: 'Ctrl+Cmd+F' },
+  'window.fullscreen': { label: 'command_window_fullscreen', key: 'F11', macKey: 'Ctrl+Cmd+F', macAlternatives: ['F11'] },
+  'window.hideChrome': { label: 'command_window_hideChrome', key: 'Shift+F11', alternatives: ['Ctrl+Shift+F'], macKey: 'Shift+Cmd+F' },
   'window.new': { label: 'command_window_new', key: 'CmdOrCtrl+N' },
   'tab.new': { label: 'command_tab_new', key: 'CmdOrCtrl+T' },
   'tab.duplicate': { label: 'tab_duplicate' },

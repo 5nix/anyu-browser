@@ -19,7 +19,8 @@ export function bindCommands(newWindow: () => void): Commands {
   };
   return {
     'app.quit': () => app.quit(),
-    'window.fullscreen': (win) => win.win.setFullScreen(!win.win.isFullScreen()),
+    'window.fullscreen': (win) => win.toggleFullscreen(),
+    'window.hideChrome': (win) => win.toggleChrome(),
     'window.new': () => newWindow(),
     'tab.new': (win) => void win.newTab(),
     'tab.duplicate': (win) => win.duplicateActive(),
@@ -72,7 +73,7 @@ export function appMenu(run: (id: CommandId) => void, canReopen = false, canBook
       submenu: [
         item('page.find'), item('page.reload'), item('page.reloadHard'), sep,
         item('zoom.in'), item('zoom.out'), item('zoom.reset'), sep,
-        item('devtools.toggle'), item('window.fullscreen'),
+        item('devtools.toggle'), item('window.fullscreen'), item('window.hideChrome'),
       ],
     },
     { label: t('menuNavigation'), submenu: [item('page.back'), item('page.forward'), item('tab.next'), item('tab.previous')] },

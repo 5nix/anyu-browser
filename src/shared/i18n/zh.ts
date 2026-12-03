@@ -139,6 +139,7 @@ export const zh = {
   session_discard: '丢弃',
   command_app_quit: "退出",
   command_window_fullscreen: "全屏",
+  command_window_hideChrome: "隐藏工具栏",
   command_window_new: "新建窗口",
   command_tab_new: "新建标签页",
   tab_mute: "静音标签页",

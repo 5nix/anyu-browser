@@ -29,6 +29,9 @@ export interface TabHost {
   focused(tab: Tab): void;
   outsidePress(): void;
   escapeSurface(): void;
+  pagePointer(): void;
+  enterHtmlFullscreen(tab: Tab): void;
+  leaveHtmlFullscreen(tab: Tab): void;
   found(tab: Tab, result: Electron.Result): void;
   /** A page asked for a new window: it becomes a tab, and the page keeps its opener. */
   opened(wc: WebContents, foreground: boolean): WebContents;
@@ -104,6 +107,7 @@ export class Tab {
     view.webContents.on('focus', () => this.host?.focused(this));
     view.webContents.on('context-menu', (_e, p) => this.host?.contextMenu(this, p));
     view.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.host?.pagePointer();
       if (mouse.type !== 'mouseDown') return;
       this.gesture.mark();
       if (this.kind === 'web') diagnosticLog.record('before-mouse-event', { tabId: this.id, type: mouse.type, url: diagnosticUrl(this.wc.getURL()) });
@@ -126,6 +130,8 @@ export class Tab {
         spellcheck: false,
         // A page that loads something does not take the keyboard: the user may be typing in the address bar.
         focusOnNavigation: false,
+        // ShellWindow owns the native transition so it can restore the previous mode.
+        disableHtmlFullscreenWindowResize: true,
       },
       ...(adopt && { webContents: adopt }),
     });
@@ -180,8 +186,16 @@ export class Tab {
     if (!this.wc.isDestroyed()) this.wc.close(); // 'destroyed' then tells the host
   }
 
+  exitHtmlFullscreen(): void {
+    if (this.wc.isDestroyed() || this.wc.isCrashed()) return;
+    // The top document also holds the fullscreen element when a child frame entered.
+    void this.wc.executeJavaScriptInIsolatedWorld(999, [{ code: 'document.fullscreenElement && document.exitFullscreen()' }]).catch(() => undefined);
+  }
+
   private wire(): void {
     const wc = this.wc;
+    wc.on('enter-html-full-screen', () => this.host?.enterHtmlFullscreen(this));
+    wc.on('leave-html-full-screen', () => { if (!wc.isDestroyed()) this.host?.leaveHtmlFullscreen(this); });
     const changed = () => this.host?.changed(this);
     const failures = new NavigationFailures();
     // Chromium supplies the TLS metadata with the document response; this observes existing
@@ -311,7 +325,7 @@ export class Tab {
       if (reason) return { action: 'deny' };
       return {
         action: 'allow',
-        overrideBrowserWindowOptions: { webPreferences: { focusOnNavigation: false } },
+        overrideBrowserWindowOptions: { webPreferences: { focusOnNavigation: false, disableHtmlFullscreenWindowResize: true } },
         createWindow: (options: BrowserWindowConstructorOptions & { webContents?: WebContents }) =>
           this.host!.opened(options.webContents!, disposition !== 'background-tab'),
       };

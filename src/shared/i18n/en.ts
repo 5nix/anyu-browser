@@ -139,6 +139,7 @@ export const en: Record<keyof typeof zh, string> = {
   session_discard: 'Discard',
   command_app_quit: "Quit",
   command_window_fullscreen: "Enter Full Screen",
+  command_window_hideChrome: "Hide Toolbar",
   command_window_new: "New Window",
   command_tab_new: "New Tab",
   tab_mute: "Mute Tab",

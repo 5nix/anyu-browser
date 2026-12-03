@@ -25,6 +25,7 @@ export const METRICS = {
   gap: 8,
   /** Corner radius of the page card. */
   radius: 10,
+  fullscreenEdge: 2,
   /** macOS window buttons: 14px circles at a 23px pitch (measured on macOS 27). */
   light: 14,
   lightPitch: 23,
@@ -58,11 +59,12 @@ export const FRAME = {
 } as const;
 
 /** Where the page (the active tab or the settings page) sits in a window of this content size. */
-export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side): Rect {
+export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, hideChrome = false): Rect {
+  if (hideChrome) return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
   const { strip, toolbar, gap, caption } = METRICS;
   // Side layout: the page is a rounded card beside the sidebar; on Windows/Linux it starts
   // below the caption-button band.
-  const box = layout === 'side' ? { left: sidebarWidth(sidebar), top: mac ? gap : caption, inset: gap } : { left: gap, top: strip + toolbar, inset: gap };
+  const box = layout === 'side' ? { left: sidebarWidth(sidebar), top: mac || fullscreen ? gap : caption, inset: gap } : { left: gap, top: strip + toolbar, inset: gap };
   return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
 }
 

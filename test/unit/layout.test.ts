@@ -16,6 +16,22 @@ test('the page fills what the chrome leaves free and clamps at tiny sizes', () =
   assert.deepEqual(pageBounds('side', 100, 4, true), { x: side, y: gap, width: 0, height: 0 }, 'never negative');
 });
 
+test('fullscreen removes the caption band and can fill either layout', () => {
+  const { gap, strip, toolbar } = METRICS;
+  const side = 300;
+  for (const mac of [true, false]) {
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), {
+      x: side, y: gap, width: 1280 - side - gap, height: 860 - 2 * gap,
+    });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), {
+      x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap,
+    });
+    for (const layout of ['top', 'side'] as const) {
+      assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, true), { x: 0, y: 0, width: 1280, height: 860 });
+    }
+  }
+});
+
 test('the chrome takes its sizes and frame colours from the shared values', () => {
   const css = read('renderer/shell.css');
   for (const [rule] of css.matchAll(/grid-template[^;]*;/g)) assert.doesNotMatch(rule, /\b(36|40|240)px/, 'no shared size is written out in a grid template');

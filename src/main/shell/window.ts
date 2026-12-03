@@ -111,6 +111,13 @@ export class ShellWindow implements TabHost {
   private visibleHome: number | null = null;
   private active: number | null = null;
   private zoomError = false;
+  private fullscreen = false;
+  private fullscreenTarget: boolean | null = null;
+  private chromeHidden = false;
+  private chromeRevealed = false;
+  private htmlFullscreenTabId: number | null = null;
+  private htmlFullscreenPrevWindow = false;
+  private findOpen = false;
   private findRequest: { tab: Tab; text: string; requestId: number } | null = null;
   /** The web tab most recently in front: "this site" for the settings page. */
   private lastWeb: number | null = null;
@@ -157,7 +164,11 @@ export class ShellWindow implements TabHost {
     this.overlay = new WebContentsView({ webPreferences: { ...ui, backgroundThrottling: false } });
     this.recovery = new WebContentsView({ webPreferences: { ...ui, focusOnNavigation: false } });
     this.recovery.webContents.on('focus', () => this.focused());
-    this.recovery.webContents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseDown') { this.outsidePress(); this.focused(); } });
+    this.recovery.webContents.on('before-input-event', this.escapeOnKeyDown);
+    this.recovery.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.pagePointer();
+      if (mouse.type === 'mouseDown') { this.outsidePress(); this.focused(); }
+    });
     this.overlay.setBackgroundColor('#00000000');
     this.shadow = new BrowserWindow({ parent: this.win, show: false, ...(process.platform === 'win32' ? { width: 1, height: 1 } : {}), backgroundColor: '#00000000', frame: false, transparent: true, hasShadow: false, focusable: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, roundedCorners: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     this.shadow.setIgnoreMouseEvents(true);
@@ -176,9 +187,11 @@ export class ShellWindow implements TabHost {
       v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       void v.webContents.loadFile(join(host.rendererDir, page));
     }
-    this.chrome.webContents.on('before-input-event', (_event, input) => { if (input.type === 'keyDown' && input.key === 'Escape') this.escapeSurface(); });
+    this.chrome.webContents.on('before-input-event', this.escapeOnKeyDown);
     this.chrome.webContents.on('focus', () => this.setFocus('chrome'));
     this.chrome.webContents.on('before-mouse-event', (_event, mouse) => {
+      if (mouse.type === 'mouseMove' && this.chromeHidden && !this.chromeRevealed) this.setFullscreenReveal(true);
+      if (mouse.type === 'mouseLeave') this.pagePointer();
       if (mouse.type !== 'mouseDown') return;
       const anchor = this.surfaces.anchor('suggestions');
       if (this.addressSession && (!anchor || mouse.x < anchor.x || mouse.x >= anchor.x + anchor.width || mouse.y < anchor.y || mouse.y >= anchor.y + anchor.height)) this.send(this.chrome, 'cancelAddressEdit');
@@ -218,6 +231,8 @@ export class ShellWindow implements TabHost {
     this.setup = this.host.shared().setup.step !== 'normal';
     this.win.contentView.addChildView(this.setup ? this.welcome : this.root);
     this.win.on('resize', () => this.layout());
+    this.win.on('enter-full-screen', () => this.fullscreenChanged(true));
+    this.win.on('leave-full-screen', () => this.fullscreenChanged(false));
     this.win.on('move', () => { if (this.alive) this.castShadow(this.shadowCard); });
     this.win.on('focus', () => { if (this.alive) host.focused(this); });
     this.win.on('blur', () => {
@@ -303,6 +318,9 @@ export class ShellWindow implements TabHost {
       settingsSection: this.settingsSection,
       zoomError: this.zoomError,
       site: web ? originOf(web.wc.getURL()) : '',
+      fullscreen: this.fullscreen,
+      chromeHidden: this.chromeHidden,
+      chromeRevealed: this.chromeRevealed,
       tabLayout: this.host.tabLayout(),
       sidebarWidth: this.host.sidebarWidth(),
       surface: this.surfaces.state,
@@ -635,20 +653,30 @@ export class ShellWindow implements TabHost {
     const tab = Tab.web(this.host.prepareTab, adopt);
     tab.host = this;
     if (saved) { tab.saved = { url: saved.url, title: saved.title, started: false }; tab.pinned = saved.pinned; }
-    tab.wc.on('render-process-gone', () => this.dropTabPermissions(tab.wc));
+    tab.wc.on('render-process-gone', () => {
+      this.leaveHtmlFullscreen(tab);
+      this.dropTabPermissions(tab.wc);
+    });
     if (!adopt) {
       const home = new WebContentsView({ webPreferences: { preload: this.host.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, focusOnNavigation: false } });
       home.webContents.on('will-navigate', (e) => e.preventDefault());
       home.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       home.webContents.on('focus', () => this.focused());
+      home.webContents.on('before-input-event', this.escapeOnKeyDown);
       home.webContents.on('context-menu', (_e, p) => { if (this.visibleHome === tab.id) this.showPageMenu(tab, p, home); });
-      home.webContents.on('before-mouse-event', (_event, mouse) => { if (mouse.type === 'mouseDown') { const bounds = home.getBounds(); this.send(this.chrome, 'cancelAddressEdit'); this.surfaces.outsidePress(bounds.x + mouse.x, bounds.y + mouse.y); this.focused(); } });
+      home.webContents.on('before-mouse-event', (_event, mouse) => {
+        if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.pagePointer();
+        if (mouse.type === 'mouseDown') { const bounds = home.getBounds(); this.send(this.chrome, 'cancelAddressEdit'); this.surfaces.outsidePress(bounds.x + mouse.x, bounds.y + mouse.y); this.focused(); }
+      });
       void home.webContents.loadFile(join(this.host.rendererDir, 'home.html'));
       this.homes.set(tab.id, home);
     }
     this.tabs.push(tab);
     if (adopt) this.committed(tab, tab.wc.getURL());
-    if (!saved && (foreground || this.active === null)) this.activate(tab.id);
+    if (!saved && (foreground || this.active === null)) {
+      this.activate(tab.id);
+      this.setFullscreenReveal(true);
+    }
     if (url) this.host.load(tab.wc, url);
     else if (!saved && !adopt && foreground && !this.setup) this.focusAddress();
     this.broadcast();
@@ -737,6 +765,7 @@ export class ShellWindow implements TabHost {
     const tab = this.tabs.find((t) => t.id === id);
     if (!tab) return;
     if (this.active !== id) {
+      this.exitHtmlFullscreen();
       this.resetFind();
       this.zoomError = false;
       const previous = this.tabs.find((t) => t.id === this.active);
@@ -930,6 +959,7 @@ export class ShellWindow implements TabHost {
     this.root.removeChildView(tab.view);
     if (this.lastWeb === tab.id) this.lastWeb = null;
     if (this.active === tab.id) this.active = null;
+    this.leaveHtmlFullscreen(tab);
     if (this.tabs.length === 0) {
       this.host.lastTabClosed();
       // This runs inside WebContents' native destroyed notification. Close its owner
@@ -947,7 +977,16 @@ export class ShellWindow implements TabHost {
     this.surfaces.outsidePress();
   }
 
-  escapeSurface(): void { if (this.alive) this.surfaces.escape(); }
+  private escapeOnKeyDown = (_event: Electron.Event, input: Electron.Input): void => {
+    if (input.type === 'keyDown' && input.key === 'Escape') this.escapeSurface();
+  };
+
+  escapeSurface(): void {
+    if (!this.alive) return;
+    if (this.surfaces.state) this.surfaces.escape();
+    else if (this.chromeRevealed && this.findOpen && this.focus === 'page') this.closeFind();
+    else if (this.chromeRevealed && !this.findOpen) this.setFullscreenReveal(false);
+  }
 
   focused(): void {
     if (!this.alive) return;
@@ -972,13 +1011,21 @@ export class ShellWindow implements TabHost {
     if (request && !request.tab.wc.isDestroyed()) request.tab.wc.stopFindInPage(keepSelection ? 'keepSelection' : 'clearSelection');
   }
 
-  private resetFind(): void {
-    this.stopFind();
-    this.send(this.chrome, 'resetFind');
+  closeFind(): void {
+    this.resetFind(true);
+    this.focusPage();
+  }
+
+  private resetFind(keepSelection = false): void {
+    this.findOpen = false;
+    this.stopFind(keepSelection);
+    this.send(this.chrome, 'resetFind', { keepText: keepSelection });
   }
 
   findNavigation(tab: Tab): void {
-    if (tab.id === this.active) this.resetFind();
+    if (tab.id !== this.active) return;
+    this.exitHtmlFullscreen();
+    this.resetFind();
   }
 
   found(tab: Tab, result: Electron.Result): void {
@@ -1150,6 +1197,8 @@ export class ShellWindow implements TabHost {
   }
 
   focusAddress(): void {
+    this.exitHtmlFullscreen();
+    this.setFullscreenReveal(true);
     this.chrome.webContents.focus();
     this.send(this.chrome, 'focusAddress');
   }
@@ -1157,8 +1206,104 @@ export class ShellWindow implements TabHost {
   openFind(): void {
     const tab = this.tabs.find(t => t.id === this.active && t.kind === 'web');
     if (!tab || this.visibleHome !== null || this.recoveryVisible) return;
+    this.exitHtmlFullscreen();
+    this.setFullscreenReveal(true);
+    this.findOpen = true;
     this.chrome.webContents.focus();
     this.send(this.chrome, 'openFind');
+  }
+
+  private get wantsFullscreen(): boolean {
+    // macOS delivers the native transition events asynchronously.
+    return this.fullscreenTarget ?? this.win.isFullScreen();
+  }
+
+  private setWindowFullscreen(fullscreen: boolean): void {
+    if (fullscreen === this.wantsFullscreen) return;
+    this.fullscreenTarget = fullscreen;
+    this.win.setFullScreen(fullscreen);
+  }
+
+  private fullscreenChanged(fullscreen: boolean): void {
+    if (!this.alive) return;
+    this.fullscreen = fullscreen;
+    if (this.fullscreenTarget === fullscreen) this.fullscreenTarget = null;
+    if (!fullscreen) {
+      this.chromeHidden = false;
+      this.chromeRevealed = false;
+      const tab = this.tabs.find(t => t.id === this.htmlFullscreenTabId);
+      this.htmlFullscreenTabId = null;
+      this.htmlFullscreenPrevWindow = false;
+      tab?.exitHtmlFullscreen();
+    }
+    this.layout();
+    this.broadcast();
+  }
+
+  toggleFullscreen(): void {
+    this.setWindowFullscreen(!this.wantsFullscreen);
+  }
+
+  toggleChrome(): void {
+    if (this.htmlFullscreenTabId !== null) return;
+    const fullscreen = this.wantsFullscreen;
+    this.chromeHidden = !fullscreen || !this.chromeHidden;
+    this.chromeRevealed = false;
+    if (this.chromeHidden) this.hideChrome();
+    this.layout();
+    this.broadcast();
+    if (!fullscreen) this.setWindowFullscreen(true);
+  }
+
+  pagePointer(): void {
+    if (this.chromeRevealed && !this.addressSession) this.setFullscreenReveal(false);
+  }
+
+  private setFullscreenReveal(reveal: boolean): void {
+    if (!this.alive || this.setup || !this.chromeHidden || this.htmlFullscreenTabId !== null || this.chromeRevealed === reveal) return;
+    if (!reveal && (this.surfaces.state || this.findOpen)) return;
+    this.chromeRevealed = reveal;
+    if (!reveal) this.hideChrome();
+    this.layout();
+    this.broadcast();
+  }
+
+  private hideChrome(): void {
+    this.addressSession = null;
+    this.surfaces.close(false, false);
+    this.resetFind();
+    this.send(this.chrome, 'cancelAddressEdit');
+    this.focusPage();
+  }
+
+  enterHtmlFullscreen(tab: Tab): void {
+    if (!this.alive) return;
+    if (this.setup || tab.id !== this.active) { tab.exitHtmlFullscreen(); return; }
+    if (this.htmlFullscreenTabId === tab.id) return;
+    this.htmlFullscreenPrevWindow = this.wantsFullscreen;
+    this.htmlFullscreenTabId = tab.id;
+    this.chromeRevealed = false;
+    this.hideChrome();
+    this.layout();
+    this.broadcast();
+    this.setWindowFullscreen(true);
+  }
+
+  leaveHtmlFullscreen(tab: Tab): void {
+    if (!this.alive || this.htmlFullscreenTabId !== tab.id) return;
+    const restoreWindow = !this.htmlFullscreenPrevWindow;
+    this.htmlFullscreenTabId = null;
+    this.htmlFullscreenPrevWindow = false;
+    this.layout();
+    this.broadcast();
+    if (restoreWindow) this.setWindowFullscreen(false);
+  }
+
+  private exitHtmlFullscreen(): void {
+    const tab = this.tabs.find(t => t.id === this.htmlFullscreenTabId);
+    if (!tab) return;
+    tab.exitHtmlFullscreen();
+    this.leaveHtmlFullscreen(tab);
   }
 
   private castShadow(card: Rect | null): void {
@@ -1192,6 +1337,7 @@ export class ShellWindow implements TabHost {
   /** Shows setup or the browser. The two never share the window: the other one is detached. */
   setSetup(enabled: boolean): void {
     if (enabled === this.setup || !this.alive) return;
+    if (enabled) this.exitHtmlFullscreen();
     this.setup = enabled;
     this.surfaces.close(false);
     this.addressSession = null;
@@ -1218,12 +1364,26 @@ export class ShellWindow implements TabHost {
     }
     if (mac) this.win.setWindowButtonPosition(trafficLightPosition(layout));
     else if (captionHeight(layout) !== this.caption) { this.caption = captionHeight(layout); this.win.setTitleBarOverlay({ height: this.caption }); }
-    this.chrome.setBounds(all);
+    const htmlFullscreen = this.htmlFullscreenTabId !== null;
+    const edge = this.chromeHidden && !this.chromeRevealed && !htmlFullscreen;
+    const fill = htmlFullscreen || edge;
+    this.chrome.setVisible(!htmlFullscreen);
+    // The edge is the entire native hit area while hidden. In other modes the page
+    // sits above the chrome, and the overlay always sits above both.
+    if (edge) {
+      this.root.addChildView(this.chrome);
+      this.root.addChildView(this.overlay);
+    } else {
+      this.root.addChildView(this.chrome, 0);
+    }
+    this.chrome.setBounds(edge
+      ? { ...all, ...(layout === 'top' ? { height: METRICS.fullscreenEdge } : { width: METRICS.fullscreenEdge }) }
+      : all);
     this.surfaces.fullBounds();
-    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth());
+    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, fill);
     for (const v of [...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery]) {
       v.setBounds(page);
-      v.setBorderRadius(METRICS.radius);
+      v.setBorderRadius(fill ? 0 : METRICS.radius);
     }
   }
 }

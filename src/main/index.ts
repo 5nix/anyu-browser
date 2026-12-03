@@ -465,6 +465,7 @@ async function start(): Promise<void> {
     find: (text, forward) => win.find(text, forward),
     stopFind: (keepSelection) => win.stopFind(keepSelection === true),
     focusPage: () => win.focusPage(),
+    closeFind: () => win.closeFind(),
     openSettings: (section) => win.openSettings(section),
     importBookmarks: async () => {
       const testPath = process.env.CAVE_TEST_HARNESS === '1' ? process.env.CAVE_TEST_BOOKMARK_FILE : undefined;
@@ -773,7 +774,7 @@ async function start(): Promise<void> {
       if ((name === 'retryTab' || name === 'backFromError' || name === 'recoveryStatus' || name === 'continueCertificate') && e.sender !== win.recovery.webContents) return;
       if (e.sender === win.recovery.webContents && !['getState', 'retryTab', 'backFromError', 'recoveryStatus', 'continueCertificate'].includes(name)) return;
       if (['testSuggestionMouse', 'testSuggestionBounds'].includes(name) && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
-      if (['beginAddress', 'suggestAddress', 'submitAddress'].includes(name) && e.sender !== win.chrome.webContents) return;
+      if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors') && e.sender !== win.chrome.webContents) return;
       if (name === 'openShortcutMenu' && !win.isActiveHome(e.sender)) return;

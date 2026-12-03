@@ -83,6 +83,7 @@ function Tabs({ state }: { state: ShellState }) {
   const finish = (commit: boolean, animate = true) => {
     const d = drag.current, el = tablist.current;
     if (!d || !el) return;
+    if (d.moved) paint(false);
     releaseDrag(d, el);
     if (!d.moved) return;
 
@@ -137,8 +138,8 @@ function Tabs({ state }: { state: ShellState }) {
     d.destination = d.from;
     for (const slot of candidates) {
       const midpoint = slot.start + slot.size / 2;
-      if (slot.i > d.from && center > midpoint) d.destination = slot.i;
-      if (slot.i < d.from && center < midpoint) {
+      if (slot.i > d.from && center >= midpoint - 0.5) d.destination = slot.i;
+      if (slot.i < d.from && center <= midpoint + 0.5) {
         d.destination = slot.i;
         break;
       }

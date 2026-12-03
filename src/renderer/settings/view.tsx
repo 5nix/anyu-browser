@@ -4,7 +4,7 @@ import type { Permission, CheckItem, MonitorUrlTestResult, PanelData, SearchEngi
 import { MAX_MONITOR_URLS, type Profile, type SubscriptionVia } from '../../shared/profile.ts';
 import { availableMonitorPresets, DEFAULT_TRACE_URL, monitorHttpsUrl, monitorTraceSuggestion, TRACE_PATH } from '../../shared/monitor-urls.ts';
 import { DEFAULT_PROFILE_ID, MAX_PROFILE_NAME_LENGTH } from '../../shared/profiles.ts';
-import { t, setLocale, type LocalePreference } from '../../shared/i18n/index.ts';
+import { formatTime, t, setLocale, type LocalePreference } from '../../shared/i18n/index.ts';
 import { SEARCH_PRESETS, isSearchEngine, subscriptionFetchBlock } from '../../shared/url.ts';
 import { GITHUB_REPO_URL } from '../../shared/updates.ts';
 import { builtinUa, uaModeLabel, type UaPreference } from '../../shared/ua.ts';
@@ -619,7 +619,7 @@ function AboutSection({ active, state, data, act, busy }: Props) {
   const u = state.update;
   const checking = u.status === 'checking' || busy.has('check-updates');
   const viaText = u.via === 'proxy' ? t('set.about.checkedViaProxy') : u.via === 'direct' ? t('set.about.checkedDirect') : '';
-  const timeText = u.checkedAt ? new Date(u.checkedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const timeText = u.checkedAt ? formatTime(new Date(u.checkedAt), state.systemTimezone, state.clock24Hour) : '';
   const metaSuffix = [viaText, timeText].filter(Boolean).join(' · ');
 
   let statusText = t('set.about.statusIdle');

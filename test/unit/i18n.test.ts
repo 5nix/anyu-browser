@@ -4,7 +4,7 @@ import { zh } from '../../src/shared/i18n/zh.ts';
 import { en } from '../../src/shared/i18n/en.ts';
 import { coreZh } from '../../src/shared/i18n/core.zh.ts';
 import { coreEn } from '../../src/shared/i18n/core.en.ts';
-import { setLocale, systemLocale, t } from '../../src/shared/i18n/index.ts';
+import { formatDate, formatTime, historyDay, setLocale, systemLocale, t } from '../../src/shared/i18n/index.ts';
 
 test('translation dictionaries have matching keys and placeholders', () => {
   const params = (s: string) => [...s.matchAll(/\{([^{}]+)\}/g)].map(m => m[1]).sort();
@@ -29,5 +29,20 @@ test('gate view follows locale changes without changing its facts', async () => 
     setLocale('zh'); assert.equal(viewGate(facts).reason, '出口 QM 与配置一致');
     setLocale('en'); assert.equal(viewGate(facts).reason, 'Exit country QM matches the configuration');
     setLocale('zh'); assert.equal(viewGate(facts).reason, '出口 QM 与配置一致');
+  } finally { setLocale('zh'); }
+});
+
+test('date and time formatters respect explicit system timezone across midnight', () => {
+  // 2026-12-03T01:30:00Z is Dec 3 09:30 in Asia/Shanghai, but Dec 2 20:30 in America/New_York.
+  const visit = new Date('2026-12-03T01:30:00Z');
+  const now = new Date('2026-12-03T06:00:00Z'); // Dec 3 14:00 in Shanghai, Dec 3 01:00 in New York.
+  try {
+    setLocale('en');
+    assert.equal(historyDay(visit, now, 'Asia/Shanghai'), 'Today');
+    assert.equal(historyDay(visit, now, 'America/New_York'), 'Yesterday');
+    assert.equal(formatTime(visit, 'Asia/Shanghai', true), '09:30');
+    assert.equal(formatTime(visit, 'America/New_York', true), '20:30');
+    assert.equal(formatDate(visit, 'Asia/Shanghai'), 'Dec 3, 2026');
+    assert.equal(formatDate(visit, 'America/New_York'), 'Dec 2, 2026');
   } finally { setLocale('zh'); }
 });

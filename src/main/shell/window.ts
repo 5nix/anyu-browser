@@ -1380,7 +1380,8 @@ export class ShellWindow implements TabHost {
       ? { ...all, ...(layout === 'top' ? { height: METRICS.fullscreenEdge } : { width: METRICS.fullscreenEdge }) }
       : all);
     this.surfaces.fullBounds();
-    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, fill);
+    const chromeMode = htmlFullscreen ? 'hidden' : edge ? 'edge' : 'shown';
+    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, chromeMode);
     for (const v of [...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery]) {
       v.setBounds(page);
       v.setBorderRadius(fill ? 0 : METRICS.radius);

@@ -25,7 +25,8 @@ export const METRICS = {
   gap: 8,
   /** Corner radius of the page card. */
   radius: 10,
-  fullscreenEdge: 2,
+  /** Visible edge strip when toolbar is hidden in immersive fullscreen (8px strip + centered handle). */
+  fullscreenEdge: 8,
   /** macOS window buttons: 14px circles at a 23px pitch (measured on macOS 27). */
   light: 14,
   lightPitch: 23,
@@ -58,9 +59,17 @@ export const FRAME = {
   dark: { frame: '#121213', symbol: '#ececed', surface: '#232325' },
 } as const;
 
+export type FullscreenChromeMode = 'shown' | 'edge' | 'hidden';
+
 /** Where the page (the active tab or the settings page) sits in a window of this content size. */
-export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, hideChrome = false): Rect {
-  if (hideChrome) return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
+export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: FullscreenChromeMode = 'shown'): Rect {
+  if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
+  if (chromeMode === 'edge') {
+    const edge = METRICS.fullscreenEdge;
+    return layout === 'side'
+      ? { x: edge, y: 0, width: Math.max(0, width - edge), height: Math.max(0, height) }
+      : { x: 0, y: edge, width: Math.max(0, width), height: Math.max(0, height - edge) };
+  }
   const { strip, toolbar, gap, caption } = METRICS;
   // Side layout: the page is a rounded card beside the sidebar; on Windows/Linux it starts
   // below the caption-button band.

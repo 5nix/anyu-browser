@@ -16,8 +16,8 @@ test('the page fills what the chrome leaves free and clamps at tiny sizes', () =
   assert.deepEqual(pageBounds('side', 100, 4, true), { x: side, y: gap, width: 0, height: 0 }, 'never negative');
 });
 
-test('fullscreen removes the caption band and can fill either layout', () => {
-  const { gap, strip, toolbar } = METRICS;
+test('fullscreen removes the caption band and supports edge strip and hidden modes', () => {
+  const { gap, strip, toolbar, fullscreenEdge } = METRICS;
   const side = 300;
   for (const mac of [true, false]) {
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), {
@@ -26,8 +26,14 @@ test('fullscreen removes the caption band and can fill either layout', () => {
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), {
       x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap,
     });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'edge'), {
+      x: 0, y: fullscreenEdge, width: 1280, height: 860 - fullscreenEdge,
+    });
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'edge'), {
+      x: fullscreenEdge, y: 0, width: 1280 - fullscreenEdge, height: 860,
+    });
     for (const layout of ['top', 'side'] as const) {
-      assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, true), { x: 0, y: 0, width: 1280, height: 860 });
+      assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, 'hidden'), { x: 0, y: 0, width: 1280, height: 860 });
     }
   }
 });

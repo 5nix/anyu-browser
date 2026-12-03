@@ -77,6 +77,7 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
   const savedKey = JSON.stringify(savedUrls);
   const [monitors, setMonitors] = useState(() => savedUrls.length ? savedUrls : ['']);
   const [results, setResults] = useState(() => new Map<string, MonitorUrlTestResult>());
+  const [presetsOpen, setPresetsOpen] = useState(false);
   useEffect(() => { setMonitors(savedUrls.length ? savedUrls : ['']); }, [savedKey]);
 
   const edit = (index: number, value: string) => setMonitors(prev => prev.map((url, i) => i === index ? value : url));
@@ -120,9 +121,17 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
         </div>
       </div>;
     })}
-    {presets.length > 0 && <div class="monitor-presets">
-      <small>{t('set.nodes.monitorPresets')}</small>
-      {presets.map(({ host, url }) => <button key={url} class="btn" disabled={saving || monitors.filter(value => value.trim()).length >= MAX_MONITOR_URLS} onClick={() => addPreset(url)}><Icon name="plus" />{host}</button>)}
+    {presets.length > 0 && <div class="monitor-presets-box">
+      <button type="button" class="btn link monitor-presets-toggle" aria-expanded={presetsOpen} onClick={() => setPresetsOpen(open => !open)}>
+        <span class="monitor-presets-chevron"><Icon name="chevron-right" /></span>
+        {t('set.nodes.monitorPresets')} ({presets.length})
+      </button>
+      {presetsOpen && <div class="monitor-preset-list" role="list">
+        {presets.map(({ label, host, url }) => <div class="monitor-preset-row" role="listitem" key={url}>
+          <span class="monitor-preset-info"><b>{label}</b><small>{host}</small></span>
+          <button type="button" class="btn" disabled={saving || monitors.filter(value => value.trim()).length >= MAX_MONITOR_URLS} onClick={() => addPreset(url)}><Icon name="plus" />{t('set.nodes.addSource')}</button>
+        </div>)}
+      </div>}
     </div>}
     <div class="editor-actions">
       <button class="btn" disabled={saving || monitors.length >= MAX_MONITOR_URLS} onClick={() => setMonitors(prev => [...prev, ''])}><Icon name="plus" />{t('set.nodes.monitorAdd')}</button>

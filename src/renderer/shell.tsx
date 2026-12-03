@@ -132,14 +132,15 @@ function Tabs({ state }: { state: ShellState }) {
     const candidates = slots.filter(slot => d.tabs[slot.i].pinned === d.tabs[d.from].pinned);
     const first = candidates[0], last = candidates[candidates.length - 1];
     const offset = Math.max(first.start - source.start, Math.min(last.start + last.size - source.size - source.start, shift));
-    const center = source.start + source.size / 2 + offset;
+    const dragStart = source.start + offset;
+    const dragEnd = dragStart + source.size;
 
-    // Start at the source and only cross slots in the direction the tab has moved.
+    // Chrome-style swap: trigger as soon as the dragged tab's leading edge crosses a neighbor's midpoint (50%).
     d.destination = d.from;
     for (const slot of candidates) {
       const midpoint = slot.start + slot.size / 2;
-      if (slot.i > d.from && center >= midpoint - 0.5) d.destination = slot.i;
-      if (slot.i < d.from && center <= midpoint + 0.5) {
+      if (slot.i > d.from && dragEnd >= midpoint) d.destination = slot.i;
+      if (slot.i < d.from && dragStart <= midpoint) {
         d.destination = slot.i;
         break;
       }

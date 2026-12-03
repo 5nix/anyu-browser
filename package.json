@@ -135,6 +135,7 @@
     "publish": null
   },
   "dependencies": {
-    "preact": "^11.2.0"
+    "preact": "^11.2.0",
+    "tldts": "^7.6.4"
   }
 }

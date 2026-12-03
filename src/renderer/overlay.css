@@ -13,6 +13,8 @@ body { user-select: none; }
 .surface.modal.in { transition: opacity 140ms var(--ease-out); }
 
 .ui-menu { max-height: calc(var(--window-height) - 16px); }
+#contextMenu .ui-menu { max-width: calc(var(--window-width) - 16px); }
+#contextMenu .ui-menu button > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 
 /* The compact form of the settings status page (gate-status.tsx, shared rules in ui.css): one line per condition. */
 #status { width: 340px; padding: 14px 16px 0; }

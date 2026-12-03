@@ -147,6 +147,7 @@ export class Browser extends EventEmitter {
         for (const window of this.windows) if (window !== win) window.broadcast();
       },
       canBrowse: o.canBrowse,
+      newWindow: (url) => { this.newWindow(url); },
       run: (id, win) => this.run(id, win),
       prepareTab: o.prepareTab,
       suggest: (win, input) => {

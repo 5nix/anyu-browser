@@ -10,7 +10,7 @@ import { moveOrder, pinOrder } from './tab-order.ts';
 import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
-import { canBookmarkTab, toUrl } from '../../shared/url.ts';
+import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
 import { FRAME, METRICS, SETUP_CAPTION, captionHeight, pageBounds, setupTrafficLights } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
 import { mac, titleBar, trafficLightPosition } from '../platform.ts';
@@ -48,6 +48,7 @@ export interface WindowHost {
   updateMenuOpened(win: ShellWindow): void;
   refreshProfiles(): void;
   canBrowse(): boolean;
+  newWindow(url?: string): void;
   run(id: CommandId, win: ShellWindow): void;
   prepareTab(wc: WebContents): void;
   allowCertificate(host: string, fingerprint: string): boolean;
@@ -1056,7 +1057,8 @@ export class ShellWindow implements TabHost {
     try {
       const bounds = view.getBounds(), all = this.win.getContentBounds(), wc = view.webContents;
       const x = Math.max(0, Math.min(all.width, bounds.x + p.x)), y = Math.max(0, Math.min(all.height, bounds.y + p.y));
-      this.showMenu('page', pageMenu(p, wc.navigationHistory.canGoBack(), wc.navigationHistory.canGoForward(), this.host.canBrowse()), { x, y, width: 0, height: 0 }, tab, p);
+      const items = pageMenu(p, wc.navigationHistory.canGoBack(), wc.navigationHistory.canGoForward(), this.host.canBrowse(), this.host.shared().searchEngine);
+      this.showMenu('page', items, { x, y, width: 0, height: 0 }, tab, p);
       if (this.menu) this.menu.pageContents = wc;
     } catch { this.surfaces.close(); }
   }
@@ -1101,7 +1103,20 @@ export class ShellWindow implements TabHost {
     try {
       switch (id) {
         case 'openLink': if (validWeb(p.linkURL)) this.newTab(p.linkURL, undefined, false); break;
+        case 'openLinkWindow': if (validWeb(p.linkURL)) this.host.newWindow(p.linkURL); break;
         case 'copyLink': clipboard.writeText(p.linkURL); break;
+        case 'copyLinkText': clipboard.writeText(p.linkText); break;
+        case 'saveLink': if (this.host.canBrowse() && validWeb(p.linkURL) && /^https?:/i.test(p.linkURL)) wc.downloadURL(p.linkURL); break;
+        case 'openSelectedUrl': {
+          const url = selectedUrl(p.selectionText);
+          if (!p.linkURL && validWeb(url)) this.newTab(url, undefined, true);
+          break;
+        }
+        case 'searchSelection': {
+          const query = p.selectionText.trim();
+          if (query) this.newTab(searchUrl(query, this.host.shared().searchEngine), undefined, true);
+          break;
+        }
         case 'openImage': if (validWeb(p.srcURL)) this.newTab(p.srcURL, undefined, false); break;
         case 'copyImage': wc.copyImageAt(p.x, p.y); break;
         case 'saveImage': if (this.host.canBrowse() && validWeb(p.srcURL) && /^https?:/i.test(p.srcURL)) wc.downloadURL(p.srcURL); break;

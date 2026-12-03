@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shortcutUrl } from '../../src/shared/shortcut.ts';
-import { canBookmarkTab, canBookmarkUrl, isSubscriptionUrl, MAX_SUBSCRIPTION_URL_LENGTH, subscriptionFetchBlock, subscriptionUrlError, toUrl } from '../../src/shared/url.ts';
+import { canBookmarkTab, canBookmarkUrl, isSubscriptionUrl, MAX_SUBSCRIPTION_URL_LENGTH, searchEngineName, searchUrl, selectedUrl, subscriptionFetchBlock, subscriptionUrlError, toUrl } from '../../src/shared/url.ts';
 
 test('address bar input', () => {
   assert.equal(toUrl('example.com'), 'https://example.com');
@@ -10,6 +10,36 @@ test('address bar input', () => {
   assert.equal(toUrl('what is a fox'), 'https://duckduckgo.com/?q=what%20is%20a%20fox');
   assert.equal(toUrl(''), 'about:blank');
   assert.equal(toUrl('javascript:alert(1)'), 'https://duckduckgo.com/?q=javascript%3Aalert(1)');
+});
+
+test('selected text uses the search template even when it is a URL', () => {
+  assert.equal(searchUrl('https://example.com/a?b=1', { kind: 'bing' }), 'https://www.bing.com/search?q=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1');
+  assert.equal(searchUrl('one\ntwo', { kind: 'google' }), 'https://www.google.com/search?q=one%0Atwo');
+  assert.equal(searchUrl('🦊\uD800', { kind: 'bing' }), 'https://www.bing.com/search?q=%F0%9F%A6%8A%EF%BF%BD');
+  const custom = { kind: 'custom', template: 'https://search.example.com/?term={query}' } as const;
+  assert.equal(searchUrl('狐 & #%', custom), 'https://search.example.com/?term=%E7%8B%90%20%26%20%23%25');
+  assert.equal(searchEngineName(custom), 'search.example.com');
+  assert.equal(searchEngineName({ kind: 'google' }), 'Google');
+  assert.equal(searchEngineName({ kind: 'custom', template: 'invalid' }), 'DuckDuckGo');
+});
+
+test('plain-text selections recognize HTTP links and bare domains', () => {
+  for (const [input, expected] of [
+    ['\n https://example.com/a?b=1 \n', 'https://example.com/a?b=1'],
+    ['http://localhost:8080/path', 'http://localhost:8080/path'],
+    ['example.com/path', 'https://example.com/path'],
+    ['example.co.uk:8443/path', 'https://example.co.uk:8443/path'],
+    ['foo.bar/path', 'https://foo.bar/path'],
+    ['127.0.0.1:8080/path', 'https://127.0.0.1:8080/path'],
+    ['[::1]:8080', 'https://[::1]:8080'],
+  ]) assert.equal(selectedUrl(input), expected, input);
+  for (const input of [
+    '', 'v1.2', 'file.ts', 'foo.invalid', 'foo..com', '-foo.com', 'co.uk',
+    'example.com\n/path', 'example.com\nmore text', 'https://example.com/word word',
+    'about:blank', 'data:text/plain,x', 'blob:https://example.com/id', 'javascript:alert(1)',
+    'ftp://example.com', 'https://', 'https:///example.com', 'example.com:65536', '127.1',
+    'https://example.com/' + 'a'.repeat(2048),
+  ]) assert.equal(selectedUrl(input), null, input);
 });
 
  test('search templates encode input', () => {

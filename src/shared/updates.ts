@@ -10,12 +10,39 @@ export interface ParsedVersion {
   pre: string[];
 }
 
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  size: number;
+}
+
 export interface UpdateRelease {
   version: string;
   tag: string;
   url: string;
   prerelease: boolean;
   publishedAt: string | null;
+  assets: UpdateAsset[];
+  checksumsUrl: string | null;
+  checksumsSigUrl: string | null;
+}
+
+export type UpdateInstallMode = 'mac-app' | 'mac-dmg' | 'win-nsis' | 'win-portable' | 'manual';
+
+export interface UpdateTarget {
+  platform: string;
+  arch: string;
+  runningUnderArm64Translation?: boolean;
+  winInstallKind?: 'nsis' | 'portable';
+  macCanReplace?: boolean;
+  isPackaged?: boolean;
+  signatureEnforced?: boolean;
+}
+
+export interface SelectedUpdateAsset {
+  asset: UpdateAsset;
+  fallbackAsset: UpdateAsset | null;
+  installMode: UpdateInstallMode;
 }
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/i;
@@ -85,6 +112,55 @@ export function isAllowedGithubReleaseUrl(raw: unknown): raw is string {
   return url.pathname === '/5nix/anyu-browser' || url.pathname.startsWith('/5nix/anyu-browser/');
 }
 
+export function isAllowedGithubAssetUrl(raw: unknown, expectedTag?: string, expectedName?: string): raw is string {
+  if (typeof raw !== 'string' || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  const prefix = '/5nix/anyu-browser/releases/download/';
+  if (url.protocol !== 'https:' || url.host !== 'github.com' || url.username || url.password
+    || !url.pathname.startsWith(prefix)) return false;
+  if (expectedTag === undefined || expectedName === undefined) return true;
+  if (![expectedTag, expectedName].every(isAssetPathSegment)) return false;
+
+  // The URL parser normalizes dot segments. Check the original path as well.
+  const rawPath = /^https:\/\/[^/?#\\]+(\/[^?#]*)/i.exec(raw)?.[1];
+  if (!rawPath?.startsWith(prefix)) return false;
+  try {
+    return [rawPath, url.pathname].every(path => {
+      const segments = path.slice(prefix.length).split('/');
+      return segments.length === 2 && decodeURIComponent(segments[0]) === expectedTag
+        && decodeURIComponent(segments[1]) === expectedName;
+    });
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedGithubDownloadUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  if (url.host === 'github.com') return url.pathname.startsWith('/5nix/anyu-browser/');
+  return url.host === 'objects.githubusercontent.com' || url.host === 'release-assets.githubusercontent.com'
+    || url.host === 'github-releases.githubusercontent.com';
+}
+
+function isAssetPathSegment(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== '.' && value !== '..' && !/[/\\\x00-\x1f\x7f]/.test(value);
+}
+
+function parseUpdateAssets(raw: unknown, tag: string): UpdateAsset[] {
+  if (!Array.isArray(raw)) return [];
+  const assets: UpdateAsset[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const { name, browser_download_url: url, size } = item as Record<string, unknown>;
+    if (!isAssetPathSegment(name) || !isAllowedGithubAssetUrl(url, tag, name)) continue;
+    if (typeof size !== 'number' || !Number.isInteger(size) || size < 0) continue;
+    assets.push({ name, url, size });
+  }
+  return assets;
+}
+
 export function pickLatestRelease(releases: unknown, currentVersion: string): UpdateRelease | null {
   const current = parseVersion(currentVersion);
   if (!current || !Array.isArray(releases)) return null;
@@ -99,16 +175,67 @@ export function pickLatestRelease(releases: unknown, currentVersion: string): Up
     if (!parsed || !version) continue;
     if (!isAllowedGithubReleaseUrl(record.html_url)) continue;
     if (compareParsedVersions(parsed, current) <= 0) continue;
+    const tag = record.tag_name.trim();
+    const assets = parseUpdateAssets(record.assets, tag);
     const candidate: UpdateRelease = {
       version,
-      tag: record.tag_name.trim(),
+      tag,
       url: record.html_url,
       prerelease: Boolean(record.prerelease) || parsed.pre.length > 0,
       publishedAt: typeof record.published_at === 'string' ? record.published_at : null,
+      assets,
+      checksumsUrl: assets.find(asset => asset.name === 'SHA256SUMS.txt')?.url ?? null,
+      checksumsSigUrl: assets.find(asset => asset.name === 'SHA256SUMS.txt.sig')?.url ?? null,
     };
     if (!best || compareParsedVersions(parsed, best.parsed) > 0) {
       best = { parsed, release: candidate };
     }
   }
   return best?.release ?? null;
+}
+
+export function selectUpdateAsset(release: UpdateRelease, target: UpdateTarget): SelectedUpdateAsset | null {
+  const { platform } = target;
+  const os = platform === 'darwin' ? 'mac' : platform === 'win32' ? 'win' : platform;
+  const arch = platform === 'darwin' && target.runningUnderArm64Translation ? 'arm64' : target.arch;
+  // Match productName and build.artifactName from package.json.
+  const find = (extension: string, artifactArch = arch) => {
+    const name = `Anyu-${release.version}-${os}-${artifactArch}.${extension}`.toLowerCase();
+    return release.assets?.find(asset => asset.name.toLowerCase() === name) ?? null;
+  };
+
+  const allowAutoInstall = target.signatureEnforced !== false;
+
+  if (platform === 'darwin') {
+    const zip = find('zip');
+    const dmg = find('dmg');
+    if (allowAutoInstall && target.macCanReplace === true && zip) return { asset: zip, fallbackAsset: dmg, installMode: 'mac-app' };
+    if (dmg) return { asset: dmg, fallbackAsset: zip, installMode: 'mac-dmg' };
+    if (zip) return { asset: zip, fallbackAsset: null, installMode: 'manual' };
+  }
+  if (platform === 'win32') {
+    const exe = find('exe');
+    const zip = find('zip');
+    if (target.winInstallKind === 'portable') {
+      if (zip) return { asset: zip, fallbackAsset: exe, installMode: 'win-portable' };
+      return exe ? { asset: exe, fallbackAsset: null, installMode: 'manual' } : null;
+    }
+    if (exe) return { asset: exe, fallbackAsset: zip, installMode: allowAutoInstall ? 'win-nsis' : 'manual' };
+    if (zip) return { asset: zip, fallbackAsset: null, installMode: 'win-portable' };
+  }
+  if (platform === 'linux') {
+    const deb = arch === 'x64' ? find('deb', 'amd64') ?? find('deb') : find('deb');
+    if (deb) return { asset: deb, fallbackAsset: null, installMode: 'manual' };
+  }
+  return null;
+}
+
+export function parseSha256Sums(text: string): Map<string, string> {
+  const sums = new Map<string, string>();
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([0-9a-fA-F]{64})\s+[* ]?(.+)$/.exec(line);
+    if (!match || !match[2].trim()) continue;
+    sums.set(match[2].replace(/^\.\//, ''), match[1].toLowerCase());
+  }
+  return sums;
 }

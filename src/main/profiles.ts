@@ -143,6 +143,11 @@ export class ProfileManager {
     return pid !== undefined && this.probePid(pid);
   }
 
+  async runningOtherIds(): Promise<string[]> {
+    const registry = await this.readRegistry();
+    return registry.entries.map(entry => entry.id).filter(id => id !== this.currentId && this.isRunning(id));
+  }
+
   async list(currentProfileLive?: Profile): Promise<ProfileSummary[]> {
     const registry = await this.readRegistry();
     return Promise.all(registry.entries.map(async entry => {

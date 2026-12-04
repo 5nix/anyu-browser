@@ -1,10 +1,12 @@
-import { describe, it } from 'node:test';
+import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { compareVersions, isAllowedGithubReleaseUrl, parseVersion, pickLatestRelease } from '../../src/shared/updates.ts';
-import { UpdateChecker } from '../../src/main/updater.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+import { GITHUB_RELEASES_API, compareVersions, isAllowedGithubReleaseUrl, parseVersion, pickLatestRelease } from '../../src/shared/updates.ts';
+import { UpdateChecker, type UpdateCheckerOptions, type UpdateState } from '../../src/main/updater.ts';
 
 describe('updates semver & release selection', () => {
   it('parses valid versions and rejects invalid ones', () => {
@@ -44,6 +46,9 @@ describe('updates semver & release selection', () => {
       url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.2',
       prerelease: true,
       publishedAt: '2026-11-19T00:00:00Z',
+      assets: [],
+      checksumsUrl: null,
+      checksumsSigUrl: null,
     });
     assert.equal(pickLatestRelease(releases, '0.5.1-beta.2'), null);
   });
@@ -92,6 +97,52 @@ describe('UpdateChecker routing & auto-check', () => {
     }
   });
 
+  it('rejects a redirect on a direct release check without following it', async (t) => {
+    const directFetch = t.mock.fn(async (_url: string, _init?: RequestInit) => Response.redirect(
+      'https://api.github.com/repos/5nix/anyu-browser/releases/latest',
+    ));
+    const { checker } = downloadFixture(t, { checker: { isGateOpen: () => false, directFetch } });
+
+    const state = await checker.checkNow();
+    assert.equal(state.status, 'error');
+    assert.deepEqual(state.error, { kind: 'invalid' });
+    assert.equal(directFetch.mock.callCount(), 1);
+    assert.equal(directFetch.mock.calls[0].arguments[0], GITHUB_RELEASES_API);
+    assert.equal(directFetch.mock.calls[0].arguments[1]?.redirect, 'manual');
+  });
+
+  it('follows proxy API redirects only inside the release repository while the gate is open', async (t) => {
+    const allowedPath = '/repos/5nix/anyu-browser/releases?page=2';
+    const allowedUrl = new URL(allowedPath, GITHUB_RELEASES_API).href;
+    let location = allowedPath;
+    let gateOpen = true;
+    let closeGateOnRedirect = false;
+    const proxyFetch = t.mock.fn(async (url: string, _init?: RequestInit) => {
+      if (url === GITHUB_RELEASES_API) {
+        if (closeGateOnRedirect) gateOpen = false;
+        return new Response(null, { status: 302, headers: { location } });
+      }
+      assert.equal(url, allowedUrl);
+      return Response.json([]);
+    });
+    const { checker, directCalls } = downloadFixture(t, { checker: { isGateOpen: () => gateOpen, proxyFetch } });
+
+    assert.equal((await checker.checkNow()).status, 'latest');
+    assert.deepEqual(proxyFetch.mock.calls.map(({ arguments: [url, init] }) => [url, init?.redirect]), [
+      [GITHUB_RELEASES_API, 'manual'], [allowedUrl, 'manual'],
+    ]);
+
+    location = '/repos/another/repository/releases';
+    assert.deepEqual((await checker.checkNow()).error, { kind: 'invalid' });
+    assert.equal(proxyFetch.mock.callCount(), 3);
+
+    location = allowedPath;
+    closeGateOnRedirect = true;
+    assert.deepEqual((await checker.checkNow()).error, { kind: 'invalid' });
+    assert.equal(proxyFetch.mock.callCount(), 4);
+    assert.deepEqual(directCalls, []);
+  });
+
   it('falls back to direct auto-check after startup grace when gate does not open', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cave-updater-grace-'));
     try {
@@ -129,7 +180,7 @@ describe('UpdateChecker routing & auto-check', () => {
       const cacheFile = join(dir, 'update-check.json');
       const now = 1_700_000_000_000;
       writeFileSync(cacheFile, JSON.stringify({
-        version: 1,
+        version: 2,
         currentVersion: '0.5.0',
         checkedAt: now - 1000,
         via: 'direct',
@@ -139,6 +190,9 @@ describe('UpdateChecker routing & auto-check', () => {
           url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1',
           prerelease: false,
           publishedAt: null,
+          assets: [],
+          checksumsUrl: null,
+          checksumsSigUrl: null,
         },
       }));
       let fetched = 0;
@@ -182,5 +236,406 @@ describe('UpdateChecker routing & auto-check', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+const updateTag = 'v0.5.1';
+const packageName = 'Anyu-0.5.1-win-x64.exe';
+const assetBase = `https://github.com/5nix/anyu-browser/releases/download/${updateTag}`;
+const packageUrl = `${assetBase}/${packageName}`;
+const checksumsUrl = `${assetBase}/SHA256SUMS.txt`;
+const signatureUrl = `${checksumsUrl}.sig`;
+const packageBytes = Buffer.from('anyu update package');
+const packageSha256 = createHash('sha256').update(packageBytes).digest('hex');
+const checksums = `${packageSha256}  ${packageName}\n`;
+
+function downloadFixture(t: TestContext, options: {
+  packageName?: string;
+  packageSize?: number;
+  packageRedirect?: string;
+  checksums?: string;
+  signature?: string;
+  packageResponse?: (signal: AbortSignal | null | undefined) => Response;
+  checker?: Partial<UpdateCheckerOptions>;
+} = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'cave-updater-download-'));
+  const destDir = join(dir, 'updates', updateTag);
+  const states: UpdateState[] = [];
+  const proxyCalls: string[] = [];
+  const redirectModes: Array<RequestRedirect | undefined> = [];
+  const directCalls: string[] = [];
+  const assetName = options.packageName ?? packageName;
+  const assetUrl = `${assetBase}/${assetName}`;
+  const manifest = options.checksums ?? `${packageSha256}  ${assetName}\n`;
+  const assets = [
+    { name: assetName, size: options.packageSize ?? packageBytes.length, browser_download_url: assetUrl },
+    { name: 'SHA256SUMS.txt', size: manifest.length, browser_download_url: checksumsUrl },
+  ];
+  if (options.signature !== undefined) {
+    assets.push({ name: 'SHA256SUMS.txt.sig', size: options.signature.length, browser_download_url: signatureUrl });
+  }
+  const release = [{ tag_name: updateTag, html_url: `https://github.com/5nix/anyu-browser/releases/tag/${updateTag}`, assets }];
+  const onChange = options.checker?.onChange;
+  const checker = new UpdateChecker({
+    currentVersion: '0.5.0',
+    cacheFile: join(dir, 'update-check.json'),
+    autoCheck: false,
+    isGateOpen: () => true,
+    target: { platform: 'win32', arch: 'x64', winInstallKind: 'nsis' },
+    publicKeyPem: null,
+    proxyFetch: async (url, init) => {
+      proxyCalls.push(url);
+      redirectModes.push(init?.redirect);
+      if (url === GITHUB_RELEASES_API) return Response.json(release);
+      if (url === checksumsUrl) return new Response(manifest);
+      if (url === signatureUrl) return new Response(options.signature);
+      if (url === assetUrl) {
+        if (options.packageRedirect) return Response.redirect(options.packageRedirect);
+        return options.packageResponse?.(init?.signal) ?? new Response(packageBytes);
+      }
+      if (url === options.packageRedirect) return new Response(packageBytes);
+      assert.fail(`Unexpected proxied request: ${url}`);
+    },
+    directFetch: async (url) => {
+      directCalls.push(url);
+      assert.fail(`Unexpected direct request: ${url}`);
+    },
+    ...options.checker,
+    onChange: state => {
+      states.push(state);
+      onChange?.(state);
+    },
+  });
+  t.after(() => {
+    checker.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { checker, states, proxyCalls, redirectModes, directCalls, destDir, filePath: join(destDir, assetName), assets };
+}
+
+describe('UpdateChecker downloads and installation', () => {
+  it('refuses to download with the gate closed without fetching through either route', async (t) => {
+    let gateOpen = true;
+    const { checker, proxyCalls, directCalls } = downloadFixture(t, { checker: { isGateOpen: () => gateOpen } });
+    assert.equal((await checker.checkNow()).status, 'available');
+    gateOpen = false;
+    proxyCalls.length = 0;
+
+    const state = await checker.downloadUpdate();
+    assert.equal(state.status, 'error');
+    assert.equal(state.progress, null);
+    assert.deepEqual(state.error, { kind: 'gateClosed' });
+    assert.deepEqual(proxyCalls, []);
+    assert.deepEqual(directCalls, []);
+  });
+
+  it('follows allowed HTTPS download redirects manually and blocks foreign hosts before fetching them', async (t) => {
+    const allowedUrl = 'https://objects.githubusercontent.com/anyu/update';
+    const foreignUrl = 'https://example.com/anyu/update';
+    const allowed = downloadFixture(t, { packageRedirect: allowedUrl });
+    const blocked = downloadFixture(t, { packageRedirect: foreignUrl });
+    await allowed.checker.checkNow();
+    await blocked.checker.checkNow();
+
+    assert.equal((await allowed.checker.downloadUpdate()).status, 'ready');
+    assert.deepEqual(allowed.proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, packageUrl, allowedUrl]);
+    assert.deepEqual(allowed.redirectModes, ['manual', 'manual', 'manual', 'manual']);
+    const rejected = await blocked.checker.downloadUpdate();
+    assert.equal(rejected.status, 'error');
+    assert.deepEqual(rejected.error, { kind: 'invalid' });
+    assert.deepEqual(blocked.proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, packageUrl]);
+    assert.deepEqual(blocked.redirectModes, ['manual', 'manual', 'manual']);
+  });
+
+  it('streams via the proxy, reports progress and writes the verified package', async (t) => {
+    const { checker, states, proxyCalls, directCalls, destDir, filePath } = downloadFixture(t, {
+      packageSize: 0,
+      packageResponse: () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(packageBytes.subarray(0, 5));
+          controller.enqueue(packageBytes.subarray(5));
+          controller.close();
+        },
+      }), { headers: { 'content-length': String(packageBytes.length) } }),
+    });
+    assert.equal((await checker.checkNow()).selectedAsset?.asset.name, packageName);
+    const updatesDir = dirname(destDir);
+    const obsoleteDir = join(updatesDir, 'v0.4.8');
+    const activePartialDir = join(updatesDir, 'v0.4.9');
+    const currentVersionDir = join(updatesDir, 'v0.5.0');
+    const otherUpdateDir = join(updatesDir, 'v0.5.1-beta.1');
+    for (const dir of [obsoleteDir, activePartialDir, currentVersionDir, otherUpdateDir]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    writeFileSync(join(activePartialDir, `${packageName}.part.123`), 'partial');
+
+    const state = await checker.downloadUpdate();
+    assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, packageUrl]);
+    assert.deepEqual(directCalls, []);
+    assert.ok(states.some(state => state.status === 'downloading' && state.progress?.received === 0));
+    assert.ok(states.some(state => state.status === 'downloading' && state.progress?.received === packageBytes.length
+      && state.progress.total === packageBytes.length));
+    assert.ok(states.some(state => state.status === 'verifying'));
+    assert.equal(state.status, 'ready');
+    assert.equal(state.progress, null);
+    assert.deepEqual(state.ready, {
+      tag: updateTag, version: '0.5.1', filePath, fileName: packageName,
+      assetUrl: packageUrl, sha256: packageSha256, installMode: 'manual', verifiedSignature: false,
+    });
+    assert.deepEqual(readFileSync(filePath), packageBytes);
+    assert.deepEqual(readdirSync(destDir), [packageName]);
+    assert.equal(existsSync(obsoleteDir), false);
+    assert.ok(existsSync(activePartialDir));
+    assert.ok(existsSync(currentVersionDir));
+    assert.ok(existsSync(otherUpdateDir));
+
+    const refreshed = await checker.checkNow();
+    assert.equal(refreshed.status, 'ready');
+    assert.deepEqual(refreshed.ready, state.ready);
+  });
+
+  it('invalidates the ready package when its asset URL changes on the same tag', async (t) => {
+    const { checker, assets } = downloadFixture(t);
+    await checker.checkNow();
+    assert.equal((await checker.downloadUpdate()).ready?.assetUrl, packageUrl);
+
+    const refreshedUrl = `${assetBase}/${packageName.replace(/^A/, '%41')}`;
+    assets[0].browser_download_url = refreshedUrl;
+    const state = await checker.checkNow();
+    assert.equal(state.status, 'available');
+    assert.equal(state.available?.tag, updateTag);
+    assert.equal(state.selectedAsset?.asset.url, refreshedUrl);
+    assert.equal(state.selectedAsset?.installMode, 'manual');
+    assert.equal(state.ready, null);
+  });
+
+  it('invalidates the ready package when its install mode changes on the same tag and URL', async (t) => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const macZip = 'Anyu-0.5.1-mac-arm64.zip';
+    const macChecksums = `${packageSha256}  ${macZip}\n`;
+    const signature = sign(null, Buffer.from(macChecksums), privateKey).toString('base64');
+    let macCanReplace = true;
+    const { checker } = downloadFixture(t, {
+      packageName: macZip,
+      checksums: macChecksums,
+      signature,
+      checker: { publicKeyPem, getTarget: () => ({ platform: 'darwin', arch: 'arm64', macCanReplace }) },
+    });
+    await checker.checkNow();
+    const { ready } = await checker.downloadUpdate();
+    assert.equal(ready?.installMode, 'mac-app');
+    assert.equal(ready?.verifiedSignature, true);
+
+    macCanReplace = false;
+    const state = await checker.checkNow();
+    assert.equal(state.status, 'available');
+    assert.equal(state.available?.tag, updateTag);
+    assert.equal(state.selectedAsset?.asset.url, ready?.assetUrl);
+    assert.equal(state.selectedAsset?.installMode, 'manual');
+    assert.equal(state.ready, null);
+  });
+
+  it('stops reading a package as soon as it exceeds the declared size', { timeout: 3_000 }, async (t) => {
+    let cancelled = false;
+    const { checker, destDir } = downloadFixture(t, {
+      packageSize: packageBytes.length - 1,
+      packageResponse: () => new Response(new ReadableStream({
+        start(controller) { controller.enqueue(packageBytes); },
+        cancel() { cancelled = true; },
+      })),
+    });
+    await checker.checkNow();
+
+    const state = await checker.downloadUpdate();
+    assert.equal(state.status, 'error');
+    assert.deepEqual(state.error, { kind: 'checksum' });
+    assert.ok(cancelled);
+    assert.equal(state.ready, null);
+    assert.deepEqual(readdirSync(destDir), []);
+  });
+
+  it('rejects a hash mismatch and removes the unverified temporary file', async (t) => {
+    const { checker, destDir } = downloadFixture(t, { packageResponse: () => new Response(Buffer.alloc(packageBytes.length)) });
+    await checker.checkNow();
+
+    const state = await checker.downloadUpdate();
+    assert.equal(state.status, 'error');
+    assert.deepEqual(state.error, { kind: 'checksum' });
+    assert.equal(state.ready, null);
+    assert.equal(state.progress, null);
+    assert.deepEqual(readdirSync(destDir), []);
+  });
+
+  describe('with an Ed25519 public key configured', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' });
+    const signature = sign(null, Buffer.from(checksums), privateKey).toString('base64');
+
+    it('accepts a correctly signed checksum manifest', async (t) => {
+      const { checker, proxyCalls } = downloadFixture(t, { signature, checker: { publicKeyPem } });
+      await checker.checkNow();
+
+      const state = await checker.downloadUpdate();
+      assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, signatureUrl, packageUrl]);
+      assert.equal(state.status, 'ready');
+      assert.equal(state.ready?.verifiedSignature, true);
+    });
+
+    it('rejects a modified manifest before fetching the package even when the hash still matches', async (t) => {
+      const { checker, destDir, proxyCalls } = downloadFixture(t, { checksums: `${checksums}\n`, signature, checker: { publicKeyPem } });
+      await checker.checkNow();
+
+      const state = await checker.downloadUpdate();
+      assert.equal(state.status, 'error');
+      assert.deepEqual(state.error, { kind: 'signature' });
+      assert.equal(state.ready, null);
+      assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, signatureUrl]);
+      assert.equal(existsSync(destDir), false);
+    });
+
+    it('rejects a release without a signature before fetching its package', async (t) => {
+      const { checker, proxyCalls } = downloadFixture(t, { checker: { publicKeyPem } });
+      await checker.checkNow();
+
+      const state = await checker.downloadUpdate();
+      assert.equal(state.status, 'error');
+      assert.deepEqual(state.error, { kind: 'signature' });
+      assert.equal(state.ready, null);
+      assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl]);
+    });
+  });
+
+  it('reuses a verified package already on disk without fetching the asset', async (t) => {
+    const { checker, proxyCalls, destDir, filePath } = downloadFixture(t);
+    mkdirSync(destDir, { recursive: true });
+    writeFileSync(filePath, packageBytes);
+    await checker.checkNow();
+
+    const state = await checker.downloadUpdate();
+    assert.equal(state.status, 'ready');
+    assert.equal(state.ready?.filePath, filePath);
+    assert.equal(state.ready?.assetUrl, packageUrl);
+    assert.equal(state.ready?.sha256, packageSha256);
+    assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl]);
+  });
+
+  it('immediately aborts the active download when notified that the gate closed', { timeout: 3_000 }, async (t) => {
+    let gateOpen = true;
+    let onReading: (signal: AbortSignal) => void;
+    const reading = new Promise<AbortSignal>(resolve => { onReading = resolve; });
+    let cancelled = false;
+    const { checker, destDir } = downloadFixture(t, {
+      checker: { isGateOpen: () => gateOpen },
+      packageResponse: signal => {
+        assert.ok(signal);
+        return new Response(new ReadableStream({
+          pull() { onReading(signal); },
+          cancel() { cancelled = true; },
+        }, { highWaterMark: 0 }));
+      },
+    });
+    await checker.checkNow();
+    const downloading = checker.downloadUpdate();
+    const signal = await reading;
+
+    gateOpen = false;
+    checker.notifyGateChanged(false);
+    assert.ok(signal.aborted);
+    const state = await downloading;
+    assert.equal(state.status, 'error');
+    assert.deepEqual(state.error, { kind: 'gateClosed' });
+    assert.ok(cancelled);
+    assert.deepEqual(readdirSync(destDir), []);
+  });
+
+  it('cancels the active stream, removes its partial file and restores availability', { timeout: 3_000 }, async (t) => {
+    let packageSignal: AbortSignal | null | undefined;
+    let streamCancelled = false;
+    const { checker, destDir, proxyCalls } = downloadFixture(t, {
+      packageResponse: signal => {
+        packageSignal = signal;
+        return new Response(new ReadableStream({
+          start(controller) { controller.enqueue(packageBytes.subarray(0, 5)); },
+          cancel() { streamCancelled = true; },
+        }));
+      },
+    });
+    await checker.checkNow();
+    const downloading = checker.downloadUpdate();
+    try {
+      for (let attempt = 0; attempt < 100 && !packageSignal; attempt++) await delay(10);
+      assert.ok(packageSignal);
+      for (let attempt = 0; attempt < 100 && readdirSync(destDir).length === 0; attempt++) await delay(10);
+      assert.ok(readdirSync(destDir).some(name => name.startsWith(`${packageName}.part.`)));
+      assert.equal((await checker.checkNow()).status, 'downloading');
+      assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, packageUrl]);
+    } finally {
+      assert.equal(checker.cancelDownload().status, 'available');
+      await downloading;
+    }
+
+    assert.ok(packageSignal.aborted);
+    assert.ok(streamCancelled);
+    assert.equal(checker.state.status, 'available');
+    assert.equal(checker.state.progress, null);
+    assert.equal(checker.state.error, null);
+    assert.deepEqual(readdirSync(destDir), []);
+  });
+
+  it('keeps the verified package if other profiles are running and installs on retry', async (t) => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const signature = sign(null, Buffer.from(checksums), privateKey).toString('base64');
+    let otherProfiles = 2;
+    const launch = t.mock.fn();
+    const prepareInstall = t.mock.fn(async (_ready: NonNullable<UpdateState['ready']>, _lockPath?: string) => ({ requiresQuit: true, launch }));
+    const requestQuitForInstall = t.mock.fn((_launch: () => void) => {});
+    const { checker } = downloadFixture(t, {
+      signature,
+      checker: { publicKeyPem, otherRunningProfiles: async () => otherProfiles, prepareInstall, requestQuitForInstall },
+    });
+    await checker.checkNow();
+    const { ready } = await checker.downloadUpdate();
+    assert.ok(ready);
+    assert.equal(ready.installMode, 'win-nsis');
+    assert.equal(ready.verifiedSignature, true);
+
+    const blocked = await checker.installUpdate();
+    assert.equal(blocked.status, 'error');
+    assert.deepEqual(blocked.error, { kind: 'otherProfilesRunning', count: 2 });
+    assert.deepEqual(blocked.ready, ready);
+    assert.equal(prepareInstall.mock.callCount(), 0);
+    assert.equal(requestQuitForInstall.mock.callCount(), 0);
+
+    otherProfiles = 0;
+    const installing = await checker.installUpdate();
+    assert.equal(installing.status, 'installing');
+    assert.equal(installing.error, null);
+    const [preparedReady, lockPath] = prepareInstall.mock.calls[0].arguments;
+    assert.deepEqual(preparedReady, ready);
+    assert.ok(lockPath && existsSync(lockPath));
+    assert.deepEqual(requestQuitForInstall.mock.calls[0]?.arguments, [launch]);
+    assert.equal(launch.mock.callCount(), 0);
+  });
+
+  it('reports a non-quit launch rejection and retains the verified package for retry', async (t) => {
+    const launch = t.mock.fn(async () => { throw new Error('Could not open installer'); });
+    const { checker } = downloadFixture(t, {
+      packageName: 'Anyu-0.5.1-mac-arm64.dmg',
+      checker: {
+        target: { platform: 'darwin', arch: 'arm64' },
+        prepareInstall: async () => ({ requiresQuit: false, launch }),
+      },
+    });
+    await checker.checkNow();
+    const { ready } = await checker.downloadUpdate();
+    assert.equal(ready?.installMode, 'mac-dmg');
+
+    const state = await checker.installUpdate();
+    assert.equal(launch.mock.callCount(), 1);
+    assert.equal(state.status, 'error');
+    assert.deepEqual(state.error, { kind: 'install', detail: 'Could not open installer' });
+    assert.deepEqual(state.ready, ready);
   });
 });

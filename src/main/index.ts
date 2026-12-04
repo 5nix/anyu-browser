@@ -40,6 +40,7 @@ import { SETUP_KEYS, type ProfilePatch, type SetupChoices } from '../shared/prof
 import { deriveSetupStep } from '../shared/welcome.ts';
 import { localPortOpen } from './local-port.ts';
 import { UpdateChecker } from './updater.ts';
+import { inspectUpdateEnvironment, prepareUpdateInstall } from './update-installer.ts';
 import { GITHUB_RELEASES_URL, isAllowedGithubReleaseUrl, MIHOMO_VERSION } from '../shared/updates.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -278,13 +279,39 @@ async function start(): Promise<void> {
     seenUpdateTags: Array.isArray(seenUpdateTags) ? seenUpdateTags.filter(tag => typeof tag === 'string') : [],
     saveSeenUpdateTags: (tags) => prefs.set('seenUpdateTags', tags),
   });
+  let pendingUpdateInstall: (() => void) | null = null;
+  const updatesDir = join(app.getPath('appData'), 'Cave', 'updates');
+  const getUpdateEnv = () => inspectUpdateEnvironment({
+    isPackaged: app.isPackaged,
+    runningUnderArm64Translation: process.platform === 'darwin' ? app.runningUnderARM64Translation : false,
+  });
   updater = new UpdateChecker({
     currentVersion: app.getVersion(),
     cacheFile: join(app.getPath('appData'), 'Cave', 'update-check.json'),
+    updatesDir,
     autoCheck: prefs.get<boolean>('autoCheckUpdates', true) !== false,
     isGateOpen: () => gate.open,
     proxyFetch: (url, init) => browserSession().fetch(url, init),
     directFetch: (url, init) => fetch(url, init),
+    getTarget: getUpdateEnv,
+    otherRunningProfiles: async () => (await profileManager.runningOtherIds()).length,
+    prepareInstall: (ready, lockPath) => prepareUpdateInstall({
+      mode: ready.installMode,
+      filePath: ready.filePath,
+      expectedSha256: ready.sha256,
+      verifiedSignature: ready.verifiedSignature,
+      tag: ready.tag,
+      stagingRoot: join(updatesDir, 'staging'),
+      env: getUpdateEnv(),
+      profileId: profileManager.currentId,
+      lockPath,
+      openPath: (p) => electronShell.openPath(p),
+      showItemInFolder: (p) => electronShell.showItemInFolder(p),
+    }),
+    requestQuitForInstall: (launch) => {
+      pendingUpdateInstall = launch;
+      shutdown();
+    },
     onChange: () => { if (!shuttingDown && !dbClosed) browser.broadcast(); },
     disableAutoSchedule: backgroundE2e || process.env.CAVE_TEST_HARNESS === '1',
   });
@@ -327,6 +354,11 @@ async function start(): Promise<void> {
       prefs.set('cleanExit', true);
       database.close();
     }
+    const runInstall = pendingUpdateInstall;
+    pendingUpdateInstall = null;
+    if (runInstall) {
+      try { runInstall(); } catch (err) { console.error('Update install launch failed:', err); }
+    }
   });
   browser.on('closed', () => { if (!shuttingDown) app.quit(); });
   let lastGateState: Pick<typeof gate.view, 'state' | 'paused'> | undefined;
@@ -337,7 +369,7 @@ async function start(): Promise<void> {
   };
   logGateState(gate.view);
   gate.on('change', logGateState);
-  gate.on('change', () => { if (shuttingDown || dbClosed) return; browser.gateChanged(gate.open); browser.syncSetup(); if (gate.open) updater.notifyGateOpen(); });
+  gate.on('change', () => { if (shuttingDown || dbClosed) return; browser.gateChanged(gate.open); browser.syncSetup(); updater.notifyGateChanged(gate.open); });
   store.onChange(() => { if (shuttingDown || dbClosed) return; void refreshProfiles().catch(logProfileError); browser.syncSetup(); });
   gate.on('error', (message: string) => { if (shuttingDown || dbClosed) return; browser.setNotice(message); });
   if (store.error) browser.setNotice(() => store.error!);
@@ -759,6 +791,9 @@ async function start(): Promise<void> {
       if (gate.open) void win.newTab(target);
       else void electronShell.openExternal(target);
     },
+    downloadUpdate: () => updater.downloadUpdate(),
+    cancelUpdateDownload: () => updater.cancelDownload(),
+    installUpdate: () => updater.installUpdate(),
   });
   // What setup may change in the profile: the connection, the exit country and the identity.
   const WELCOME_PROFILE_KEYS = ['connectionMode', 'externalProxy', 'egressCountry', 'timezone', 'locale', 'acceptLanguages', 'geolocation'];
@@ -770,7 +805,7 @@ async function start(): Promise<void> {
       if (!win) throw new Error('forbidden');
       if (shuttingDown || dbClosed || !win.alive) return;
       if (['listProfiles', 'createProfile', 'renameProfile', 'deleteProfile', 'launchProfile', 'switchProfile', 'importProfileDirectory', 'revealProfileDir'].includes(name) && e.sender !== win.settings.webContents && e.sender !== win.overlay.webContents) throw new Error('forbidden');
-      if (['chooseDownloadsDir', 'resetDownloadsDir', 'revealDownloadsDir', 'checkForUpdates', 'setAutoCheckUpdates', 'openUpdateUrl', 'setSaveDiagnosticLog', 'exportDiagnosticLog'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
+      if (['chooseDownloadsDir', 'resetDownloadsDir', 'revealDownloadsDir', 'checkForUpdates', 'setAutoCheckUpdates', 'openUpdateUrl', 'downloadUpdate', 'cancelUpdateDownload', 'installUpdate', 'setSaveDiagnosticLog', 'exportDiagnosticLog'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
       if ((name === 'retryTab' || name === 'backFromError' || name === 'recoveryStatus' || name === 'continueCertificate') && e.sender !== win.recovery.webContents) return;
       if (e.sender === win.recovery.webContents && !['getState', 'retryTab', 'backFromError', 'recoveryStatus', 'continueCertificate'].includes(name)) return;
       if (['testSuggestionMouse', 'testSuggestionBounds'].includes(name) && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;

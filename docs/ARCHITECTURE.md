@@ -26,7 +26,7 @@ Cave 是 macOS 与 Windows 上的隐私隔离浏览器壳，Linux 能构建、�
 - 网络闸门保持失败关闭：指定的代理没连上，或出口国家不是配置的那个，请求就不能出去。做得简单。
 - 浏览器被代理内核整个包住，没有 DIRECT。默认配置里不出现直连规则。私网和局域网默认拒绝，用户可以单独打开。
 - DNS 在远端解析。Chromium 不使用系统解析器，也不自己做 DoH。
-- 更新检查、出口国家核对，要么走代理，要么不做。内核是纯全局的：没有分流规则，没有规则列表。
+- 更新下载和出口国家核对只走代理。关闸时允许直连 GitHub Releases API 查询更新元数据，见第 13 节。内核是纯全局的，没有分流规则和规则列表。
 - 宿主机上可以同时跑着系统级 TUN 客户端。Cave 不把“宿主机 TUN 是通的”当成“自己的代理是通的”。
 - 网站看到的是普通 Chrome：UA、客户端提示（Client Hints）、`navigator`、时区、语言、`Accept-Language`、屏幕和窗口彼此一致。不用会留下 `toString` 异常、原型不一致、主线程和 Worker 不一致的脚本注入。
 - 机房 IP 的信誉、线路延迟这类信号，写进已知限度，不针对任何一家服务去消除。
@@ -472,17 +472,18 @@ test/                          第 15 节
 
 钉死 Electron 45.3.0 和内核 v1.19.34。内核二进制不提交进 git。仓库里放 `resources/proxy-core/SHA256SUMS`，CI 从上游该 tag 的发布文件下载，校验后再打进安装包。校验失败就失败构建。GPL 要求的源码以该 tag 的上游地址和随包的 LICENSE 文本满足，不在 CI 里编译 Go。
 
-三个 GitHub Actions 任务：
-
-- `test`：`ubuntu-latest`。类型检查与单元测试。
-- `build-macos`：`macos-latest`，`CSC_IDENTITY_AUTO_DISCOVERY=false`，产出未签名的 zip。
-- `build-windows`：`windows-latest`，未签名的 zip。不购买证书之前不做安装器签名。
-
-产物是 Actions 的构建产物，不是自动更新源。
+GitHub Actions 的 CI 运行类型检查与单元测试。推送 `v*` 标签时，发布流程在 macOS 上构建 `.dmg` 和 `.zip`，在 Windows 上构建 NSIS `.exe` 和便携 `.zip`，生成 `SHA256SUMS.txt` 后随安装包一起上传到 GitHub Releases。
 
 可复现：`npm ci`、锁文件、钉死的 Electron 版本、钉死的内核校验和。构建脚本不从浮动的 `latest` 取文件。
 
-自动更新先不做。未签名的 `electron-updater` 比没有更新更差。签名就绪之后的做法：macOS 用 Developer ID 和公证，Windows 用 Authenticode，更新元数据的下载走第 7.1 节的代理会话，闸门关闭时不检查更新。在那之前，用户自己替换安装包。崩溃上报保持关闭，不准备以后再打开一条直连的上报通道；如果要做，也走代理。
+Anyu 通过 GitHub Releases API 检查更新。开闸时走代理，关闸时仅直连 API 查询发布元数据（不跟随重定向）。应用内下载只走 `browserSession().fetch` 的代理会话，包括安装包、校验清单和签名，并逐跳校验重定向主机白名单。安装包按 `SHA256SUMS.txt` 校验 SHA-256，安装前会复制到独占事务目录再次核对摘要。
+
+只有客户端内置 `UPDATE_SIGNING_PUBLIC_KEY_PEM` 且 `SHA256SUMS.txt.sig` 通过 Ed25519 验签时，才允许自动覆盖安装；未配置公钥的构建会自动降级为仅下载校验后手动打开安装包（macOS 打开 `.dmg`，Windows 在资源管理器中定位文件），绝不静默执行未签名的二进制。CI 在检测到源码已嵌入公钥时，会强制要求配置与之匹配的 `UPDATE_SIGNING_KEY`，否则中止发布。
+
+- Windows 的 NSIS 自动更新先获取跨进程安装锁并确认没有其他配置实例运行，正常退出 `cave-core` 并关闭 SQLite，再按当前安装范围与目录（`/currentuser` 或 `/allusers` + `/D=...`）静默运行已校验的安装器，安装成功后重新启动。便携版在资源管理器中打开已校验的 `.zip`。
+- macOS 退出前用 `ditto` 将已校验的 `.zip` 解包到同卷独占暂存目录。应用位于可写位置，且未处于 App Translocation 或只读卷时，退出后替换 `.app`（移动或重启失败时自动从备份回滚），成功后重新启动。无法替换或未启用签名时打开已校验的 `.dmg`。
+
+macOS 的 Developer ID 签名与公证、Windows 的 Authenticode 签名留待后续。崩溃上报保持关闭。
 
 Linux 包可以在 `test` 之外另加一个不阻塞发布的构建，不作为第一版的用户下载。
 
@@ -509,7 +510,7 @@ Cave 自己的代码用 MPL-2.0。
 - 调试器附着与 `window.chrome` 可能与同版本 Chrome 有可见差异。
 - 平台通行密钥支持取决于操作系统及签名状态。
 - 订阅只接受 Clash YAML。
-- 未签名，没有自动更新。
+- 更新包始终校验 SHA-256，配置更新签名密钥后可启用 Ed25519 验签。macOS 公证和 Windows Authenticode 签名尚未启用。
 - Linux 能跑测试，不作为第一版要交付的桌面。
 
 ## 连接方式与出口

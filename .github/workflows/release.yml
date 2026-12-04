@@ -60,12 +60,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           path: out
           merge-multiple: true
       - name: Checksums
         run: cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Sign checksums
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node scripts/sign-checksums.mjs out/SHA256SUMS.txt out/SHA256SUMS.txt.sig --public-key-file src/main/update-installer.ts
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,5 +80,11 @@ jobs:
           notes="docs/releases/$GITHUB_REF_NAME.md"
           flags=()
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
-          if [ -f "$notes" ]; then flags+=(--notes-file "$notes"); else flags+=(--generate-notes); fi
+          if [ -f "$notes" ]; then
+            node scripts/release-notes.mjs --dir out --tag "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-in "$notes" --out release-notes.md
+            flags+=(--notes-file release-notes.md)
+          else
+            node scripts/release-notes.mjs --dir out --tag "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --out release-notes.md
+            flags+=(--notes-file release-notes.md --generate-notes)
+          fi
           gh release create "$GITHUB_REF_NAME" out/* --title "Anyu ${GITHUB_REF_NAME#v}" "${flags[@]}"

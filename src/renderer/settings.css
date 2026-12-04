@@ -287,7 +287,23 @@ input.num { width: 96px; }
 .about-name-row strong { font-size: var(--fs-title); font-weight: var(--fw-page); }
 .about-version { font-size: var(--fs-cap); padding: 1px 7px; border-radius: var(--r-pill); color: var(--text-2); background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); font-variant-numeric: tabular-nums; }
 .about-identity p { margin: 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
+.about-update-row { flex-wrap: wrap; gap: 8px 16px; }
+.about-update-row .label { flex-basis: 180px; }
 .about-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row > .about-actions { max-width: 100%; }
 .about-available { color: var(--accent) !important; font-weight: var(--fw-label); }
+.label .about-ready { color: var(--ok); font-weight: var(--fw-label); }
 .about-error { color: var(--danger) !important; }
+.label .about-hint { margin-top: 2px; color: var(--text-2); font-size: var(--fs-cap); }
 
+.card > .row + .about-progress-row { border-top: 0; }
+.about-progress-row { display: grid; gap: 6px; padding-bottom: 12px; }
+.about-progress { height: 5px; overflow: hidden; border-radius: var(--r-pill); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--sep); }
+.about-progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform var(--dur) var(--ease-out); }
+.about-progress:not([aria-valuenow]) { background: var(--accent-soft); }
+.about-progress:not([aria-valuenow]) .about-progress-fill { width: 35%; animation: about-progress-slide 1.4s ease-in-out infinite; }
+.about-progress-meta { color: var(--text-2); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; text-align: end; }
+@keyframes about-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@media (prefers-reduced-motion: reduce) {
+  .about-progress:not([aria-valuenow]) .about-progress-fill { animation: none; }
+}

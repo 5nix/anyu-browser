@@ -610,15 +610,58 @@ function AdvancedSection({ active, data, act, busy }: Props) {
   </section>;
 }
 
-function formatUpdateError(err: UpdateError): string {
+function formatUpdateError(err: UpdateError, hasRelease: boolean): string {
+  const prefix = hasRelease ? 'set.about.updateErrorPrefix' : 'set.about.errorPrefix';
   switch (err.kind) {
-    case 'rateLimit': return t('set.about.errRateLimit', { status: err.status });
-    case 'http': return t('set.about.errHttp', { status: err.status });
-    case 'timeout': return t('set.about.errTimeout');
-    case 'network': return t('set.about.errNetwork');
-    case 'invalid': return t('set.about.errInvalid');
+    case 'rateLimit': return t(prefix, { reason: t('set.about.errRateLimit', { status: err.status }) });
+    case 'http': return t(prefix, { reason: t('set.about.errHttp', { status: err.status }) });
+    case 'timeout': return t(prefix, { reason: t('set.about.errTimeout') });
+    case 'network': return t(prefix, { reason: t('set.about.errNetwork') });
+    case 'invalid': return t(prefix, { reason: t('set.about.errInvalid') });
+    case 'gateClosed': return t('set.about.errGateClosed');
+    case 'noAsset': return t('set.about.errNoAsset');
+    case 'checksum': return t('set.about.errChecksum');
+    case 'signature': return t('set.about.errSignature');
+    case 'extract': return t('set.about.errExtract');
+    case 'install': return t('set.about.errInstall');
+    case 'otherProfilesRunning': return t('set.about.errOtherProfilesRunning', { count: err.count });
   }
+  return err satisfies never;
 }
+
+function formatBytes(bytes: number): string {
+  const kb = 1024;
+  const mb = kb * 1024;
+  if (bytes < kb) return `${bytes} B`;
+  if (bytes < mb) return `${(bytes / kb).toFixed(1)} KB`;
+  return `${(bytes / mb).toFixed(1)} MB`;
+}
+
+function AboutProgress({ progress }: { progress: ShellState['update']['progress'] }) {
+  const received = progress?.received ?? 0;
+  const total = progress?.total ?? 0;
+  const percent = total > 0 ? Math.min(100, received / total * 100) : null;
+  const meta = percent === null
+    ? t('set.about.progressUnknown', { received: formatBytes(received) })
+    : t('set.about.progressKnown', { received: formatBytes(received), total: formatBytes(total), percent: Math.floor(percent) });
+
+  return <div class="about-progress-row">
+    <div class="about-progress" role="progressbar" aria-labelledby="update-status" aria-valuenow={percent ?? undefined} aria-valuetext={meta}>
+      <div class="about-progress-fill" style={percent === null ? undefined : { transform: `scaleX(${percent / 100})` }} />
+    </div>
+    <small class="about-progress-meta" aria-hidden="true">{meta}</small>
+  </div>;
+}
+
+const restartUpdate = { status: 'set.about.statusReadyRestart', label: 'set.about.restartInstall', icon: 'rotate-cw' } as const;
+const revealUpdate = { status: 'set.about.statusReadyPackage', label: 'set.about.revealPackage', icon: 'folder-open' } as const;
+const updateInstallActions = {
+  'mac-app': restartUpdate,
+  'mac-dmg': { status: 'set.about.statusReadyInstaller', label: 'set.about.openInstaller', icon: 'external-link' },
+  'win-nsis': restartUpdate,
+  'win-portable': revealUpdate,
+  manual: revealUpdate,
+} as const;
 
 function AboutMark() {
   return <svg width="28" height="28" viewBox="179.36 173.36 665.28 665.28" aria-hidden="true"><path d="M228 540C332 560 430 430 512 296C594 430 692 560 796 540Q822 560 796 590C692 614 590 530 512 470C434 530 332 614 228 590Q202 560 228 540Z" fill="currentColor" /><path d="M438 642a74 74 0 1 0 148 0a74 74 0 1 0 -148 0Z" fill="currentColor" /></svg>;
@@ -626,16 +669,41 @@ function AboutMark() {
 
 function AboutSection({ active, state, data, act, busy }: Props) {
   const u = state.update;
+  const { available, selectedAsset, ready } = u;
+  const gateOpen = state.gate.state === 'open';
   const checking = u.status === 'checking' || busy.has('check-updates');
+  const downloading = u.status === 'downloading';
+  const verifying = u.status === 'verifying';
+  const installing = u.status === 'installing';
+  const failed = u.status === 'error';
+  const installAction = ready ? updateInstallActions[ready.installMode] : null;
+  const installBusy = busy.has('install-update');
+  const downloadBusy = busy.has('download-update') || busy.has('cancel-update');
+  const actionsBusy = checking || downloadBusy || installBusy;
+  const offerRelease = available && (u.status === 'available' || failed);
+  const showInstall = installAction && (u.status === 'ready' || installing || failed);
+  const showDownload = offerRelease && selectedAsset && gateOpen && !showInstall;
+  const showRelease = offerRelease || (u.status === 'ready' && available) || (failed && showInstall);
+  const showCheck = !downloading && !verifying && !installing && (failed || !showInstall || !showRelease);
+  const size = selectedAsset?.asset.size ?? 0;
+  const showDownloadGateHint = selectedAsset && !gateOpen && !ready && (u.status === 'available' || failed);
+  const availableHint = showDownloadGateHint ? t('set.about.downloadGateHint')
+    : u.status === 'available' && gateOpen && size > 0 && t('set.about.downloadSize', { size: formatBytes(size) });
   const viaText = u.via === 'proxy' ? t('set.about.checkedViaProxy') : u.via === 'direct' ? t('set.about.checkedDirect') : '';
   const timeText = u.checkedAt ? formatTime(new Date(u.checkedAt), state.systemTimezone, state.clock24Hour) : '';
   const metaSuffix = [viaText, timeText].filter(Boolean).join(' · ');
 
   let statusText = t('set.about.statusIdle');
   if (checking) statusText = t('set.about.statusChecking');
-  else if (u.status === 'available' && u.available) statusText = [t(u.available.prerelease ? 'set.about.statusAvailablePre' : 'set.about.statusAvailable', { tag: u.available.tag }), viaText].filter(Boolean).join(' · ');
+  else if (u.status === 'available' && available) statusText = [t(available.prerelease ? 'set.about.statusAvailablePre' : 'set.about.statusAvailable', { tag: available.tag }), viaText].filter(Boolean).join(' · ');
   else if (u.status === 'latest') statusText = [t('set.about.statusLatest'), metaSuffix].filter(Boolean).join(' · ');
-  else if (u.status === 'error' && u.error) statusText = t('set.about.errorPrefix', { reason: formatUpdateError(u.error) });
+  else if (downloading) statusText = t('set.about.statusDownloading');
+  else if (verifying) statusText = t('set.about.statusVerifying');
+  else if (u.status === 'ready' && ready && installAction) statusText = t(installAction.status, { tag: ready.tag });
+  else if (installing) statusText = t('set.about.statusInstalling');
+  else if (failed && u.error) statusText = formatUpdateError(u.error, !!available);
+
+  const statusClass = checking ? undefined : failed ? 'about-error' : u.status === 'ready' ? 'about-ready' : u.status === 'available' ? 'about-available' : undefined;
 
   return <section data-section="about" class="entering" hidden={!active}>
     <h2>{t('set.about.title')}</h2>
@@ -649,26 +717,27 @@ function AboutSection({ active, state, data, act, busy }: Props) {
     <div class="group">
       <h3>{t('set.about.updatesHeading')}</h3>
       <div class="card">
-        <div class="row">
+        <div class="row about-update-row">
           <div class="label">
             <b>{t('set.about.currentVersion', { version: `v${u.currentVersion}` })}</b>
-            <small id="update-status" class={u.status === 'available' ? 'about-available' : u.status === 'error' ? 'about-error' : undefined}>{statusText}</small>
+            <small id="update-status" class={statusClass} role="status">{statusText}</small>
+            {availableHint && <small class="about-hint">{availableHint}</small>}
           </div>
           <div class="about-actions">
-            {u.available ? <>
-              <button type="button" id="download-update" class="btn primary" onClick={() => void cave.openUpdateUrl(u.available!.url)}><Icon name="external-link" />{t('set.about.download')}</button>
-              <button type="button" id="check-updates" class="btn" disabled={checking} onClick={() => act(() => cave.checkForUpdates(), 'check-updates')}>{t('set.about.recheck')}</button>
-            </> : (
-              <button type="button" id="check-updates" class="btn" disabled={checking} onClick={() => act(() => cave.checkForUpdates(), 'check-updates')}>{t('set.about.checkNow')}</button>
-            )}
+            {showDownload && <button type="button" id="download-update" class="btn primary" disabled={actionsBusy} onClick={() => act(() => cave.downloadUpdate(), 'download-update')}><Icon name="download" />{t(failed ? 'set.about.retryDownload' : 'set.about.downloadNow')}</button>}
+            {(downloading || verifying) && <button type="button" id="cancel-update" class="btn" disabled={verifying || busy.has('cancel-update')} onClick={() => act(() => cave.cancelUpdateDownload(), 'cancel-update')}>{t('set.about.cancelDownload')}</button>}
+            {showInstall && <button type="button" id="install-update" class="btn primary" disabled={installing || actionsBusy} onClick={() => act(() => cave.installUpdate(), 'install-update')}><Icon name={installAction.icon} />{t(failed ? 'set.about.retryInstall' : installAction.label)}</button>}
+            {showRelease && <button type="button" id="open-update-release" class={showDownload || showInstall ? 'btn' : 'btn primary'} disabled={actionsBusy} onClick={() => void cave.openUpdateUrl(available?.url)}><Icon name="external-link" />{t('set.about.openRelease')}</button>}
+            {showCheck && <button type="button" id="check-updates" class="btn" disabled={actionsBusy} onClick={() => act(() => cave.checkForUpdates(), 'check-updates')}>{t(available || failed || ready ? 'set.about.recheck' : 'set.about.checkNow')}</button>}
           </div>
         </div>
+        {downloading && <AboutProgress progress={u.progress} />}
         <label class="row">
           <div class="label">
             <b>{t('set.about.autoCheck')}</b>
             <small>{t('set.about.autoCheckHint')}</small>
           </div>
-          <input id="auto-check-updates" type="checkbox" class="switch" checked={u.autoCheck} onChange={e => void cave.setAutoCheckUpdates(e.currentTarget.checked)} />
+          <input id="auto-check-updates" type="checkbox" class="switch" checked={u.autoCheck} disabled={verifying || installing || installBusy} onChange={e => void cave.setAutoCheckUpdates(e.currentTarget.checked)} />
         </label>
       </div>
     </div>
@@ -713,8 +782,19 @@ export function SettingsView() {
   if (!state || !data) return null;
   setLocale(state.locale);
   document.documentElement.lang = state.locale === 'zh' ? 'zh-CN' : 'en';
-  const hasUpdate = state.update.status === 'available' && !!state.update.available;
-  const showUpdateBanner = hasUpdate && section !== 'about' && updateDismissedTag !== state.update.available!.tag;
+  const u = state.update;
+  const hasUpdate = !!u.ready || (!!u.available && ['available', 'downloading', 'verifying', 'ready'].includes(u.status));
+  const updateTag = u.ready?.tag ?? u.available?.tag;
+  const showUpdateBanner = hasUpdate && !!updateTag && section !== 'about' && updateDismissedTag !== updateTag;
+  const updateBanner = u.status === 'ready' && u.ready
+    ? t('set.about.bannerReady', { tag: u.ready.tag })
+    : updateTag && t(u.available?.prerelease ? 'set.about.bannerPre' : 'set.about.banner', { tag: updateTag });
   const nav: [SettingsSection, string, string][] = [['overview','shield-check',t('set.overview.title')], ['nodes','network',t('set.nodes.title')], ['env','fingerprint',t('set.env.title')], ['privacy','database',t('set.privacy.title')], ['downloads','download',t('set.downloads.title')], ['appearance','palette',t('set.appearance.title')], ['advanced','wrench',t('set.advanced.title')], ['about','info',t('set.about.title')]];
-  return <><nav id="nav" aria-label={t('set.nav.label')}><h1>{t('set.nav.settings')}</h1>{nav.map(([id, icon, label]) => <a data-section={id} tabindex={0} role="button" aria-current={section === id ? 'page' : undefined} class={section === id ? 'current' : ''} onClick={() => setSection(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSection(id); } }}><Icon name={icon} /><span>{label}</span>{id === 'about' && hasUpdate && <span class="nav-dot" aria-hidden="true" />}</a>)}</nav><main ref={contentRef} id="content"><div id="restart-banner" class="banner" hidden={!data.restartNeeded}><Icon name="triangle-alert" /><span>{t('set.restart.banner')}</span><button id="restart-app" class="btn" onClick={() => cave.restart()}>{t('set.restart.now')}</button></div><div id="update-banner" class="banner info" hidden={!showUpdateBanner}><Icon name="info" /><span>{state.update.available ? t(state.update.available.prerelease ? 'set.about.bannerPre' : 'set.about.banner', { tag: state.update.available.tag }) : ''}</span><button type="button" class="btn" onClick={() => setSection('about')}>{t('set.about.bannerView')}</button><button type="button" class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setUpdateDismissedTag(state.update.available?.tag ?? null)}><Icon name="x" /></button></div><p id="notice" class="banner" hidden={!notice}>{notice ?? ''}</p>{Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><SettingsDialog request={dialog} onClose={() => setDialog(null)} /></>;
+  return <><nav id="nav" aria-label={t('set.nav.label')}><h1>{t('set.nav.settings')}</h1>{nav.map(([id, icon, label]) => <a data-section={id} tabindex={0} role="button" aria-current={section === id ? 'page' : undefined} class={section === id ? 'current' : ''} onClick={() => setSection(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSection(id); } }}><Icon name={icon} /><span>{label}</span>{id === 'about' && hasUpdate && <span class="nav-dot" aria-hidden="true" />}</a>)}</nav><main ref={contentRef} id="content"><div id="restart-banner" class="banner" hidden={!data.restartNeeded}><Icon name="triangle-alert" /><span>{t('set.restart.banner')}</span><button id="restart-app" class="btn" onClick={() => cave.restart()}>{t('set.restart.now')}</button></div>
+    <div id="update-banner" class="banner info" hidden={!showUpdateBanner}>
+      <Icon name="info" /><span>{updateBanner}</span>
+      <button type="button" class="btn" onClick={() => setSection('about')}>{t('set.about.bannerView')}</button>
+      <button type="button" class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setUpdateDismissedTag(updateTag ?? null)}><Icon name="x" /></button>
+    </div>
+    <p id="notice" class="banner" hidden={!notice}>{notice ?? ''}</p>{Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><SettingsDialog request={dialog} onClose={() => setDialog(null)} /></>;
 }

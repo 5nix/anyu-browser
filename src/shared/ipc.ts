@@ -10,8 +10,8 @@ import type { Profile, ProfilePatch, SubscriptionVia, NodeSelection, SetupChoice
 import type { CreateProfileInput, ProfileSummary } from './profiles.ts';
 import type { SetupStep } from './welcome.ts';
 import type { UaMode, UaOverrideEntry, UaPreference } from './ua.ts';
-import type { UpdateError, UpdateState, UpdateStatus } from '../main/updater.ts';
-import type { UpdateRelease } from './updates.ts';
+import type { UpdateDownloadProgress, UpdateError, UpdateReadyInfo, UpdateState, UpdateStatus } from '../main/updater.ts';
+import type { SelectedUpdateAsset, UpdateAsset, UpdateInstallMode, UpdateRelease } from './updates.ts';
 
 export interface Shortcut { id: number; name: string; url: string; favicon?: string | null }
 
@@ -255,6 +255,9 @@ export interface CaveCalls {
   checkForUpdates(): UpdateState;
   setAutoCheckUpdates(enabled: boolean): void;
   openUpdateUrl(url?: string): void;
+  downloadUpdate(): UpdateState;
+  cancelUpdateDownload(): UpdateState;
+  installUpdate(): UpdateState;
 }
 
 /** Every event the main process sends to a shell page, with its payload. */
@@ -283,7 +286,7 @@ export const CALLS: Record<keyof CaveCalls, true> = {
   clearSite: true, resetEnvironment: true, revealProfile: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
   setSaveDiagnosticLog: true, exportDiagnosticLog: true,
   listProfiles: true, createProfile: true, renameProfile: true, deleteProfile: true, launchProfile: true, switchProfile: true, importProfileDirectory: true, revealProfileDir: true,
-  checkForUpdates: true, setAutoCheckUpdates: true, openUpdateUrl: true,
+  checkForUpdates: true, setAutoCheckUpdates: true, openUpdateUrl: true, downloadUpdate: true, cancelUpdateDownload: true, installUpdate: true,
 };
 export const EVENTS: Record<keyof CaveEvents, true> = { state: true, addressResults: true, found: true, resetFind: true, focusAddress: true, cancelAddressEdit: true, openFind: true, section: true, shortcutAction: true };
 
@@ -302,4 +305,4 @@ export type CaveApi = {
   on<E extends keyof CaveEvents>(event: E, listener: (data: CaveEvents[E]) => void): void;
 };
 
-export type { Profile, ProfilePatch, GateView, CreateProfileInput, ProfileSummary, UpdateError, UpdateState, UpdateStatus, UpdateRelease };
+export type { Profile, ProfilePatch, GateView, CreateProfileInput, ProfileSummary, UpdateError, UpdateState, UpdateStatus, UpdateDownloadProgress, UpdateReadyInfo, UpdateRelease, UpdateAsset, UpdateInstallMode, SelectedUpdateAsset };

@@ -150,13 +150,27 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
+const WINDOWS_FS_CONTENTION = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
 async function removeRecoveryClaim(recoveryPath: string, marker: string): Promise<void> {
-  await rm(join(recoveryPath, marker), { force: true });
-  // rmdir leaves any new claim intact because it always contains a marker.
-  await rmdir(recoveryPath).catch(error => {
+  await rm(join(recoveryPath, marker), { force: true, maxRetries: 4, retryDelay: 15 }).catch(error => {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY' && code !== 'EEXIST') throw error;
+    if (code !== 'ENOENT' && (!code || !WINDOWS_FS_CONTENTION.has(code))) throw error;
   });
+  // rmdir leaves any new claim intact because it always contains a marker.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      await rmdir(recoveryPath);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return;
+      if (!code || !WINDOWS_FS_CONTENTION.has(code)) throw error;
+      if (attempt < 4) await delay(15);
+    }
+  }
 }
 
 async function claimInstallLockRecovery(recoveryPath: string): Promise<string | null> {
@@ -165,19 +179,26 @@ async function claimInstallLockRecovery(recoveryPath: string): Promise<string | 
   try {
     // A nonempty directory can be published atomically and survives a reaper crash with its PID intact.
     await writeFile(join(claim, marker), '', { flag: 'wx', mode: 0o600 });
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
         await rename(claim, recoveryPath);
         return marker;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'EPERM') throw error;
+        if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && (!code || !WINDOWS_FS_CONTENTION.has(code))) throw error;
       }
 
+      let contended = false;
       const markers = await readdir(recoveryPath).catch(error => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') return [];
+        if (code && WINDOWS_FS_CONTENTION.has(code)) { contended = true; return []; }
         throw error;
       });
+      if (contended) {
+        await delay(15);
+        continue;
+      }
       if (markers.length === 0) {
         // Windows can refuse to rename over an empty destination directory.
         await removeRecoveryClaim(recoveryPath, marker);
@@ -189,7 +210,7 @@ async function claimInstallLockRecovery(recoveryPath: string): Promise<string | 
     }
     return null;
   } finally {
-    await rm(claim, { recursive: true, force: true });
+    await rm(claim, { recursive: true, force: true, maxRetries: 4, retryDelay: 15 });
   }
 }
 

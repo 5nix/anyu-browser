@@ -14,14 +14,16 @@ import { clockTime, useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
 
 document.body.classList.add(cave.platform === 'darwin' ? 'mac' : 'win');
-for (const [name, px] of Object.entries({ strip: METRICS.strip, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
+for (const [name, px] of Object.entries({ strip: METRICS.strip, 'compact-bar': METRICS.compactBar, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
   document.documentElement.style.setProperty(`--${name}`, `${px}px`);
 
 const STATUS_MARK: Record<string, string | undefined> = { open: 'check', closed: 'x', paused: 'pause' };
 let reported = '';
 function reportAnchors() {
   const anchors: Partial<Record<SurfaceName, Rect>> = {};
-  const visible = document.body.classList.contains('chrome-edge') ? [] : document.querySelectorAll<HTMLElement>('[data-anchor]');
+  const { classList } = document.body;
+  const selector = classList.contains('chrome-compact') ? '#compact-bar [data-anchor]' : '[data-anchor]';
+  const visible = classList.contains('chrome-edge') ? [] : document.querySelectorAll<HTMLElement>(selector);
   for (const el of visible) {
     const r = el.getBoundingClientRect();
     anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
@@ -373,7 +375,8 @@ function App() {
       if (!editing.current && s.focus === 'page' && previous.current?.focus !== 'page') (document.activeElement as HTMLElement | null)?.blur();
       if (addressMenuOpen.current && previous.current?.surface?.name === 'contextMenu' && s.surface?.name !== 'contextMenu' && s.focus !== 'chrome') { addressMenuOpen.current = false; editing.current = false; }
       document.body.classList.toggle('fullscreen', s.fullscreen);
-      document.body.classList.toggle('chrome-edge', s.chromeHidden && !s.chromeRevealed);
+      document.body.classList.toggle('chrome-edge', s.fullscreen && s.chromeHidden && !s.chromeRevealed);
+      document.body.classList.toggle('chrome-compact', !s.fullscreen && s.chromeHidden && !s.chromeRevealed);
       previous.current = s;
       setState(s);
     };
@@ -418,6 +421,8 @@ function App() {
   const value = active?.url ?? '';
   const display = addressDisplay(value);
   const settings = active?.kind === 'settings';
+  const compact = !!state && !state.fullscreen && state.chromeHidden && !state.chromeRevealed;
+  const compactTitle = settings ? t('caveSettings') : active?.title || display.domain || t('newTab');
   const security = addressSecurity(active);
   const indicator = { https: ['globe', 'addressHttps'], http: ['triangle-alert', 'addressInsecure'], exception: ['shield-alert', 'addressException'], internal: ['settings', 'addressInternal'], unknown: ['info', 'addressUnknown'] } as const;
   const [indicatorIcon, indicatorLabel] = indicator[security];
@@ -479,6 +484,13 @@ function App() {
       <button id="menu-button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
     </div>
     {state && <Tabs state={state} />}
+    {compact && <div id="compact-bar" class="drag" onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
+      <span id="compact-title">{compactTitle}</span>
+      <div id="compact-actions">
+        <button id="compact-show-chrome" type="button" class="icon-btn" title={t('command_window_showChrome')} aria-label={t('command_window_showChrome')} onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>
+        <button id="compact-menu-button" type="button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
+      </div>
+    </div>}
   </>;
 }
 render(<App />, document.body);

@@ -55,9 +55,9 @@ export function bindCommands(newWindow: () => void): Commands {
 }
 
 /** The application menu: every item is a command, so its label and shortcut come from the table. */
-export function appMenu(run: (id: CommandId) => void, canReopen = false, canBookmark = false): Menu {
+export function appMenu(run: (id: CommandId) => void, canReopen = false, canBookmark = false, fullscreen = false, chromeHidden = false): Menu {
   const enabled = (id: CommandId) => (id !== 'tab.reopen' || canReopen) && (id !== 'bookmark.toggle' || canBookmark);
-  const item = (id: CommandId): Electron.MenuItemConstructorOptions => ({ id, enabled: enabled(id), label: label(id), accelerator: accelerators(id, mac)[0], click: () => run(id) });
+  const item = (id: CommandId, title = label(id)): Electron.MenuItemConstructorOptions => ({ id, enabled: enabled(id), label: title, accelerator: accelerators(id, mac)[0], click: () => run(id) });
   // Invisible menu entries still register accelerators, including when the menu bar is hidden.
   const alternatives = (Object.keys(COMMANDS) as CommandId[]).flatMap((id) => accelerators(id, mac).slice(1).map((key) => ({ id, enabled: enabled(id), label: label(id), accelerator: key, visible: false, click: () => run(id) })));
   const sep = { type: 'separator' as const };
@@ -73,7 +73,9 @@ export function appMenu(run: (id: CommandId) => void, canReopen = false, canBook
       submenu: [
         item('page.find'), item('page.reload'), item('page.reloadHard'), sep,
         item('zoom.in'), item('zoom.out'), item('zoom.reset'), sep,
-        item('devtools.toggle'), item('window.fullscreen'), item('window.hideChrome'),
+        item('devtools.toggle'),
+        item('window.fullscreen', fullscreen ? t('command_window_exitFullscreen') : label('window.fullscreen')),
+        item('window.hideChrome', chromeHidden ? t('command_window_showChrome') : label('window.hideChrome')),
       ],
     },
     { label: t('menuNavigation'), submenu: [item('page.back'), item('page.forward'), item('tab.next'), item('tab.previous')] },

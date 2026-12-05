@@ -200,7 +200,7 @@ export class Browser extends EventEmitter {
     return tag !== null && !this.seenUpdateTags.has(tag);
   }
 
-  private menuState: { canReopen: boolean; canBookmark: boolean; locale: string } | null = null;
+  private menuState: { canReopen: boolean; canBookmark: boolean; fullscreen: boolean; chromeHidden: boolean; locale: string } | null = null;
   private suppressSessionSave = false;
 
   private scheduleSession(): void {
@@ -265,10 +265,18 @@ export class Browser extends EventEmitter {
   }
 
   private updateMenu(): void {
-    const next = { canReopen: this.front?.canReopenTab ?? false, canBookmark: this.front?.canBookmark ?? false, locale: this.locale };
-    if (this.menuState && this.menuState.canReopen === next.canReopen && this.menuState.canBookmark === next.canBookmark && this.menuState.locale === next.locale) return;
+    const next = {
+      canReopen: this.front?.canReopenTab ?? false,
+      canBookmark: this.front?.canBookmark ?? false,
+      fullscreen: this.front?.isFullscreen ?? false,
+      chromeHidden: this.front?.isChromeHidden ?? false,
+      locale: this.locale,
+    };
+    const previous = this.menuState;
+    if (previous && previous.canReopen === next.canReopen && previous.canBookmark === next.canBookmark
+      && previous.fullscreen === next.fullscreen && previous.chromeHidden === next.chromeHidden && previous.locale === next.locale) return;
     this.menuState = next;
-    Menu.setApplicationMenu(appMenu((id) => this.run(id), next.canReopen, next.canBookmark));
+    Menu.setApplicationMenu(appMenu((id) => this.run(id), next.canReopen, next.canBookmark, next.fullscreen, next.chromeHidden));
   }
 
   /** A new window with one tab. */

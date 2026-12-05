@@ -1,12 +1,14 @@
 // The window's geometry and frame colours, in one place. The main process places the page view
 // with pageBounds() and the window buttons with trafficLights(); the chrome page turns METRICS
-// into CSS variables (--strip, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
+// into CSS variables (--strip, --compact-bar, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
 // and draws around the same hole, so the two cannot drift apart.
 import type { Rect, TabLayout } from './ipc.ts';
 
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
+  /** Title bar height in windowed immersive mode, for either tab layout. */
+  compactBar: 32,
   /** Setup: the band across the top of the welcome page; dragging the window, window buttons inside it. */
   setupBand: 52,
   /** Tab height (top layout); tabs sit on the strip's bottom edge and join the toolbar below. */
@@ -36,7 +38,7 @@ export const METRICS = {
 export const LIGHTS_WIDTH = METRICS.light + 2 * METRICS.lightPitch;
 
 /** Height of the Windows/Linux caption-button band in this layout. */
-export const captionHeight = (layout: TabLayout): number => layout === 'top' ? METRICS.strip : METRICS.caption;
+export const captionHeight = (layout: TabLayout, compact = false): number => compact ? METRICS.compactBar : layout === 'top' ? METRICS.strip : METRICS.caption;
 
 /**
  * Top-left of the macOS close button. Top layout: the red light's centre is the back button's
@@ -49,6 +51,11 @@ export function trafficLights(layout: TabLayout): { x: number; y: number } {
     : { x: 14, y: (sideTop - light) / 2 };
 }
 
+/** Top-left of the macOS close button in the compact title bar. */
+export function compactTrafficLights(): { x: number; y: number } {
+  return { x: 12, y: (METRICS.compactBar - METRICS.light) / 2 };
+}
+
 export function sidebarWidth(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(200, Math.min(420, Math.round(value))) : METRICS.side;
 }
@@ -59,11 +66,12 @@ export const FRAME = {
   dark: { frame: '#121213', symbol: '#ececed', surface: '#232325' },
 } as const;
 
-export type FullscreenChromeMode = 'shown' | 'edge' | 'hidden';
+export type ChromeMode = 'shown' | 'compact' | 'edge' | 'hidden';
 
 /** Where the page (the active tab or the settings page) sits in a window of this content size. */
-export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: FullscreenChromeMode = 'shown'): Rect {
+export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: ChromeMode = 'shown'): Rect {
   if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
+  if (chromeMode === 'compact') return { x: 0, y: METRICS.compactBar, width: Math.max(0, width), height: Math.max(0, height - METRICS.compactBar) };
   if (chromeMode === 'edge') {
     const edge = METRICS.fullscreenEdge;
     return layout === 'side'

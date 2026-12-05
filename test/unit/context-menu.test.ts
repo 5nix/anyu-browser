@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { pageMenu, tabMenu, toolbarMenu, validWeb } from '../../src/main/shell/context-menu.ts';
+import { pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from '../../src/main/shell/context-menu.ts';
+import { accelerator } from '../../src/shared/commands.ts';
 import { t } from '../../src/shared/i18n/index.ts';
 
 const flags = { canUndo: false, canRedo: true, canCut: false, canCopy: true, canPaste: false, canSelectAll: true };
@@ -52,6 +53,31 @@ test('editable flags, tab and toolbar availability', () => {
   assert.equal(enabled(menu, 'undo'), undefined); assert.ok(enabled(menu, 'redo')); assert.ok(enabled(menu, 'selectAll'));
   assert.equal(enabled(tabMenu(false), 'page.reload'), undefined); assert.ok(enabled(tabMenu(false), 'tab.close'));
   assert.equal(enabled(toolbarMenu(false), 'zoom.in'), undefined); assert.ok(enabled(toolbarMenu(false), 'downloads.open'));
+});
+test('toolbar and tab-strip menus use the window state and keep the view shortcuts', () => {
+  const mac = process.platform === 'darwin';
+  const menu = toolbarMenu(false);
+  assert.deepEqual(ids(menu).slice(-9), ['zoom.out', 'zoom.reset', 'zoom.in', '|', 'window.hideChrome', 'window.fullscreen', '|', 'page.print', 'settings.open']);
+  assert.deepEqual(enabled(menu, 'window.hideChrome'), {
+    id: 'window.hideChrome', label: t('command_window_hideChrome'), enabled: true, shortcut: accelerator('window.hideChrome', mac),
+  });
+  assert.deepEqual(enabled(menu, 'window.fullscreen'), {
+    id: 'window.fullscreen', label: t('command_window_fullscreen'), enabled: true, shortcut: accelerator('window.fullscreen', mac),
+  });
+  const compact = toolbarMenu(false, false, null, false, true);
+  assert.deepEqual(enabled(compact, 'window.hideChrome'), {
+    id: 'window.hideChrome', label: t('command_window_showChrome'), enabled: true, shortcut: accelerator('window.hideChrome', mac),
+  });
+  assert.deepEqual(enabled(compact, 'window.fullscreen'), enabled(menu, 'window.fullscreen'));
+  const htmlFullscreen = toolbarMenu(true, true, null, true, true, false);
+  assert.deepEqual(enabled(htmlFullscreen, 'window.fullscreen'), {
+    id: 'window.fullscreen', label: t('command_window_exitFullscreen'), enabled: true, shortcut: accelerator('window.fullscreen', mac),
+  });
+  assert.equal(enabled(htmlFullscreen, 'window.hideChrome'), undefined);
+  assert.deepEqual(ids(tabStripMenu('top')), ['tab.new', 'tabs.side', 'window.hideChrome']);
+  assert.deepEqual(ids(tabStripMenu('side')), ['tab.new', 'tabs.top', 'window.hideChrome']);
+  assert.deepEqual(enabled(tabStripMenu('side', true), 'window.hideChrome'), enabled(compact, 'window.hideChrome'));
+  assert.equal(enabled(tabStripMenu('side', true, false), 'window.hideChrome'), undefined);
 });
 test('web URL validation limits length and rejects privileged schemes', () => {
   for (const value of ['file:///tmp/a', 'javascript:alert(1)', 'https://' + 'a'.repeat(8192), '', null]) assert.equal(validWeb(value), false);

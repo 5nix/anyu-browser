@@ -8,13 +8,37 @@ export const validWeb = (url: unknown): url is string => typeof url === 'string'
 const item = (id: string, key: TranslationKey, enabled = true, params?: Record<string, string>): MenuEntry => ({ id, label: t(key, params), enabled });
 const command = (id: CommandId, enabled = true, params?: Record<string, string | number>): MenuEntry => ({ id, label: label(id, params), enabled, shortcut: accelerator(id, process.platform === 'darwin') });
 const groups = (...parts: MenuEntry[][]): MenuEntry[] => parts.filter(p => p.length).flatMap((p, i) => i ? [{ separator: true } as MenuEntry, ...p] : p);
+const chromeToggle = (chromeHidden: boolean, enabled: boolean): MenuEntry => ({
+  id: 'window.hideChrome',
+  label: chromeHidden ? t('command_window_showChrome') : label('window.hideChrome'),
+  enabled,
+  shortcut: accelerator('window.hideChrome', process.platform === 'darwin'),
+});
 
-export function toolbarMenu(web: boolean, zoomable = web, updateTag: string | null = null): MenuEntry[] {
-  return groups(updateTag ? [command('settings.about', true, { tag: updateTag })] : [], [command('tab.new'), command('window.new')], [command('history.open'), command('bookmarks.open'), command('downloads.open')], [command('zoom.out', zoomable), command('zoom.reset', zoomable), command('zoom.in', zoomable)], [command('page.print', web), command('settings.open')]);
+export function toolbarMenu(web: boolean, zoomable = web, updateTag: string | null = null, fullscreen = false, chromeHidden = false, canToggleChrome = true): MenuEntry[] {
+  return groups(
+    updateTag ? [command('settings.about', true, { tag: updateTag })] : [],
+    [command('tab.new'), command('window.new')],
+    [command('history.open'), command('bookmarks.open'), command('downloads.open')],
+    [command('zoom.out', zoomable), command('zoom.reset', zoomable), command('zoom.in', zoomable)],
+    [chromeToggle(chromeHidden, canToggleChrome), {
+      id: 'window.fullscreen',
+      label: fullscreen ? t('command_window_exitFullscreen') : label('window.fullscreen'),
+      enabled: true,
+      shortcut: accelerator('window.fullscreen', process.platform === 'darwin'),
+    }],
+    [command('page.print', web), command('settings.open')],
+  );
 }
 export function addressMenu(): MenuEntry[] { return [item('cut', 'cut'), item('copy', 'copy'), item('paste', 'paste'), command('address.pasteAndGo'), item('selectAll', 'selectAll')]; }
 export function tabMenu(web: boolean, pinned = false, muted = false, canReopen = false): MenuEntry[] { return [command('page.reload', web), item('tab.pin', pinned ? 'tab_unpin' : 'tab_pin', web), command('tab.duplicate', web), item('tab.mute', muted ? 'tab_unmute' : 'tab_mute_menu', web), command('tab.close'), command('tab.reopen', canReopen)]; }
-export function tabStripMenu(layout: TabLayout): MenuEntry[] { return [item('tab.new', 'newTab'), item(layout === 'top' ? 'tabs.side' : 'tabs.top', layout === 'top' ? 'switchToSideTabs' : 'switchToTopTabs')]; }
+export function tabStripMenu(layout: TabLayout, chromeHidden = false, canToggleChrome = true): MenuEntry[] {
+  return [
+    item('tab.new', 'newTab'),
+    item(layout === 'top' ? 'tabs.side' : 'tabs.top', layout === 'top' ? 'switchToSideTabs' : 'switchToTopTabs'),
+    chromeToggle(chromeHidden, canToggleChrome),
+  ];
+}
 export function pageMenu(p: Electron.ContextMenuParams, back: boolean, forward: boolean, gate: boolean, searchEngine: SearchEngine = DEFAULT_SEARCH_ENGINE): MenuEntry[] {
   const flags = p.editFlags;
   const selection = p.selectionText.trim();

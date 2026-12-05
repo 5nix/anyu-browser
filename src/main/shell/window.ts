@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
-import { FRAME, METRICS, SETUP_CAPTION, captionHeight, pageBounds, setupTrafficLights } from '../../shared/layout.ts';
+import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
 import { mac, titleBar, trafficLightPosition } from '../platform.ts';
 import { addressMenu, pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from './context-menu.ts';
@@ -133,12 +133,14 @@ export class ShellWindow implements TabHost {
   private bookmarkTarget: { tab: number | null; url: string } | null = null;
   private closing = false;
   private resetting = false;
-  /** Height of the Windows/Linux caption-button band; it follows the tab layout. */
-  private caption = 0;
+  /** Current height of the Windows/Linux caption-button band. */
+  private caption: number;
   private menu: { token: string; items: MenuEntry[]; kind: 'toolbar' | 'tab' | 'tabStrip' | 'page' | 'address' | 'shortcut'; tab?: Tab; params?: Electron.ContextMenuParams; shortcutId?: number; pageContents?: WebContents } | null = null;
 
   constructor(private host: WindowHost) {
     const t = theme();
+    const layout = host.tabLayout();
+    this.caption = captionHeight(layout);
     this.win = new BaseWindow({
       width: 1280,
       height: 860,
@@ -152,7 +154,7 @@ export class ShellWindow implements TabHost {
       // an off-screen window is occluded and its pages turn hidden.
       ...(backgroundE2e && mac ? { x: -32000, y: -32000 } : {}),
       autoHideMenuBar: false,
-      ...titleBar(t.frame, t.symbol, host.tabLayout()),
+      ...titleBar(t.frame, t.symbol, layout),
     });
     if (!mac) this.win.setMenuBarVisibility(false);
     const ui = { preload: host.preload, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false };
@@ -190,7 +192,7 @@ export class ShellWindow implements TabHost {
     this.chrome.webContents.on('before-input-event', this.escapeOnKeyDown);
     this.chrome.webContents.on('focus', () => this.setFocus('chrome'));
     this.chrome.webContents.on('before-mouse-event', (_event, mouse) => {
-      if (mouse.type === 'mouseMove' && this.chromeHidden && !this.chromeRevealed) this.setFullscreenReveal(true);
+      if (mouse.type === 'mouseMove' && this.chromeMode === 'edge') this.setFullscreenReveal(true);
       if (mouse.type === 'mouseLeave') this.pagePointer();
       if (mouse.type !== 'mouseDown') return;
       const anchor = this.surfaces.anchor('suggestions');
@@ -298,7 +300,7 @@ export class ShellWindow implements TabHost {
   private paint = (): void => {
     const t = theme();
     this.win.setBackgroundColor(t.frame);
-    if (!mac) this.win.setTitleBarOverlay({ color: t.frame, symbolColor: t.symbol, height: captionHeight(this.host.tabLayout()) });
+    if (!mac) this.win.setTitleBarOverlay({ color: t.frame, symbolColor: t.symbol, height: this.caption });
     this.chrome.setBackgroundColor(t.frame);
     this.settings.setBackgroundColor(t.frame);
     this.welcome.setBackgroundColor(t.surface);
@@ -307,6 +309,7 @@ export class ShellWindow implements TabHost {
   get state(): ShellState {
     const web = this.tabs.find((t) => t.id === this.lastWeb);
     const bookmarkMatches = this.canBookmark && this.current ? this.host.bookmarkMatches(this.current.getURL()) : [];
+    const tabLayout = this.host.tabLayout();
     return {
       ...this.host.shared(),
       bookmarked: bookmarkMatches.length > 0,
@@ -321,7 +324,7 @@ export class ShellWindow implements TabHost {
       fullscreen: this.fullscreen,
       chromeHidden: this.chromeHidden,
       chromeRevealed: this.chromeRevealed,
-      tabLayout: this.host.tabLayout(),
+      tabLayout,
       sidebarWidth: this.host.sidebarWidth(),
       surface: this.surfaces.state,
       address: this.addressSession && { session: this.addressSession.session, initial: this.addressSession.initial },
@@ -329,7 +332,7 @@ export class ShellWindow implements TabHost {
       permissionPrompt: this.permission && { id: this.permission.id, origin: this.permission.origin, permissions: this.permission.permissions, error: this.permission.error },
       contextMenu: this.menu && { token: this.menu.token, items: this.menu.items },
       focus: this.focus,
-      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : trafficLightPosition(this.host.tabLayout())) : null,
+      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLightPosition(tabLayout)) : null,
     };
   }
 
@@ -1057,7 +1060,14 @@ export class ShellWindow implements TabHost {
   toggleMenu(): void {
     if (this.surfaces.state?.name === 'menu') { this.surfaces.close(); return; }
     this.host.updateMenuOpened(this);
-    this.showMenu('toolbar', () => toolbarMenu(!!this.current, !!this.current && !this.recoveryState && !!zoomOrigin(this.current.getURL()), this.host.updateMenuTag()));
+    this.showMenu('toolbar', () => toolbarMenu(
+      !!this.current,
+      !!this.current && !this.recoveryState && !!zoomOrigin(this.current.getURL()),
+      this.host.updateMenuTag(),
+      this.fullscreen,
+      this.chromeHidden,
+      this.htmlFullscreenTabId === null,
+    ));
   }
 
   openTabMenu(id: number, anchor: Rect): void {
@@ -1073,7 +1083,7 @@ export class ShellWindow implements TabHost {
     if (!anchor || typeof anchor !== 'object') return;
     const { x, y, width, height } = anchor, bounds = this.win.getContentBounds();
     if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > bounds.width || y + height > bounds.height) return;
-    this.showMenu('tabStrip', tabStripMenu(this.host.tabLayout()), anchor);
+    this.showMenu('tabStrip', () => tabStripMenu(this.host.tabLayout(), this.chromeHidden, this.htmlFullscreenTabId === null), anchor);
   }
 
   isActiveHome(wc: WebContents): boolean { return this.visibleHome !== null && this.homes.get(this.visibleHome)?.webContents === wc; }
@@ -1135,12 +1145,13 @@ export class ShellWindow implements TabHost {
     }
     if (menu.kind === 'tabStrip') {
       if (id === 'tab.new') this.host.run('tab.new', this);
+      else if (id === 'window.hideChrome') this.host.run('window.hideChrome', this);
       else if (id === 'tabs.side') this.host.setTabLayout('side');
       else if (id === 'tabs.top') this.host.setTabLayout('top');
       return;
     }
     if (menu.kind === 'toolbar') {
-      if (['tab.new', 'window.new', 'history.open', 'bookmarks.open', 'downloads.open', 'zoom.out', 'zoom.reset', 'zoom.in', 'page.print', 'settings.open', 'settings.about'].includes(id) && (!['zoom.out', 'zoom.reset', 'zoom.in', 'page.print'].includes(id) || this.current)) this.host.run(id as CommandId, this);
+      if (['tab.new', 'window.new', 'history.open', 'bookmarks.open', 'downloads.open', 'zoom.out', 'zoom.reset', 'zoom.in', 'window.hideChrome', 'window.fullscreen', 'page.print', 'settings.open', 'settings.about'].includes(id) && (!['zoom.out', 'zoom.reset', 'zoom.in', 'page.print'].includes(id) || this.current)) this.host.run(id as CommandId, this);
       return;
     }
     if (!tab || !this.tabs.includes(tab) || tab.wc.isDestroyed()) return;
@@ -1213,6 +1224,16 @@ export class ShellWindow implements TabHost {
     this.send(this.chrome, 'openFind');
   }
 
+  get isFullscreen(): boolean { return this.fullscreen; }
+
+  get isChromeHidden(): boolean { return this.chromeHidden; }
+
+  private get chromeMode(): ChromeMode {
+    if (this.htmlFullscreenTabId !== null) return 'hidden';
+    if (this.chromeHidden && !this.chromeRevealed) return this.fullscreen ? 'edge' : 'compact';
+    return 'shown';
+  }
+
   private get wantsFullscreen(): boolean {
     // macOS delivers the native transition events asynchronously.
     return this.fullscreenTarget ?? this.win.isFullScreen();
@@ -1229,8 +1250,10 @@ export class ShellWindow implements TabHost {
     this.fullscreen = fullscreen;
     if (this.fullscreenTarget === fullscreen) this.fullscreenTarget = null;
     if (!fullscreen) {
-      this.chromeHidden = false;
-      this.chromeRevealed = false;
+      if (this.chromeRevealed) {
+        this.chromeRevealed = false;
+        this.hideChrome();
+      }
       const tab = this.tabs.find(t => t.id === this.htmlFullscreenTabId);
       this.htmlFullscreenTabId = null;
       this.htmlFullscreenPrevWindow = false;
@@ -1246,13 +1269,11 @@ export class ShellWindow implements TabHost {
 
   toggleChrome(): void {
     if (this.htmlFullscreenTabId !== null) return;
-    const fullscreen = this.wantsFullscreen;
-    this.chromeHidden = !fullscreen || !this.chromeHidden;
+    this.chromeHidden = !this.chromeHidden;
     this.chromeRevealed = false;
     if (this.chromeHidden) this.hideChrome();
     this.layout();
     this.broadcast();
-    if (!fullscreen) this.setWindowFullscreen(true);
   }
 
   pagePointer(): void {
@@ -1362,11 +1383,14 @@ export class ShellWindow implements TabHost {
       this.welcome.setBounds(all);
       return;
     }
-    if (mac) this.win.setWindowButtonPosition(trafficLightPosition(layout));
-    else if (captionHeight(layout) !== this.caption) { this.caption = captionHeight(layout); this.win.setTitleBarOverlay({ height: this.caption }); }
-    const htmlFullscreen = this.htmlFullscreenTabId !== null;
-    const edge = this.chromeHidden && !this.chromeRevealed && !htmlFullscreen;
-    const fill = htmlFullscreen || edge;
+    const chromeMode = this.chromeMode;
+    const htmlFullscreen = chromeMode === 'hidden';
+    const edge = chromeMode === 'edge';
+    const compact = chromeMode === 'compact';
+    const fill = chromeMode !== 'shown';
+    const caption = captionHeight(layout, compact);
+    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLightPosition(layout));
+    else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
     this.chrome.setVisible(!htmlFullscreen);
     // The edge is the entire native hit area while hidden. In other modes the page
     // sits above the chrome, and the overlay always sits above both.
@@ -1378,9 +1402,8 @@ export class ShellWindow implements TabHost {
     }
     this.chrome.setBounds(edge
       ? { ...all, ...(layout === 'top' ? { height: METRICS.fullscreenEdge } : { width: METRICS.fullscreenEdge }) }
-      : all);
+      : compact ? { ...all, height: METRICS.compactBar } : all);
     this.surfaces.fullBounds();
-    const chromeMode = htmlFullscreen ? 'hidden' : edge ? 'edge' : 'shown';
     const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, chromeMode);
     for (const v of [...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery]) {
       v.setBounds(page);

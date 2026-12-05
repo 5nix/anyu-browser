@@ -97,6 +97,7 @@ export interface UpdateCheckerOptions {
   otherRunningProfiles?: () => number | Promise<number>;
   prepareInstall?: (ready: UpdateReadyInfo, lockPath?: string) => Promise<PreparedInstall>;
   requestQuitForInstall?: (launch: PreparedInstall['launch']) => void;
+  onError?: (phase: 'check' | 'download' | 'install', error: UpdateError, cause?: unknown) => void;
   downloadTimeoutMs?: number;
 }
 
@@ -488,12 +489,14 @@ export class UpdateChecker {
       });
     } catch (err) {
       const aborted = controller.signal.aborted || (err instanceof Error && err.name === 'AbortError');
+      const error: UpdateError = aborted ? { kind: 'timeout' } : { kind: 'network' };
+      this.opts.onError?.('check', error, err);
       return this.emit({
         status: 'error',
         checkedAt: previousCheckedAt,
         via: previousVia,
         available: previousAvailable,
-        error: aborted ? { kind: 'timeout' } : { kind: 'network' },
+        error,
       });
     } finally {
       clearTimeout(timer);
@@ -651,6 +654,7 @@ export class UpdateChecker {
       const error: UpdateError = signal.reason === DOWNLOAD_GATE_CLOSED ? { kind: 'gateClosed' }
         : signal.reason === DOWNLOAD_TIMEOUT ? { kind: 'timeout' }
         : err instanceof UpdateDownloadError ? err.updateError : { kind: 'network' };
+      this.opts.onError?.('download', error, err);
       return this.emit({ status: 'error', progress: null, ready: null, error });
     } finally {
       clearTimeout(timer);

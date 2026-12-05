@@ -8,7 +8,7 @@ import { allowedSiteOrigin } from '../shared/navigation-safety.ts';
 // Startup order matters: profile → ports → command-line switches all happen before `ready`
 // (Electron emits `ready` only after this module's top-level awaits settle), so no request can
 // ever be made without the proxy. Everything after `ready` lives in start().
-import { app, clipboard, dialog, ipcMain, shell as electronShell, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, dialog, ipcMain, net, shell as electronShell, type IpcMainInvokeEvent } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -40,6 +40,7 @@ import { SETUP_KEYS, type ProfilePatch, type SetupChoices } from '../shared/prof
 import { deriveSetupStep } from '../shared/welcome.ts';
 import { localPortOpen } from './local-port.ts';
 import { UpdateChecker } from './updater.ts';
+import { createSessionFetch } from './update-fetch.ts';
 import { inspectUpdateEnvironment, prepareUpdateInstall } from './update-installer.ts';
 import { GITHUB_RELEASES_URL, isAllowedGithubReleaseUrl, MIHOMO_VERSION } from '../shared/updates.ts';
 
@@ -280,19 +281,29 @@ async function start(): Promise<void> {
     saveSeenUpdateTags: (tags) => prefs.set('seenUpdateTags', tags),
   });
   let pendingUpdateInstall: (() => void) | null = null;
-  const updatesDir = join(app.getPath('appData'), 'Cave', 'updates');
+  const updaterBaseDir = process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_PROFILE
+    ? join(process.env.CAVE_PROFILE, 'registry')
+    : join(app.getPath('appData'), 'Cave');
+  const updatesDir = join(updaterBaseDir, 'updates');
   const getUpdateEnv = () => inspectUpdateEnvironment({
     isPackaged: app.isPackaged,
     runningUnderArm64Translation: process.platform === 'darwin' ? app.runningUnderARM64Translation : false,
   });
   updater = new UpdateChecker({
     currentVersion: app.getVersion(),
-    cacheFile: join(app.getPath('appData'), 'Cave', 'update-check.json'),
+    cacheFile: join(updaterBaseDir, 'update-check.json'),
     updatesDir,
     autoCheck: prefs.get<boolean>('autoCheckUpdates', true) !== false,
     isGateOpen: () => gate.open,
-    proxyFetch: (url, init) => browserSession().fetch(url, init),
+    proxyFetch: createSessionFetch(browserSession, (options) => net.request(options)),
     directFetch: (url, init) => fetch(url, init),
+    onError: (phase, error, cause) => {
+      diagnosticLog.record('update.error', {
+        phase,
+        kind: error.kind,
+        detail: cause instanceof Error ? cause.message : cause ? String(cause) : null,
+      });
+    },
     getTarget: getUpdateEnv,
     otherRunningProfiles: async () => (await profileManager.runningOtherIds()).length,
     prepareInstall: (ready, lockPath) => prepareUpdateInstall({

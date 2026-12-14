@@ -9,7 +9,7 @@ import { gunzipSync, inflateRawSync } from 'node:zlib';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = 'v1.19.34';
+const VERSION = 'v1.19.35';
 const ASSET = {
   'darwin-arm64': 'mihomo-darwin-arm64',
   'darwin-x64': 'mihomo-darwin-amd64-compatible',

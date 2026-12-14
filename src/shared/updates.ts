@@ -1,7 +1,7 @@
 export const GITHUB_REPO_URL = 'https://github.com/5nix/anyu-browser';
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
 export const GITHUB_RELEASES_API = 'https://api.github.com/repos/5nix/anyu-browser/releases?per_page=10';
-export const MIHOMO_VERSION = 'v1.19.34';
+export const MIHOMO_VERSION = 'v1.19.35';
 
 export interface ParsedVersion {
   major: number;

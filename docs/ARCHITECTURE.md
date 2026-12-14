@@ -1,6 +1,6 @@
 # Cave 架构说明
 
-本文介绍 Anyu 的架构与设计约束。版本基线为 Electron **45.3.0**（Chromium 156.0.8078.96，Node.js 24.22.2）和上游代理内核 **v1.19.34**。构建使用固定版本。
+本文介绍 Anyu 的架构与设计约束。版本基线为 Electron **45.7.0**（Chromium 156.0.8078.129，Node.js 24.23.0）和上游代理内核 **v1.19.35**。构建使用固定版本。
 
 ## 1. 结论
 
@@ -253,7 +253,7 @@ open --到点或用户要求复查--> checking
 
 ## 8. 代理核心
 
-上游是 MetaCubeX 发布的内核 v1.19.34（仓库 `MetaCubeX/mihomo`，GPL-3.0），独立进程，二进制不修改。产品名、仓库名、我们发布的可执行文件名都不包含 `mihomo`。许可细节在第 14 节。
+上游是 MetaCubeX 发布的内核 v1.19.35（仓库 `MetaCubeX/mihomo`，GPL-3.0），独立进程，二进制不修改。产品名、仓库名、我们发布的可执行文件名都不包含 `mihomo`。许可细节在第 14 节。
 
 ### 8.1 生命周期
 
@@ -329,7 +329,7 @@ rules:
 
 `allowPrivateNetwork` 为 true 时，去掉 RFC1918 和 `100.64.0.0/10` 那几条，回环和链路本地仍然拒绝。页面永远不能访问本机的控制器端口，也不能访问宿主机上另一个客户端的控制器。
 
-不使用上游的 `mode: global`。那个模式会忽略规则，内置的 GLOBAL 组在没有显式覆盖时还有直连行为。上面这份 `mode: rule` 的效果是全局走代理：私网拒绝，其余 `MATCH,PROXY`，组为空时 `empty-fallback: REJECT`（v1.19.27 起的字段，v1.19.34 可用）。配置里不出现策略名 `DIRECT`，也不出现 `MATCH,DIRECT`。
+不使用上游的 `mode: global`。那个模式会忽略规则，内置的 GLOBAL 组在没有显式覆盖时还有直连行为。上面这份 `mode: rule` 的效果是全局走代理：私网拒绝，其余 `MATCH,PROXY`，组为空时 `empty-fallback: REJECT`（v1.19.27 起的字段，v1.19.35 可用）。配置里不出现策略名 `DIRECT`，也不出现 `MATCH,DIRECT`。
 
 `enhanced-mode: normal`，不用 fake-ip。fake-ip 是给 TUN 劫持准备的，会和宿主机 TUN 的假地址段缠在一起。`use-system-hosts: false`，不读系统 hosts，避免吃到宿主机客户端写进去的假 IP。
 
@@ -470,7 +470,7 @@ test/                          第 15 节
 
 ## 13. 构建、签名与更新
 
-钉死 Electron 45.3.0 和内核 v1.19.34。内核二进制不提交进 git。仓库里放 `resources/proxy-core/SHA256SUMS`，CI 从上游该 tag 的发布文件下载，校验后再打进安装包。校验失败就失败构建。GPL 要求的源码以该 tag 的上游地址和随包的 LICENSE 文本满足，不在 CI 里编译 Go。
+钉死 Electron 45.7.0 和内核 v1.19.35。内核二进制不提交进 git。仓库里放 `resources/proxy-core/SHA256SUMS`，CI 从上游该 tag 的发布文件下载，校验后再打进安装包。校验失败就失败构建。GPL 要求的源码以该 tag 的上游地址和随包的 LICENSE 文本满足，不在 CI 里编译 Go。
 
 GitHub Actions 的 CI 运行类型检查与单元测试。推送 `v*` 标签时，发布流程在 macOS 上构建 `.dmg` 和 `.zip`，在 Windows 上构建 NSIS `.exe` 和便携 `.zip`，生成 `SHA256SUMS.txt` 后随安装包一起上传到 GitHub Releases。
 
@@ -493,7 +493,7 @@ Cave 自己的代码用 MPL-2.0。
 
 内核是独立的 GPL-3.0 程序。Cave 通过命令行参数和本机 HTTP 与它通信，不把 Go 代码链进 Electron，也不修改二进制。按臂长原则，Cave 的 MPL-2.0 不因此变成 GPL。如果以后有人把内核编译进同一进程，这个结论就不再成立，所以不要那样做。
 
-随包附带内核的 LICENSE、版权声明，以及 v1.19.34 的源码地址。
+随包附带内核的 LICENSE、版权声明，以及 v1.19.35 的源码地址。
 
 `MetaCubeX/mihomo` 的 README 自 2025-02-08 起还有一句额外要求：非 MetaCubeX 的下游项目，名称中不得包含 `mihomo`。这句话不在 LICENSE 正文里，GPL 对额外限制另有规定；我们仍然遵守，因为它不花钱，也没有好处去争。产品叫 Cave。本文只在指明上游仓库时写出这个词，不是给我们的程序起名。
 
@@ -574,12 +574,12 @@ Loon 的 SNI 嗅探只用于规则匹配、不改写目标，所以 `system` 方
 
 相关接口与上游资料：
 
-- Electron 发布页：45.3.0，Chromium 156.0.8078.96，Node.js 24.22.2。同日还有 44.11.1（Chromium 152）。采用 45。
+- Electron 发布页：45.7.0，Chromium 156.0.8078.129，Node.js 24.23.0。采用 45。
 - Electron `session.setProxy`、`closeAllConnections`、`setPermissionRequestHandler`、`setPermissionCheckHandler`、`setDevicePermissionHandler`、`setUserAgent`。
 - Electron `ProxyConfig`：`proxyBypassRules` 中的 `<-loopback>` 用来取消默认的回环绕过。
 - Electron `app.configureHostResolver`：`secureDnsMode` 取 `off`、`automatic` 或 `secure`。
 - Electron 命令行开关文档中的 `--host-resolver-rules`。`--disable-quic` 定义于 Chromium `network_session_configurator`；`--disable-ipv6`、`--disable-background-networking`、`--disable-component-update`、`--disable-domain-reliability`、`--disable-breakpad`、`--force-webrtc-ip-handling-policy` 定义于 Chromium 的开关列表。
 - CDP `Emulation`：`setUserAgentOverride`（含 `userAgentMetadata`）、`setTimezoneOverride`、`setLocaleOverride`、`setGeolocationOverride`、`setHardwareConcurrencyOverride`。没有 `deviceMemory` 的覆盖命令。`setDeviceMetricsOverride` 是设备模拟，本设计不使用。
 - `app.configureWebAuthn()`：Electron 43 起提供，用于 macOS 平台生物识别验证器。
-- 上游内核是 `MetaCubeX/mihomo` v1.19.34。DNS 的 `#PROXY`、`proxy-server-nameserver`、`respect-rules`、`empty-fallback` 见其配置文档。`empty-fallback` 自 v1.19.27 起。
+- 上游内核是 `MetaCubeX/mihomo` v1.19.35。DNS 的 `#PROXY`、`proxy-server-nameserver`、`respect-rules`、`empty-fallback` 见其配置文档。`empty-fallback` 自 v1.19.27 起。
 - 该仓库 Meta 分支 README 的 GPL-3.0 声明，以及 2025-02-08 起的下游命名要求。

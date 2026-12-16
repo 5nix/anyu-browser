@@ -19,7 +19,7 @@ Cave 是 macOS 与 Windows 上的隐私隔离浏览器壳，Linux 能构建、�
 已经定下的产品约束：
 
 - 打开就能用。没有扩展，不依赖用户自己改浏览器标志。以前用 Chrome 扩展做过，效果不好，保护全部做在壳里。
-- 它是一个完整的现代浏览器：多标签、导航、下载、上传、粘贴、媒体播放、PDF、平台通行密钥（passkey）、用户打开通知后的通知。
+- 它是一个完整的现代浏览器：多标签、导航、下载、上传、粘贴、媒体播放、PDF、平台通行密钥（passkey）、按网站授权的在线通知。
 - 地理位置只是配置文件里的纬度、经度、精度。软件不读取、不推断、不核对本机的真实位置，设置这项时也不再加一道确认或门槛。
 - 地理坐标没填时，网页的定位请求直接拒绝，不能退回到操作系统定位。
 - 出口国家是另一项配置，和地理坐标无关。软件不把 IP 地理位置和经纬度做比较。
@@ -98,7 +98,11 @@ Chromium 网络栈
   "geolocation": null,
   "egressCountry": "",
   "allowPrivateNetwork": false,
-  "notifications": false,
+  "notifications": true,
+  "notificationBackground": true,
+  "notificationDesktop": true,
+  "notificationBadge": true,
+  "notificationPreview": true,
   "proxy": {
     "subscriptionName": "",
     "selectedNode": ""
@@ -116,7 +120,7 @@ Chromium 网络栈
 
 ## 6. 网站看到的浏览器
 
-原则：能用引擎接口写成“这就是 Chrome”的，写成 Chrome；写不成而不撒谎的，保持原样。不注入页面脚本，不用 preload 改 `navigator`、`WebGLRenderingContext`、`HTMLCanvasElement`、`AudioContext` 或 `Function.prototype.toString`。
+原则：能用引擎接口写成“这就是 Chrome”的，写成 Chrome；写不成而不撒谎的，保持原样。网页通知由独立的沙箱 preload 提供 `Notification` 和对应的 `navigator.permissions.query` 查询，网站可识别这层兼容实现。其他权限查询交给引擎处理，不改写 `Function.prototype.toString`。
 
 ### 6.1 做成普通 Chrome 的部分
 
@@ -137,9 +141,9 @@ UA 字符串使用 Chromium 的精简形式，主版本取 `process.versions.chr
 
 地理坐标：配置里有完整的三点时，`Emulation.setGeolocationOverride` 传入纬度、经度和精度，权限处理对 `geolocation` 返回允许。没有三点时不调用覆盖，权限处理返回拒绝。两条路都不调用操作系统的定位 API。
 
-权限默认拒绝，用 `setPermissionRequestHandler` 和 `setPermissionCheckHandler` 一起做（Electron 要求两个都实现，只写一个会漏）。设备类再用 `setDevicePermissionHandler` 拒绝。拒绝的类型：`media`、`display-capture`、`geolocation`（未配置时）、`clipboard-read`、`notifications`（配置未打开时）、`idle-detection`、`hid`、`serial`、`usb`、`bluetooth`、`fileSystem`、`local-fonts`、传感器和 MIDI。
+权限默认拒绝，用 `setPermissionRequestHandler` 和 `setPermissionCheckHandler` 一起做（Electron 要求两个都实现，只写一个会漏）。设备类再用 `setDevicePermissionHandler` 拒绝。拒绝的类型：`media`、`display-capture`、`geolocation`（未配置时）、`clipboard-read`、原生 `notifications`（始终拒绝，网站通知由独立通道处理）、`idle-detection`、`hid`、`serial`、`usb`、`bluetooth`、`fileSystem`、`local-fonts`、传感器和 MIDI。
 
-允许的类型：`clipboard-sanitized-write`、全屏、以及配置打开后的 `notifications`。键盘粘贴走的是用户手势下的粘贴事件，不依赖 `clipboard-read`，所以默认拒绝读剪贴板不会弄坏粘贴；页面在后台调用 `navigator.clipboard.read()` 则被拒绝。
+允许的类型：`clipboard-sanitized-write`、全屏、指针锁和键盘锁。键盘粘贴走的是用户手势下的粘贴事件，不依赖 `clipboard-read`，所以默认拒绝读剪贴板不会弄坏粘贴；页面在后台调用 `navigator.clipboard.read()` 则被拒绝。
 
 `local-fonts` 拒绝的是 Local Font Access API。这挡不住画布和 `document.fonts` 看到已安装字体，见第 6.3 节。
 
@@ -384,7 +388,8 @@ rules:
 - 媒体播放：引擎默认能力，不改音频上下文。
 - PDF：内置查看器。
 - 通行密钥：保留 WebAuthn。macOS 上调用 Electron 43 加入的 `app.configureWebAuthn()`，启用平台生物识别验证器。Windows 使用 Chromium 自带的平台验证器路径。USB 安全密钥属于 HID，默认拒绝。第一版要在真机上确认平台验证器的界面会弹出并完成；这是已知需要手工验证的平台差异，不把 API 关掉当退路。
-- 通知：`notifications` 为 true 时允许站点请求，否则拒绝。
+- 网页通知由 `src/notifications.cts` 接收，主进程在 `src/main/notifications.ts` 核对当前顶层文档、来源、环境开关和授权。申请只在选中标签页弹出。授权后可在后台显示。系统通知只用本地应用图标，忽略网页图标、图片、动作和跳转地址。点击时重新核对授权和闸门，只激活原标签页。网页能得知本站授权、通知请求是否获准和点击事件，收不到系统投递结果或其他标签页角标状态。未接入 Service Worker 通知和离线推送。
+- 角标按环境在内存记录有新通知的标签页。Windows 按窗口显示覆盖图标，macOS 使用 Dock 角标，支持的 Linux 桌面以 1 表示有提醒。回到标签页后移除对应记录。关闭闸门清除提醒，后台测试不触发系统通知或角标。
 - SQLite 已接入偏好、历史访问和下载记录；书签、会话及站点设置仓库已实现，用户界面尚未接入。不做账号同步。
 - 查找和缩放做基本的即可。
 
@@ -454,7 +459,9 @@ src/main/proxy/                内核配置、进程与本机控制器
 src/shared/ipc.ts              状态、调用和事件的唯一类型契约
 src/shared/commands.ts         命令 id、标签和快捷键
 src/shared/layout.ts, url.ts   布局与地址处理
-src/preload.ts                 由契约构造桥接
+src/preload.cts                由契约构造壳界面桥接
+src/notifications.cts          网页通知兼容接口
+src/main/notifications.ts      通知授权核对、系统投递和角标
 src/renderer/                  chrome、设置和 overlay 本地页面
 test/                          第 15 节
 ```

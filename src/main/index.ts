@@ -22,6 +22,7 @@ import { isIP } from 'node:net';
 import { parseTrace } from './gate.ts';
 import { monitorHttpsUrl } from '../shared/monitor-urls.ts';
 import { applyFingerprint, buildIdentity, emulationCommands, type Identity, type PlatformHints } from './fingerprint.ts';
+import { WebNotifications } from './notifications.ts';
 import { applyPermissions } from './permissions.ts';
 import { applyContentBlocker } from './content-blocker.ts';
 import { createSiteUaController } from './site-ua.ts';
@@ -62,6 +63,7 @@ if (backgroundE2e) {
 }
 
 app.setName('Anyu');
+if (process.platform === 'win32') app.setAppUserModelId('app.anyu.browser');
 setLocale(systemLocale(process.env.CAVE_LANG || app.getLocale()));
 const profileManager = await ProfileManager.open({
   // A test world keeps its environment list inside its own folder, never the real one.
@@ -227,7 +229,16 @@ async function start(): Promise<void> {
   };
   let updater: UpdateChecker;
   const seenUpdateTags = prefs.get<unknown>('seenUpdateTags', []);
-  const browser = new Browser({
+  browserSession().registerPreloadScript({
+    type: 'frame', filePath: join(root, 'dist', 'notifications.cjs'), matches: ['https://*/*', 'http://*/*'],
+  });
+  const notifications: WebNotifications = new WebNotifications({
+    windowFor: wc => shuttingDown || dbClosed ? undefined : browser.windows.find(w => w.hasTab(wc)),
+    profile,
+    open: () => gate.open && !shuttingDown && !dbClosed && !browser.certificateRevoking,
+    icon: join(root, 'dist', 'renderer', 'app-icon.png'),
+  });
+  const browser: Browser = new Browser({
     favicons,
     sessions,
     accent: initialAccent,
@@ -272,7 +283,8 @@ async function start(): Promise<void> {
     saveSidebarWidth: (width) => prefs.set('sidebarWidth', width),
     locale: (['zh', 'en'].includes(prefs.get<string>('locale', 'system')) ? prefs.get<LocalePreference>('locale', 'system') : 'system'),
     saveLocale: (locale) => prefs.set('locale', locale),
-    prepareTab: (wc) => siteUa.prepareTab(wc),
+    prepareTab: (wc) => { siteUa.prepareTab(wc); notifications.bind(wc); },
+    readNotifications: wc => notifications.read(wc),
     canBrowse: () => gate.open,
     gate: () => gate.view,
     setup: setupState,
@@ -380,7 +392,13 @@ async function start(): Promise<void> {
   };
   logGateState(gate.view);
   gate.on('change', logGateState);
-  gate.on('change', () => { if (shuttingDown || dbClosed) return; browser.gateChanged(gate.open); browser.syncSetup(); updater.notifyGateChanged(gate.open); });
+  gate.on('change', () => {
+    if (shuttingDown || dbClosed) return;
+    if (!gate.open) notifications.clear();
+    browser.gateChanged(gate.open);
+    browser.syncSetup();
+    updater.notifyGateChanged(gate.open);
+  });
   store.onChange(() => { if (shuttingDown || dbClosed) return; void refreshProfiles().catch(logProfileError); browser.syncSetup(); });
   gate.on('error', (message: string) => { if (shuttingDown || dbClosed) return; browser.setNotice(message); });
   if (store.error) browser.setNotice(() => store.error!);
@@ -437,7 +455,7 @@ async function start(): Promise<void> {
     };
   }
 
-  const RESTART_FIELDS: (keyof ProfilePatch)[] = ['locale', 'acceptLanguages', 'timezone', 'geolocation', 'platform', 'notifications'];
+  const RESTART_FIELDS: (keyof ProfilePatch)[] = ['locale', 'acceptLanguages', 'timezone', 'geolocation', 'platform'];
 
   // Only the shell's own pages (chrome, settings, overlay) may call in, and only these calls; each
   // acts on the window the calling page is in.
@@ -479,6 +497,8 @@ async function start(): Promise<void> {
         favicons.clear();
         browser.clearFavicons();
         browser.cancelPermissions();
+        notifications.clear();
+        notifications.refresh();
         const dataTypes: Electron.ClearDataOptions['dataTypes'] = [];
         if (options.siteData) dataTypes.push('cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL', 'backgroundFetch');
         if (options.cache) dataTypes.push('cache');
@@ -620,6 +640,7 @@ async function start(): Promise<void> {
       if (!siteSettings.listPermissions().some(p => p.origin === origin && p.permission === permission)) return;
       browser.cancelPermissions();
       siteSettings.delete(origin, `permission:${permission}`);
+      notifications.refresh();
     },
     setSiteUa: (origin, preference) => {
       const normalized = normalizeSiteOrigin(origin);
@@ -628,7 +649,8 @@ async function start(): Promise<void> {
       browser.broadcast();
     },
     updateProfile: async (patch) => {
-      browser.cancelPermissions();
+      // Presentation changes should not discard a tab's one-time grant.
+      if (!Object.keys(patch).every(key => ['notificationPreview', 'notificationBackground', 'notificationDesktop', 'notificationBadge'].includes(key))) browser.cancelPermissions();
       const before = profile();
       // A connection change must shut the old route down before the new one is saved or applied:
       // mode switches and external-endpoint edits restart the core on the new outbound, while a
@@ -647,6 +669,7 @@ async function start(): Promise<void> {
         if (routeChanged && !wasPaused) await gate.resume();
         throw err;
       }
+      notifications.refresh(before);
       if (RESTART_FIELDS.some((k) => JSON.stringify(before[k]) !== JSON.stringify(next[k]))) restartNeeded = true;
       if (before.egressCountry !== next.egressCountry) await gate.setCountry(next.egressCountry);
       if (before.allowPrivateNetwork !== next.allowPrivateNetwork) await gate.refreshConfig();
@@ -734,11 +757,13 @@ async function start(): Promise<void> {
         favicons.clear(origin);
         browser.clearFavicons(origin);
         browser.clearOriginSettings(origin);
+        notifications.refresh();
         browser.reloadOrigin(origin);
       } finally { browser.certificateRevoking = false; }
     },
     resetEnvironment: async () => {
       browser.cancelPermissions();
+      notifications.clear();
       browser.certificateRevoking = true;
       try {
         browser.certificates.clear();
@@ -862,6 +887,7 @@ async function start(): Promise<void> {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    notifications.clear();
     updater.dispose();
     browser.prepareQuit();
     void Promise.allSettled([browser.closeAll(), gate.quit(), accentSync]).then(() => diagnosticLog.flush()).then(() => {

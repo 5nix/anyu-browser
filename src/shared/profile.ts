@@ -47,6 +47,10 @@ export interface Profile {
    *  because each entry costs one request per check. */
   monitorUrls: string[];
   notifications: boolean;
+  notificationBackground: boolean;
+  notificationDesktop: boolean;
+  notificationBadge: boolean;
+  notificationPreview: boolean;
   /** subscriptionVia: "direct" fetches the subscription URL once over the system network; "proxy" through the selected node */
   proxy: ProxySources;
 }
@@ -140,7 +144,11 @@ export function defaultProfile(hostLocale: string, hostTimezone: string): Profil
     connectionMode: 'system',
     externalProxy: { protocol: 'socks5', host: '127.0.0.1', port: 0, username: '', password: '' },
     monitorUrls: [],
-    notifications: false,
+    notifications: true,
+    notificationBackground: true,
+    notificationDesktop: true,
+    notificationBadge: true,
+    notificationPreview: true,
     proxy: { sources: [], selected: null },
   };
 }
@@ -192,6 +200,10 @@ export function validateProfile(input: unknown, fallback: Profile): Profile {
     externalProxy,
     monitorUrls,
     notifications: pick('notifications') === true,
+    notificationBackground: pick('notificationBackground') === true,
+    notificationDesktop: pick('notificationDesktop') === true,
+    notificationBadge: pick('notificationBadge') === true,
+    notificationPreview: pick('notificationPreview') === true,
     proxy,
   };
 }
@@ -233,7 +245,7 @@ export function normalizeProfile(input: unknown, fallback: Profile, legacyNodes:
     try { validateProfile({ ...defaults, [key]: value }, defaults); return true; } catch { return false; }
   };
   const sanitized: Record<string, unknown> = {};
-  for (const key of ['setup', 'locale', 'acceptLanguages', 'timezone', 'geolocation', 'egressCountry', 'platform', 'allowPrivateNetwork', 'connectionMode', 'externalProxy', 'monitorUrls', 'notifications'] as const) {
+  for (const key of ['setup', 'locale', 'acceptLanguages', 'timezone', 'geolocation', 'egressCountry', 'platform', 'allowPrivateNetwork', 'connectionMode', 'externalProxy', 'monitorUrls', 'notifications', 'notificationBackground', 'notificationDesktop', 'notificationBadge', 'notificationPreview'] as const) {
     if (raw[key] !== undefined && valid(key, raw[key])) sanitized[key] = raw[key];
   }
   // Legacy migration: the single monitorUrl string from the previous build becomes a list.

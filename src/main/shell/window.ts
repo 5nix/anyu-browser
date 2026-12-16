@@ -51,6 +51,7 @@ export interface WindowHost {
   newWindow(url?: string): void;
   run(id: CommandId, win: ShellWindow): void;
   prepareTab(wc: WebContents): void;
+  readNotifications(wc: WebContents | null): void;
   allowCertificate(host: string, fingerprint: string): boolean;
   hasCertificateException(url: string): boolean;
   permissionDecision(origin: string, permission: Permission): 'allow' | 'deny' | null;
@@ -236,7 +237,7 @@ export class ShellWindow implements TabHost {
     this.win.on('enter-full-screen', () => this.fullscreenChanged(true));
     this.win.on('leave-full-screen', () => this.fullscreenChanged(false));
     this.win.on('move', () => { if (this.alive) this.castShadow(this.shadowCard); });
-    this.win.on('focus', () => { if (this.alive) host.focused(this); });
+    this.win.on('focus', () => { if (this.alive) { host.focused(this); host.readNotifications(this.current); } });
     this.win.on('blur', () => {
       if (!this.alive) return;
       const hadAddress = !!this.addressSession;
@@ -430,6 +431,22 @@ export class ShellWindow implements TabHost {
     queueMicrotask(() => this.showPermission());
   }
 
+  notificationPermission(wc: WebContents, origin: string): NotificationPermission {
+    const key = `${origin}:notifications`;
+    const decision = this.host.permissionDecision(origin, 'notifications');
+    if (decision === 'deny' || this.suppressed.get(wc)?.has(key)) return 'denied';
+    return decision === 'allow' || this.grantedOnce.get(wc)?.has(key) ? 'granted' : 'default';
+  }
+
+  revealNotification(wc: WebContents): void {
+    const tab = this.tabs.find(t => t.kind === 'web' && t.wc === wc);
+    if (!tab || !this.alive || backgroundE2e) return;
+    this.activate(tab.id);
+    if (this.win.isMinimized()) this.win.restore();
+    this.win.show();
+    this.win.focus();
+  }
+
   requestPermission(wc: WebContents, permission: string, details: Electron.PermissionRequest, callback: (allow: boolean) => void, profile: () => import('../../shared/profile.ts').Profile, startup: import('../../shared/profile.ts').Profile): void {
     const tab = this.tabs.find(t => t.wc === wc && t.kind === 'web' && t.id === this.active);
     const media = details as Electron.MediaAccessPermissionRequest;
@@ -441,7 +458,7 @@ export class ShellWindow implements TabHost {
       if (!tab || this.active !== tab.id || wc.isDestroyed() || !details.isMainFrame || !origin) return false;
       try { if (new URL(wc.getURL()).origin !== origin || (media.securityOrigin && new URL(media.securityOrigin).origin !== origin)) return false; } catch { return false; }
       const current = profile();
-      if (permissions.includes('notifications') && !current.notifications) return false;
+      if (permissions.includes('notifications') && (!current.notifications || !this.host.canBrowse())) return false;
       if (permissions.includes('geolocation') && (!startup.geolocation || !current.geolocation || JSON.stringify(startup.geolocation) !== JSON.stringify(current.geolocation))) return false;
       return true;
     };
@@ -486,10 +503,9 @@ export class ShellWindow implements TabHost {
       origin = url.origin;
       if (new URL(wc.getURL()).origin !== origin || new URL(requestingOrigin).origin !== origin || (details.securityOrigin && new URL(details.securityOrigin).origin !== origin)) return false;
     } catch { return false; }
-    const p: Permission | null = permission === 'media' ? details.mediaType === 'video' ? 'media-camera' : details.mediaType === 'audio' ? 'media-microphone' : null : ['geolocation', 'notifications', 'clipboard-read'].includes(permission) ? permission as Permission : null;
+    const p: Permission | null = permission === 'media' ? details.mediaType === 'video' ? 'media-camera' : details.mediaType === 'audio' ? 'media-microphone' : null : ['geolocation', 'clipboard-read'].includes(permission) ? permission as Permission : null;
     if (!p) return false;
     const current = profile();
-    if (p === 'notifications' && !current.notifications) return false;
     if (p === 'geolocation' && (!startup.geolocation || !current.geolocation || JSON.stringify(startup.geolocation) !== JSON.stringify(current.geolocation))) return false;
     const decision = this.host.permissionDecision(origin, p);
     return decision !== 'deny' && !this.suppressed.get(wc)?.has(`${origin}:${p}`) && (this.grantedOnce.get(wc)?.has(`${origin}:${p}`) || decision === 'allow');
@@ -782,6 +798,7 @@ export class ShellWindow implements TabHost {
     this.root.addChildView(tab.view);
     this.root.addChildView(this.overlay);
     this.active = id;
+    if (this.win.isFocused()) this.host.readNotifications(this.current);
     if (tab.saved && !tab.saved.started) { tab.saved.started = true; this.host.load(tab.wc, tab.saved.url); }
     this.updateHome(tab);
     this.updateRecovery();

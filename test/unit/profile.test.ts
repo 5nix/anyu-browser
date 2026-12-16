@@ -8,7 +8,9 @@ test('default profile keeps the gate closed and never invents a location', () =>
   assert.equal(base.egressCountry, '');
   assert.equal(base.geolocation, null);
   assert.equal(base.platform, 'host');
-  assert.equal(base.notifications, false);
+  assert.equal(base.notifications, true);
+  assert.equal(normalizeProfile({ notifications: false }, base).notifications, false);
+  assert.equal(base.notificationPreview, true);
   assert.deepEqual(base.acceptLanguages, ['zh-CN', 'zh']);
 });
 

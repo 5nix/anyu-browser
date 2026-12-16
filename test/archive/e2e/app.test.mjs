@@ -544,6 +544,7 @@ test('permission decisions survive restart and both clear paths', async t => {
   const page = expr => evaluate(port, u => u.startsWith(first.httpsUrl), expr);
   await shell(`cave.navigate(${JSON.stringify(first.httpsUrl)})`);
   await waitFor(() => page('document.title'));
+  assert.equal(await page('Notification.permission'), 'default');
   await page("window.result = 'pending'; Notification.requestPermission().then(v => window.result = v); 'started'");
   const prompt = await waitFor(async () => (await shell('cave.getState()')).permissionPrompt);
   assert.equal(await page('typeof window.cave'), 'undefined');
@@ -568,6 +569,16 @@ test('permission decisions survive restart and both clear paths', async t => {
   await waitFor(async () => (await shell2('cave.getState()')).permissionPrompt);
   await click(port2, overlay, '#permission button:last-child');
   await waitFor(async () => (await page2('window.result')) === 'granted');
+  // A grant applies to the tab's text broker, never Chromium's resource loader.
+  // The background harness suppresses all native output.
+  await shell2('cave.newTab()');
+  assert.equal(await page2("navigator.permissions.query({name:'notifications'}).then(p => p.state)"), 'granted');
+  assert.deepEqual(await page2(`new Promise(resolve => {
+    const n = new Notification('Hello', {body:'Message', icon:'/notice-icon', image:'/notice-image', badge:'/notice-badge'});
+    n.onerror = () => resolve('error');
+    n.onshow = () => { resolve([n.icon, n.image, n.badge, n.body]); n.close(); };
+  })`), ['', '', '', 'Message']);
+  assert.equal(second.httpsFixture.requests.some(r => r.url.startsWith('/notice-')), false);
   await shell2('cave.resetEnvironment()');
   await shell2(`cave.navigate(${JSON.stringify(second.httpsUrl)})`);
   await waitFor(() => page2('document.title'));

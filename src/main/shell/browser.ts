@@ -57,6 +57,7 @@ export interface BrowserOptions {
   locale: LocalePreference;
   saveLocale: (locale: LocalePreference) => void;
   prepareTab: (wc: WebContents) => void;
+  readNotifications: (wc: WebContents | null) => void;
   canBrowse: () => boolean;
   gate: () => ShellState['gate'];
   /** First-run setup as derived from the profile and the gate. */
@@ -151,6 +152,7 @@ export class Browser extends EventEmitter {
       newWindow: (url) => { this.newWindow(url); },
       run: (id, win) => this.run(id, win),
       prepareTab: o.prepareTab,
+      readNotifications: o.readNotifications,
       suggest: (win, input) => {
         const tabs = [win, ...this.windows.filter(w => w !== win)].flatMap(w => w.suggestionTabs(win));
         return localSuggestions(input, tabs, o.bookmarks, o.history);

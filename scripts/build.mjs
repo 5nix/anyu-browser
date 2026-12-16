@@ -18,7 +18,7 @@ await Promise.all([
     // yaml is CommonJS; give the ESM bundle a require() for it.
     banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   }),
-  build({ ...common, entryPoints: ['src/preload.cts'], outfile: 'dist/preload.cjs', platform: 'node', format: 'cjs', external: ['electron'] }),
+  build({ ...common, entryPoints: ['src/preload.cts', 'src/notifications.cts'], outdir: 'dist', outExtension: { '.js': '.cjs' }, platform: 'node', format: 'cjs', external: ['electron'] }),
   build({ ...common, entryPoints: ['src/renderer/welcome.tsx', 'src/renderer/shell.tsx', 'src/renderer/settings.tsx', 'src/renderer/home.tsx', 'src/renderer/history.tsx', 'src/renderer/bookmarks.tsx', 'src/renderer/internal-error.tsx', 'src/renderer/overlay.tsx'], outdir: 'dist/renderer', format: 'iife' }),
 ]);
 await cp('src/renderer/ui/ui.css', 'dist/renderer/ui.css');

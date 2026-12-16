@@ -22,6 +22,7 @@ export const zh = {
   download_pause: '暂停', download_resume: '继续', download_cancel: '取消', download_paused: '已暂停',
   auth_title: '网站登录', auth_realm: '认证范围：{realm}', auth_username: '用户名', auth_password: '密码', auth_submit: '登录', auth_cancel: '取消', auth_insecure: '连接不安全 — 密码将以明文发送', auth_invalid: '输入过长，请修改',
   permission_allow: '始终允许', permission_save_failed: '保存失败，请重试',
+  notification_new: '你有一条新通知',
   permission_request_body: '想要{permissions}',
   permission_request: '{origin} 想要{permissions}', permission_camera: '使用相机', permission_microphone: '使用麦克风', permission_location: '获取位置', permission_notifications: '显示通知', permission_clipboard_read: '读取剪贴板', permission_deny: '拒绝', permission_allow_once: '允许一次',
   command_address_pasteAndGo: '粘贴并转到',

@@ -439,7 +439,19 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
       <h3>{t('set.privacy.permissions')}</h3>
       <div class="card">
         <label class="row"><div class="label"><b>{t('set.privacy.local')}</b><small>{t('set.privacy.localHint')}</small></div><input type="checkbox" class="switch" id="allowPrivateNetwork" checked={data.profile.allowPrivateNetwork} onChange={e => act(() => cave.updateProfile({allowPrivateNetwork: e.currentTarget.checked}))} /></label>
-        <label class="row"><div class="label"><b>{t('set.privacy.notifications')}</b><small>{t('set.privacy.restartHint')}</small></div><input type="checkbox" class="switch" id="notifications" checked={data.profile.notifications} onChange={e => act(() => cave.updateProfile({notifications: e.currentTarget.checked}))} /></label>
+      </div>
+    </div>
+    <div class="group">
+      <h3>{t('set.privacy.notificationTitle')}</h3>
+      <div class="card">
+        {(['notifications', 'notificationBackground', 'notificationDesktop', 'notificationPreview', 'notificationBadge'] as const).map(key => {
+          const hint = key === 'notifications' ? 'notificationHint' : key === 'notificationPreview' ? 'notificationPreviewHint' : key === 'notificationBadge' ? 'notificationBadgeHint' : null;
+          const disabled = (key !== 'notifications' && !data.profile.notifications) || (key === 'notificationPreview' && !data.profile.notificationDesktop);
+          return <label class="row" key={key}>
+            <div class="label"><b>{t(`set.privacy.${key}`)}</b>{hint && <small>{t(`set.privacy.${hint}`)}</small>}</div>
+            <input type="checkbox" class="switch" id={key} disabled={disabled} checked={data.profile[key]} onChange={e => act(() => cave.updateProfile({ [key]: e.currentTarget.checked }))} />
+          </label>;
+        })}
       </div>
     </div>
     <div class="group">

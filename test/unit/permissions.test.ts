@@ -6,21 +6,20 @@ import { trustworthyPermissionOrigin } from '../../src/main/shell/permission-ori
 import { defaultProfile } from '../../src/shared/profile.ts';
 
 test('legacy permission ceilings and device denial remain in force', () => {
-  let profile = defaultProfile('en-US', 'UTC');
+  const profile = defaultProfile('en-US', 'UTC');
   for (const permission of ['clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'keyboardLock']) assert.equal(allowPermission(permission, profile), true);
   for (const permission of ['geolocation', 'notifications', 'media', 'clipboard-read', 'display-capture']) assert.equal(allowPermission(permission, profile), false);
-  let request: Function = () => {}, device: Function = () => {};
-  const session = { setPermissionRequestHandler: (fn: Function) => request = fn, setPermissionCheckHandler: () => {}, setDevicePermissionHandler: (fn: Function) => device = fn } as unknown as Electron.Session;
+  let check: Function = () => {}, request: Function = () => {}, device: Function = () => {};
+  const session = { setPermissionRequestHandler: (fn: Function) => request = fn, setPermissionCheckHandler: (fn: Function) => check = fn, setDevicePermissionHandler: (fn: Function) => device = fn } as unknown as Electron.Session;
   let prompts = 0;
-  applyPermissions(session, () => profile, (_wc, _permission, _details, callback) => { prompts++; callback(true); }, () => false);
+  applyPermissions(session, () => profile, (_wc, _permission, _details, callback) => { prompts++; callback(true); }, () => true);
   const decide = (permission: string) => { let result: boolean | undefined; request({}, permission, (value: boolean) => result = value, {}); return result; };
   assert.equal(decide('notifications'), false);
   assert.equal(decide('geolocation'), false);
   assert.equal(decide('display-capture'), false);
   assert.equal(prompts, 0);
-  profile = { ...profile, notifications: true };
-  assert.equal(decide('notifications'), true);
-  assert.equal(prompts, 1);
+  assert.equal(check(null, 'notifications', 'https://a.test', {}), false);
+  assert.equal(check({}, 'notifications', 'https://a.test', {}), false);
   assert.equal(device(), false);
 });
 

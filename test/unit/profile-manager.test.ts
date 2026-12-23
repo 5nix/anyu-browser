@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -136,6 +136,25 @@ test('lock ownership and PID liveness protect current, running and default profi
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   assert.deepEqual((await manager.remove(active.id)).map(entry => entry.id), ['default']);
   await assert.rejects(readFile(join(active.dir, 'profile.json')), { code: 'ENOENT' });
+});
+
+test('clearCache removes only the caches of an idle environment, including earlier leftovers', async t => {
+  const { open } = await fixture(t, { isPidAlive: pid => pid === 42 });
+  const manager = await open();
+  const profile = await manager.create({ name: 'Idle' });
+  const cache = join(profile.dir, 'browser', 'Cache');
+  const cookies = join(profile.dir, 'browser', 'Cookies');
+  const leftover = join(profile.dir, '.cache-trash-interrupted');
+  await mkdir(cache, { recursive: true });
+  await mkdir(leftover);
+  await writeFile(cookies, 'keep');
+  await assert.rejects(manager.clearCache(manager.currentId), /current profile/);
+  await writeFile(join(profile.dir, '.cave-lock.json'), JSON.stringify({ pid: 42 }));
+  await assert.rejects(manager.clearCache(profile.id), /running profile/);
+  await rm(join(profile.dir, '.cave-lock.json'));
+  await manager.clearCache(profile.id);
+  assert.deepEqual((await readdir(profile.dir)).sort(), ['browser', 'profile.json', 'ui.json']);
+  assert.deepEqual(await readdir(join(profile.dir, 'browser')), ['Cookies']);
 });
 
 test('registry operations see updates from other managers and launch through the injected spawner', async t => {

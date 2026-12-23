@@ -8,7 +8,7 @@ import { allowedSiteOrigin } from '../shared/navigation-safety.ts';
 // Startup order matters: profile → ports → command-line switches all happen before `ready`
 // (Electron emits `ready` only after this module's top-level awaits settle), so no request can
 // ever be made without the proxy. Everything after `ready` lives in start().
-import { app, clipboard, dialog, ipcMain, net, shell as electronShell, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, dialog, ipcMain, net, session, shell as electronShell, type IpcMainInvokeEvent } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { ProfileStore } from './profile.ts';
 import { ProfileManager } from './profiles.ts';
-import { diagnosticLog } from './diagnostic-log.ts';
+import { diagnosticLog, rotateCoreLog } from './diagnostic-log.ts';
 import { browserSession, fetchText, pinNetwork, pinSessions, probeSession, reservePorts } from './network.ts';
 import { isIP } from 'node:net';
 import { parseTrace } from './gate.ts';
@@ -35,7 +35,8 @@ import type { ShellWindow } from './shell/window.ts';
 import { registerProbeScheme, runProbe, selfCheckSession } from './probe.ts';
 import { evaluateChecks, renderReport } from './checks.ts';
 import { CALLS, channel, type CheckItem, type Handlers, type MonitorUrlTestResult, type PanelData, type TabLayout } from '../shared/ipc.ts';
-import { openStore, Favicons, Prefs, History, Sessions, Bookmarks, Downloads as DownloadRepository, Shortcuts, SiteSettings, clearBrowsingData } from './store/index.ts';
+import { directorySize, measureProfile, measureSites } from './storage-usage.ts';
+import { openStore, Favicons, Prefs, History, Sessions, Bookmarks, Downloads as DownloadRepository, Shortcuts, SiteSettings, clearBrowsingData, compact } from './store/index.ts';
 import { t, setLocale, systemLocale, type LocalePreference } from '../shared/i18n/index.ts';
 import { SETUP_KEYS, type ProfilePatch, type SetupChoices } from '../shared/profile.ts';
 import { deriveSetupStep } from '../shared/welcome.ts';
@@ -74,6 +75,9 @@ const profileManager = await ProfileManager.open({
 });
 const profileDir = profileManager.currentDir;
 app.setPath('userData', join(profileDir, 'browser'));
+// Chromium otherwise sizes each session's HTTP cache by free disk space, for every environment.
+const HTTP_CACHE_LIMIT = 256 * 1024 * 1024;
+app.commandLine.appendSwitch('disk-cache-size', String(HTTP_CACHE_LIMIT));
 // One instance per profile: the lock lives in userData, so separate profiles run side by side.
 if (!app.requestSingleInstanceLock()) app.exit(0);
 else {
@@ -457,6 +461,8 @@ async function start(): Promise<void> {
 
   const RESTART_FIELDS: (keyof ProfilePatch)[] = ['locale', 'acceptLanguages', 'timezone', 'geolocation', 'platform'];
 
+  // Sites in the last storage report: these may be cleared without an open tab.
+  let storedSites: string[] = [];
   // Only the shell's own pages (chrome, settings, overlay) may call in, and only these calls; each
   // acts on the window the calling page is in.
   const handlers = (win: ShellWindow): Handlers => ({
@@ -501,11 +507,13 @@ async function start(): Promise<void> {
         notifications.refresh();
         const dataTypes: Electron.ClearDataOptions['dataTypes'] = [];
         if (options.siteData) dataTypes.push('cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL', 'backgroundFetch');
-        if (options.cache) dataTypes.push('cache');
         await browserSession().closeAllConnections();
-        await browserSession().clearData({ dataTypes });
+        if (options.cache) await clearCaches();
+        // An empty list would mean every type.
+        if (dataTypes.length) await browserSession().clearData({ dataTypes });
         if (options.siteData) { await browserSession().clearStorageData({ storages: ['cachestorage'] }); await browserSession().clearAuthCache(); browser.reloadWebTabs(); }
       }
+      if (options.from === 0) compact(database);
     },
     historyDelete: (urls) => { if (Array.isArray(urls) && urls.length <= 100 && urls.every(url => typeof url === 'string' && url.length <= 2048)) history.removeMany(urls); },
     historyList: (query, before, limit) => {
@@ -734,7 +742,7 @@ async function start(): Promise<void> {
     },
     // Site data is only ever cleared on request, from the panel, after the user confirmed it there.
     clearSite: async (url) => {
-      const origin = allowedSiteOrigin(url, [...win.state.tabs.filter(tab => tab.kind === 'web').map(tab => tab.url), win.state.site]);
+      const origin = allowedSiteOrigin(url, [...win.state.tabs.filter(tab => tab.kind === 'web').map(tab => tab.url), win.state.site, ...storedSites]);
       if (!origin) throw new Error('forbidden');
       browser.cancelPermissions();
       browser.certificateRevoking = true;
@@ -753,6 +761,8 @@ async function start(): Promise<void> {
         }
         await ses.clearData({ origins: [origin], dataTypes: ['cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL', 'backgroundFetch', 'cache'] });
         await ses.clearStorageData({ origin, storages: ['cachestorage'] });
+        // What it stored while embedded in other sites is only matched by this mode.
+        await ses.clearData({ origins: [origin], originMatchingMode: 'origin-in-all-contexts', dataTypes: ['fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'backgroundFetch', 'cache'] });
         await browserSession().clearAuthCache();
         favicons.clear(origin);
         browser.clearFavicons(origin);
@@ -760,6 +770,18 @@ async function start(): Promise<void> {
         notifications.refresh();
         browser.reloadOrigin(origin);
       } finally { browser.certificateRevoking = false; }
+    },
+    storageReport: async () => {
+      const profiles = [];
+      // One folder at a time: several multi-gigabyte scans at once would starve page loads.
+      for (const { id } of await profileManager.list()) profiles.push(await measureProfile(id, profileManager.dirFor(id)));
+      const sites = await measureSites(profileDir);
+      storedSites = sites.map(site => site.origin);
+      return { profiles, sites };
+    },
+    clearProfileCache: async (id) => {
+      if (id !== profileManager.currentId) return profileManager.clearCache(id);
+      await clearCaches();
     },
     resetEnvironment: async () => {
       browser.cancelPermissions();
@@ -773,6 +795,7 @@ async function start(): Promise<void> {
         favicons.clear();
         browser.clearFavicons();
         clearBrowsingData(database);
+        compact(database);
         browser.reset();
       } finally { browser.certificateRevoking = false; }
     },
@@ -868,7 +891,7 @@ async function start(): Promise<void> {
       if (['bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents && e.sender !== win.bookmarks.webContents) return;
       if (e.sender === win.bookmarks.webContents && !['getState', 'bookmarkChildren', 'bookmarkMove', 'bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove', 'importBookmarks', 'newTab'].includes(name)) return;
       if (e.sender === win.bookmarks.webContents && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
-      if (['clearData', 'updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'updateSource', 'updateSourceFile', 'updateSourceText', 'renameSource', 'removeSource', 'selectNode', 'testDelays'].includes(name) && e.sender !== win.settings.webContents && !(e.sender === win.welcome.webContents && ['updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'selectNode', 'testDelays'].includes(name))) throw new Error('forbidden');
+      if (['clearData', 'storageReport', 'clearProfileCache', 'updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'updateSource', 'updateSourceFile', 'updateSourceText', 'renameSource', 'removeSource', 'selectNode', 'testDelays'].includes(name) && e.sender !== win.settings.webContents && !(e.sender === win.welcome.webContents && ['updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'selectNode', 'testDelays'].includes(name))) throw new Error('forbidden');
       if (['testMonitorUrl', 'setCollapsedSources'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
       if (name === 'testDelays' && e.sender === win.welcome.webContents && args[0] !== undefined) throw new Error('forbidden');
       if (name === 'measureExit' && e.sender !== win.settings.webContents && e.sender !== win.welcome.webContents) throw new Error('forbidden');
@@ -909,7 +932,34 @@ async function start(): Promise<void> {
   }
   await gate.start();
   void updater.scheduleAutoCheck();
+  void trimDisk();
+  setInterval(() => void trimDisk(), DISK_CHECK_INTERVAL).unref();
 
+}
+
+/** Rebuildable caches only. clearData's own 'cache' type also deletes every site's Cache Storage, which is site data. */
+async function clearCaches(): Promise<void> {
+  await Promise.all([browserSession(), session.defaultSession].flatMap(ses => [ses.clearCache(), ses.clearCodeCaches({}), ses.clearSharedDictionaryCache()]));
+}
+
+// Compiled scripts have no size switch in Electron. Dropping them costs one recompile per script.
+const CODE_CACHE_LIMIT = 128 * 1024 * 1024;
+const DISK_CHECK_INTERVAL = 6 * 3600_000;
+
+/** Bounds what grows without the user having stored anything. A step that fails is retried at the next check. */
+async function trimDisk(): Promise<void> {
+  const ses = browserSession();
+  await Promise.allSettled([
+    (async () => {
+      if (ses.storagePath && await directorySize(join(ses.storagePath, 'Code Cache')) > CODE_CACHE_LIMIT) await ses.clearCodeCaches({});
+    })(),
+    (async () => {
+      // Left by versions without a limit. The margin keeps a cache Chromium is already holding at the limit.
+      if (ses.storagePath && await directorySize(join(ses.storagePath, 'Cache')) > HTTP_CACHE_LIMIT * 1.5) await ses.clearCache();
+    })(),
+    rotateCoreLog(profileDir),
+    profileManager.sweepTrash(),
+  ]);
 }
 
 function validateBookmark(kind: unknown, title: unknown, url: unknown): void {

@@ -1,11 +1,11 @@
 // Exercises the local store and its repositories.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore, migrations, Prefs, History, Bookmarks, Sessions, SiteSettings, Downloads, clearBrowsingData } from '../../src/main/store/index.ts';
+import { openStore, migrations, Prefs, History, Bookmarks, Sessions, SiteSettings, Downloads, clearBrowsingData, compact } from '../../src/main/store/index.ts';
 
 test('migration, persistence and damaged files', () => {
   const dir = mkdtempSync(join(tmpdir(),'cave-store-')); const file = join(dir,'store.db');
@@ -215,4 +215,21 @@ test('bookmark folder deletion cascades transactionally', () => {
     assert.deepEqual(bookmarks.children(null).map(row => [row.id, row.position]), [[survivor, 0]]);
     assert.deepEqual(bookmarks.children(nested), []);
   } finally { store.close(); }
+});
+
+test('compaction returns cleared history to the disk', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cave-compact-')); const file = join(dir, 'store.db');
+  const store = openStore(file);
+  try {
+    const history = new History(store);
+    for (let i = 0; i < 2000; i++) history.visit(`https://example.com/${i}`, `forgettable ${'x'.repeat(200)} ${i}`, false, i);
+    store.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    const before = statSync(file).size;
+    clearBrowsingData(store);
+    compact(store);
+    assert.ok(statSync(file).size < before / 4);
+    assert.equal(statSync(file + '-wal').size, 0);
+    history.visit('https://example.org', 'after', false, 1);
+    assert.equal(history.search('after', 5).length, 1);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

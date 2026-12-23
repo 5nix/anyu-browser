@@ -307,3 +307,17 @@ input.num { width: 96px; }
 @media (prefers-reduced-motion: reduce) {
   .about-progress:not([aria-valuenow]) .about-progress-fill { animation: none; }
 }
+
+/* Storage: sizes share one right-hand column; actions sit just before it. */
+.storage-card .row { min-height: 52px; padding: 8px 0; gap: 12px; }
+.storage-card .storage-head { min-height: 40px; }
+.storage-card .storage-head b, .storage-card .storage-total .label b { font-weight: var(--fw-label); }
+.storage-size { min-width: 76px; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: text; user-select: text; }
+.storage-total .storage-size { font-size: var(--fs-title); font-weight: 600; }
+.storage-site > svg.icon { color: var(--text-2); }
+.storage-site .label b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; user-select: text; }
+.storage-delete:hover:not(:disabled) { color: var(--danger); }
+.storage-empty { color: var(--text-2); }
+.storage-more .btn { padding: 0; }
+.storage-error { margin: 0 0 8px; color: var(--danger); font-size: var(--fs-sm); }
+@media (max-width: 850px) { .storage-card .row .label { flex-basis: 0; } .storage-card .row { flex-wrap: nowrap; } }

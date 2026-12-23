@@ -137,12 +137,28 @@ export class DiagnosticLog {
   }
 }
 
+/** Keeps the core's log to about two files of FILE_LIMIT. It is appended by path, one open per
+ *  write, so a rename loses no line; a huge log from an older version is cut to its end. */
+export async function rotateCoreLog(profileDir: string): Promise<void> {
+  const current = join(profileDir, 'logs', 'core.log');
+  const rotated = join(profileDir, 'logs', 'core.1.log');
+  const size = (path: string) => stat(path).then(info => info.size, error => absent(error, 0));
+  if (await size(current) > FILE_LIMIT) await rename(current, rotated);
+  if (await size(rotated) > FILE_LIMIT * 2) await writeFile(rotated, await fileTail(rotated, FILE_LIMIT));
+}
+
 async function coreTail(path: string): Promise<Buffer> {
+  const current = await fileTail(path, CORE_TAIL);
+  if (current.length === CORE_TAIL) return current;
+  return Buffer.concat([await fileTail(path.replace(/core\.log$/, 'core.1.log'), CORE_TAIL - current.length), current]);
+}
+
+async function fileTail(path: string, limit: number): Promise<Buffer> {
   const file = await open(path, 'r').catch(error => absent(error, null));
   if (!file) return Buffer.alloc(0);
   try {
     const { size } = await file.stat();
-    const tail = Buffer.alloc(Math.min(size, CORE_TAIL));
+    const tail = Buffer.alloc(Math.min(size, limit));
     const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
     return tail.subarray(0, bytesRead);
   } finally { await file.close(); }

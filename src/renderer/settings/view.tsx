@@ -1,6 +1,6 @@
 import { ACCENTS, type Accent } from '../../shared/appearance.ts';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Permission, CheckItem, MonitorUrlTestResult, PanelData, SearchEngine, SettingsSection, ShellState, UpdateError } from '../../shared/ipc.ts';
+import type { Permission, CheckItem, MonitorUrlTestResult, PanelData, SearchEngine, SettingsSection, ShellState, StorageReport, UpdateError } from '../../shared/ipc.ts';
 import { MAX_MONITOR_URLS, type Profile, type SubscriptionVia } from '../../shared/profile.ts';
 import { availableMonitorPresets, DEFAULT_TRACE_URL, monitorHttpsUrl, monitorTraceSuggestion, TRACE_PATH } from '../../shared/monitor-urls.ts';
 import { DEFAULT_PROFILE_ID, MAX_PROFILE_NAME_LENGTH } from '../../shared/profiles.ts';
@@ -423,6 +423,76 @@ function EnvSection({ active, state, data, act, confirm, checks, runChecks, busy
 
 const permissionLabels: Record<Permission, Parameters<typeof t>[0]> = { 'media-camera': 'set.permissions.camera', 'media-microphone': 'set.permissions.microphone', geolocation: 'set.permissions.location', notifications: 'set.permissions.notifications', 'clipboard-read': 'set.permissions.clipboard' };
 
+const SITE_PREVIEW = 8;
+
+// Disk use is scanned only while this section is open: on opening it, after a clear (`cleared`) and on request.
+function StorageGroup({ active, state, data, act, confirm, busy, cleared, onCleared }: Pick<Props, 'active' | 'state' | 'data' | 'act' | 'confirm' | 'busy'> & { cleared: number; onCleared: () => void }) {
+  const [report, setReport] = useState<StorageReport | null>(null);
+  const [loading, setLoading] = useState(false), [failed, setFailed] = useState(false), [allSites, setAllSites] = useState(false);
+  const latest = useRef(0);
+  const load = async () => {
+    const request = ++latest.current;
+    setLoading(true); setFailed(false);
+    try {
+      const next = await cave.storageReport();
+      if (request === latest.current) setReport(next);
+    } catch {
+      if (request === latest.current) setFailed(true);
+    } finally {
+      if (request === latest.current) setLoading(false);
+    }
+  };
+  useEffect(() => { if (active) void load(); }, [active, cleared]);
+
+  const current = data.profiles.find(p => p.current);
+  const own = report?.profiles.find(p => p.id === current?.id);
+  const others = data.profiles.filter(p => !p.current).flatMap(p => { const usage = report?.profiles.find(u => u.id === p.id); return usage ? [{ ...p, usage }] : []; });
+  const sites = report?.sites ?? [];
+  const defaultDownloads = state.downloadsDir === state.defaultDownloadsDir;
+  const clearCache = async (id: string) => { await act(() => cave.clearProfileCache(id), `clear-cache:${id}`); onCleared(); };
+  const clearSite = async (origin: string) => {
+    const site = (() => { try { return new URL(origin).host; } catch { return origin; } })();
+    if (!await confirm(t('set.privacy.clearTitle', { host: site }), t('set.privacy.clearBody', { host: site }), t('set.privacy.clear'))) return;
+    await act(() => cave.clearSite(origin), `clear-site:${origin}`);
+    onCleared();
+  };
+  const cacheButton = (id: string, running = false) => <button type="button" class="btn storage-clear-cache" disabled={running || busy.has(`clear-cache:${id}`)} title={running ? t('set.storage.running') : undefined} onClick={() => clearCache(id)}>{t(busy.has(`clear-cache:${id}`) ? 'set.storage.clearing' : 'set.storage.clearCache')}</button>;
+  const size = (bytes: number) => <span class="storage-size">{formatBytes(bytes)}</span>;
+
+  return <div class="group" id="storage-group">
+    <div class="check-heading">
+      <h3>{t('set.storage.title')} <span class="hint" role="status">{loading ? t('set.storage.calculating') : ''}</span></h3>
+      <button type="button" id="storage-refresh" disabled={loading} onClick={() => void load()}>{t('set.storage.refresh')}</button>
+    </div>
+    {failed && <p class="storage-error" role="alert">{t('set.storage.failed')}</p>}
+    {own && <div class="card storage-card" id="storage-current">
+      <div class="row storage-total"><div class="label"><b>{t('set.storage.current')}</b><small>{current!.name}</small></div>{size(own.total)}</div>
+      <div class="row"><div class="label"><b>{t('set.storage.cache')}</b><small>{t('set.storage.cacheHint')}</small></div>{cacheButton(own.id)}{size(own.cache)}</div>
+      <div class="row"><div class="label"><b>{t('set.storage.siteData')}</b><small>{t('set.storage.siteDataHint')}</small></div>{size(own.siteData)}</div>
+      <div class="row"><div class="label"><b>{t('set.storage.downloads')}</b><small>{t('set.storage.downloadsHint')}</small></div>
+        <button type="button" class="btn" onClick={() => void (defaultDownloads ? cave.revealDownloadsDir() : cave.revealProfileDir(own.id))}><Icon name="folder-open" />{t(defaultDownloads ? 'set.storage.openDownloads' : 'set.storage.openFolder')}</button>{size(own.downloads)}</div>
+      <div class="row"><div class="label"><b>{t('set.storage.other')}</b><small>{t('set.storage.otherHint')}</small></div>{size(own.other)}</div>
+    </div>}
+    {report && <div class="card storage-card" id="storage-sites">
+      <div class="row storage-head"><div class="label"><b>{t('set.storage.sites')}</b><small>{t('set.storage.sitesHint')}</small></div></div>
+      {!sites.length && <div class="row storage-empty">{t('set.storage.noSites')}</div>}
+      {(allSites ? sites : sites.slice(0, SITE_PREVIEW)).map(site => <div class="row storage-site" key={site.origin}>
+        <Icon name="globe" /><div class="label"><b title={site.origin}>{site.origin}</b></div>{size(site.bytes)}
+        <button type="button" class="icon-btn sm storage-delete" title={t('set.privacy.clearSite')} aria-label={`${t('set.privacy.clearSite')} ${site.origin}`} disabled={busy.has(`clear-site:${site.origin}`)} onClick={() => clearSite(site.origin)}><Icon name="trash-2" /></button>
+      </div>)}
+      {sites.length > SITE_PREVIEW && <div class="row storage-more"><button type="button" class="btn link" aria-expanded={allSites} onClick={() => setAllSites(v => !v)}>{allSites ? t('set.storage.showLess') : t('set.storage.showAll', { count: sites.length })}</button></div>}
+    </div>}
+    {others.length > 0 && <div class="card storage-card" id="storage-others">
+      <div class="row storage-head"><b>{t('set.storage.others')}</b></div>
+      {others.map(p => <div class="row" key={p.id}>
+        <span class={`swatch-dot ${p.accent}`} />
+        <div class="label"><b>{p.name}</b><small>{t('set.storage.cacheSize', { size: formatBytes(p.usage.cache) })}{p.running ? ` · ${t('profiles_running')}` : ''}</small></div>
+        {cacheButton(p.id, p.running)}{size(p.usage.total)}
+      </div>)}
+    </div>}
+  </div>;
+}
+
 function PrivacySection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
   const host = (() => { try { return new URL(state.site).host; } catch { return ''; } })();
   const [range, setRange] = useState('all');
@@ -430,9 +500,16 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
   const [siteData, setSiteData] = useState(false);
   const [cache, setCache] = useState(false);
   const [downloads, setDownloads] = useState(false);
-  const clearData = () => { const now = Date.now(); const to = range === 'all' ? Number.MAX_SAFE_INTEGER : now; const from = range === 'all' ? 0 : now - (range === 'hour' ? 3600000 : 86400000); void act(() => cave.clearData({ from, to, history, siteData, cache, downloads }), 'clear-data'); };
-  const clearSite = async () => { const target = state.site; if (!host) return; if (await confirm(t('set.privacy.clearTitle', {host}), t('set.privacy.clearBody', {host}), t('set.privacy.clear'))) await act(() => cave.clearSite(target), 'clear-site'); };
-  const resetEnv = async () => { if (await confirm(t('set.privacy.resetTitle'), t('set.privacy.resetBody'), t('set.privacy.clearAll'), true)) await act(() => cave.resetEnvironment(), 'reset-env'); };
+  const [cleared, setCleared] = useState(0);
+  const onCleared = () => setCleared(n => n + 1);
+  const clearData = async () => {
+    if (siteData && !await confirm(t('set.privacy.clearDataTitle'), t('set.privacy.clearDataBody'), t('set.privacy.clear'), true)) return;
+    const now = Date.now(); const to = range === 'all' ? Number.MAX_SAFE_INTEGER : now; const from = range === 'all' ? 0 : now - (range === 'hour' ? 3600000 : 86400000);
+    await act(() => cave.clearData({ from, to, history, siteData, cache, downloads }), 'clear-data');
+    onCleared();
+  };
+  const clearSite = async () => { const target = state.site; if (!host) return; if (await confirm(t('set.privacy.clearTitle', {host}), t('set.privacy.clearBody', {host}), t('set.privacy.clear'))) { await act(() => cave.clearSite(target), 'clear-site'); onCleared(); } };
+  const resetEnv = async () => { if (await confirm(t('set.privacy.resetTitle'), t('set.privacy.resetBody'), t('set.privacy.clearAll'), true)) { await act(() => cave.resetEnvironment(), 'reset-env'); onCleared(); } };
   return <section data-section="privacy" class="entering" hidden={!active}>
     <h2>{t('set.privacy.title')}</h2>
     <div class="group">
@@ -480,6 +557,7 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
         </div>)}
       </div>
     </div>
+    <StorageGroup active={active} state={state} data={data} act={act} confirm={confirm} busy={busy} cleared={cleared} onCleared={onCleared} />
     <div class="group">
       <h3>{t('set.privacy.data')} <span class="hint">{t('set.privacy.dataHint')}</span></h3>
       <div class="card" id="clear-data">
@@ -645,8 +723,10 @@ function formatBytes(bytes: number): string {
   const kb = 1024;
   const mb = kb * 1024;
   if (bytes < kb) return `${bytes} B`;
+  const gb = mb * 1024;
   if (bytes < mb) return `${(bytes / kb).toFixed(1)} KB`;
-  return `${(bytes / mb).toFixed(1)} MB`;
+  if (bytes < gb) return `${(bytes / mb).toFixed(1)} MB`;
+  return `${(bytes / gb).toFixed(2)} GB`;
 }
 
 function AboutProgress({ progress }: { progress: ShellState['update']['progress'] }) {

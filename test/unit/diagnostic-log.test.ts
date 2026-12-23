@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DiagnosticLog } from '../../src/main/diagnostic-log.ts';
+import { DiagnosticLog, rotateCoreLog } from '../../src/main/diagnostic-log.ts';
 
 test('diagnostic log bounds memory, appends and rotates on disk, and clears disk on opt-out', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'anyu-diagnostics-'));
@@ -55,4 +55,20 @@ test('diagnostic log bounds memory, appends and rotates on disk, and clears disk
   const memoryExport = await readFile(saved, 'utf8');
   assert.match(memoryExport, /"event":"after-restart".*\n.*"event":"memory-only"/);
   assert.doesNotMatch(memoryExport, /"event":"live"/);
+});
+
+test('an oversized core log is rotated and cut to its end, a small one is left alone', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'cave-core-log-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await rotateCoreLog(dir);
+  const file = (name: string) => join(dir, 'logs', name);
+  await mkdir(join(dir, 'logs'));
+  await writeFile(file('core.log'), Buffer.concat([Buffer.alloc(12 * 1024 * 1024), Buffer.from('last line')]));
+  await rotateCoreLog(dir);
+  const kept = await readFile(file('core.1.log'));
+  assert.equal(kept.length, 5 * 1024 * 1024);
+  assert.ok(kept.toString('latin1').endsWith('last line'));
+  await writeFile(file('core.log'), 'small');
+  await rotateCoreLog(dir);
+  assert.equal(await readFile(file('core.log'), 'utf8'), 'small');
 });

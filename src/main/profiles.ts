@@ -1,8 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rename, rm, cp } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { mkdir, readdir, readFile, writeFile, rename, rm, cp } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { accentValue, type Accent } from '../shared/appearance.ts';
 import { defaultProfile, normalizeProfile, type Profile } from '../shared/profile.ts';
 import {
@@ -10,6 +10,7 @@ import {
   parseProfileCliArg, pickNextAccent, sanitizeProfileName,
   type CreateProfileInput, type ProfileRegistryEntry, type ProfilesRegistry, type ProfileSummary,
 } from '../shared/profiles.ts';
+import { cacheDirs } from './storage-usage.ts';
 
 export interface ProfileManagerOptions {
   baseDir: string;
@@ -37,6 +38,24 @@ function readLockPid(file: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+// What is waiting to be deleted. Nothing reads these names as data, and whatever an interrupted
+// delete left behind is picked up again by the next one.
+const DELETED_PROFILE = '.deleting-';
+const DELETED_CACHE = '.cache-trash-';
+
+async function trashIn(dir: string, prefix: string): Promise<string[]> {
+  try {
+    return (await readdir(dir)).filter(name => name.startsWith(prefix)).map(name => join(dir, name));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+function deleteTree(dir: string): Promise<void> {
+  return rm(dir, { recursive: true, force: true, maxRetries: 3 });
 }
 
 async function readJson(file: string): Promise<unknown> {
@@ -198,18 +217,67 @@ export class ProfileManager {
     return this.list();
   }
 
+  // Deleting gigabytes would outlast the registry lock, which others break after 5 s, so the
+  // lock only covers the renames and the slow delete happens afterwards.
   async remove(id: string): Promise<ProfileSummary[]> {
     await this.updateRegistry(async () => {
       if (id === this.currentId) throw new Error('Cannot delete the current profile');
       if (this.isRunning(id)) throw new Error('Cannot delete a running profile');
       if (id === DEFAULT_PROFILE_ID) throw new Error('Cannot delete the default profile');
       const entry = this.entryFor(id);
-      this.registry.entries = this.registry.entries.filter(candidate => candidate !== entry);
-      if (this.registry.lastActiveId === id) this.registry.lastActiveId = this.currentId;
+      const dir = this.dirFor(id);
+      const { entries, lastActiveId } = this.registry;
+      this.registry.entries = entries.filter(candidate => candidate !== entry);
+      if (lastActiveId === id) this.registry.lastActiveId = this.currentId;
+      // Unlisted first: a folder named as deleted must never belong to a listed profile, or a crash
+      // between the two steps would let the next sweep destroy it.
       await this.saveRegistry();
-      await rm(this.dirFor(id), { recursive: true, force: true });
+      try {
+        await rename(dir, join(dirname(dir), DELETED_PROFILE + randomBytes(6).toString('hex')));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        this.registry.entries = entries;
+        this.registry.lastActiveId = lastActiveId;
+        await this.saveRegistry();
+        throw error;
+      }
     });
+    await this.sweepTrash();
     return this.list();
+  }
+
+  /** Finishes deletes, including ones a quit interrupted. What is still locked waits for the next sweep. */
+  async sweepTrash(): Promise<void> {
+    const trash = await Promise.all([trashIn(join(this.baseDir, 'profiles'), DELETED_PROFILE), trashIn(this.currentDir, DELETED_CACHE)]);
+    await Promise.allSettled(trash.flat().map(deleteTree));
+  }
+
+  /** Deletes the rebuildable Chromium caches of an environment that is not running. The current
+   *  one is cleared through its session instead. */
+  async clearCache(id: string): Promise<void> {
+    let failure: unknown;
+    const trash = await this.updateRegistry(async () => {
+      if (id === this.currentId) throw new Error('Cannot clear the cache of the current profile');
+      this.entryFor(id);
+      if (this.isRunning(id)) throw new Error('Cannot clear the cache of a running profile');
+      const dir = this.dirFor(id);
+      const trash = await trashIn(dir, DELETED_CACHE);
+      for (const cache of await cacheDirs(dir)) {
+        const target = join(dir, DELETED_CACHE + randomBytes(6).toString('hex'));
+        try {
+          await rename(cache, target);
+          trash.push(target);
+        } catch (error) {
+          // Windows refuses to move a directory with open files. The others are still cleared.
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failure ??= error;
+        }
+      }
+      return trash;
+    });
+    for (const result of await Promise.allSettled(trash.map(deleteTree))) {
+      if (result.status === 'rejected') failure ??= result.reason;
+    }
+    if (failure) throw failure;
   }
 
   async importDirectory(sourceDir: string, customName?: string): Promise<ProfileSummary> {

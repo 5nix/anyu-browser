@@ -15,6 +15,21 @@ import type { SelectedUpdateAsset, UpdateAsset, UpdateInstallMode, UpdateRelease
 
 export interface Shortcut { id: number; name: string; url: string; favicon?: string | null }
 
+/** Bytes on disk of one environment's folder; the four parts add up to `total`. */
+export interface ProfileStorage {
+  id: string;
+  total: number;
+  /** Rebuilt on demand: HTTP, compiled-code and GPU caches. */
+  cache: number;
+  /** What sites stored: cookies, IndexedDB, Cache Storage, service workers, local storage. */
+  siteData: number;
+  /** Files in the environment's own download folder. */
+  downloads: number;
+  other: number;
+}
+export interface SiteStorage { origin: string; bytes: number }
+/** `sites` covers the current environment only, largest first. */
+export interface StorageReport { profiles: ProfileStorage[]; sites: SiteStorage[] }
 export interface ClearDataOptions { from: number; to: number; history: boolean; siteData: boolean; cache: boolean; downloads: boolean }
 export interface CertificateDetails { issuer: string; subject: string; validFrom: string; validTo: string }
 export interface HistoryRow { url: string; title: string; lastVisit: number; visits: number; favicon?: string | null }
@@ -232,6 +247,9 @@ export interface CaveCalls {
   copyReport(): void;
   clearSite(url: string): void;
   resetEnvironment(): void;
+  storageReport(): StorageReport;
+  /** Clears only rebuildable caches. Another environment must not be running. */
+  clearProfileCache(id: string): void;
   revealProfile(): void;
   setSaveDiagnosticLog(enabled: boolean): void;
   exportDiagnosticLog(): void;
@@ -283,7 +301,7 @@ export const CALLS: Record<keyof CaveCalls, true> = {
 
   siteInfo: true, removePermission: true, setSiteUa: true, panelData: true, updateProfile: true, importSubscriptionFile: true, importSubscriptionText: true, addSubscription: true, updateSource: true, updateSourceFile: true, updateSourceText: true, renameSource: true, removeSource: true,
   selectNode: true, testDelays: true, testMonitorUrl: true, setCollapsedSources: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,
-  clearSite: true, resetEnvironment: true, revealProfile: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
+  clearSite: true, resetEnvironment: true, storageReport: true, clearProfileCache: true, revealProfile: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
   setSaveDiagnosticLog: true, exportDiagnosticLog: true,
   listProfiles: true, createProfile: true, renameProfile: true, deleteProfile: true, launchProfile: true, switchProfile: true, importProfileDirectory: true, revealProfileDir: true,
   checkForUpdates: true, setAutoCheckUpdates: true, openUpdateUrl: true, downloadUpdate: true, cancelUpdateDownload: true, installUpdate: true,

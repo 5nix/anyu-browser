@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   GestureGate,
+  isUntrustedNavigationInitiator,
   matchedBlockedDomain,
   shouldBlockMainFrameNavigation,
   shouldBlockPopupTarget,
@@ -72,6 +73,16 @@ test('main-frame and popup guards block ad targets and ungestured child-frame re
     }),
     false,
   );
+});
+
+test('only the opener may navigate another tab without a gesture', () => {
+  const popup = 1, opener = 2;
+  const frame = (id: number, top: number) => ({ frameTreeNodeId: id, top: { frameTreeNodeId: top } });
+  assert.equal(isUntrustedNavigationInitiator(null, popup, opener), false);
+  assert.equal(isUntrustedNavigationInitiator(frame(popup, popup), popup, opener), false);
+  assert.equal(isUntrustedNavigationInitiator(frame(opener, opener), popup, opener), false);
+  assert.equal(isUntrustedNavigationInitiator(frame(9, popup), popup, opener), true);
+  assert.equal(isUntrustedNavigationInitiator(frame(popup, popup), opener, undefined), true);
 });
 
 test('GestureGate allows one popup within window and denies unsolicited or repeated popups', () => {

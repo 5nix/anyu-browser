@@ -138,6 +138,19 @@ export function shouldBlockMainFrameNavigation(opts: {
   return false;
 }
 
+export interface FrameRef { frameTreeNodeId: number; top: { frameTreeNodeId: number } | null }
+
+/**
+ * Whether a main-frame navigation was started by a frame that needs a user gesture to replace the
+ * page: an embedded frame, or another window reaching in. The page that opened this window does
+ * not: its window.open() already spent a gesture, and sites open about:blank first, then set its
+ * location. `openerId` is the main frame of the tab that opened this one.
+ */
+export function isUntrustedNavigationInitiator(initiator: FrameRef | null | undefined, mainFrameId: number, openerId: number | undefined): boolean {
+  if (!initiator || initiator.frameTreeNodeId === mainFrameId) return false;
+  return openerId === undefined || initiator.top?.frameTreeNodeId !== openerId;
+}
+
 /** Tracks transient user activation for popup/navigation gating; one popup consumes one gesture. */
 export class GestureGate {
   private lastAt = 0;

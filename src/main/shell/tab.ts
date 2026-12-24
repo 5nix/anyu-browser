@@ -2,7 +2,7 @@ import { observeFrameGestures } from '../fingerprint.ts';
 import { certificateFailure, failureKind } from './recovery.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { isAllowedPdfViewerFrame, NavigationFailures } from '../../shared/navigation-safety.ts';
-import { GestureGate, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } from '../../shared/content-blocker.ts';
+import { GestureGate, isUntrustedNavigationInitiator, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } from '../../shared/content-blocker.ts';
 // One tab: a page in its own view, and what the chrome shows about it. A tab does not know
 // which window it is in; the window that holds it is its host and hears what happens to it.
 import { WebContentsView, type BrowserWindowConstructorOptions, type WebContents } from 'electron';
@@ -16,6 +16,12 @@ import type { CertificateDetails, TabState } from '../../shared/ipc.ts';
 export const WEB = /^(https?|about|blob|data):/i;
 
 export const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '');
+
+/**
+ * The main frame of the tab that opened a page. Recorded here because `wc.opener` is gone once
+ * the site sets `popup.opener = null`, which it may do before it navigates the popup.
+ */
+const openerFrames = new WeakMap<WebContents, number>();
 
 export interface TabHost {
   gateState(): string;
@@ -326,8 +332,10 @@ export class Tab {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: { webPreferences: { focusOnNavigation: false, disableHtmlFullscreenWindowResize: true } },
-        createWindow: (options: BrowserWindowConstructorOptions & { webContents?: WebContents }) =>
-          this.host!.opened(options.webContents!, disposition !== 'background-tab'),
+        createWindow: (options: BrowserWindowConstructorOptions & { webContents?: WebContents }) => {
+          openerFrames.set(options.webContents!, wc.mainFrame.frameTreeNodeId);
+          return this.host!.opened(options.webContents!, disposition !== 'background-tab');
+        },
       };
     });
     wc.on('will-navigate', (e) => {
@@ -335,7 +343,7 @@ export class Tab {
       const web = WEB.test(url);
       if (isMainFrame && !web) e.preventDefault();
       const initiator = e.initiator;
-      const isChildFrame = Boolean(initiator && (initiator.parent !== null || (e.frame && initiator !== e.frame)));
+      const isChildFrame = isUntrustedNavigationInitiator(initiator, wc.mainFrame.frameTreeNodeId, openerFrames.get(wc));
       const hasGesture = this.gesture.hasRecent();
       const blockedWeb = isMainFrame && web && shouldBlockMainFrameNavigation({ url, currentUrl: wc.getURL(), isChildFrame, hasGesture });
       if (blockedWeb) e.preventDefault();

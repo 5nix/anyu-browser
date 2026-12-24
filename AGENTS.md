@@ -85,11 +85,14 @@ below apply to any such launch.
     A change in these files may make the gate stricter or more accurate, never more
     permissive; when in doubt it stays closed. List every changed line in these files in your
     report with the reason.
-    **The only two sanctioned direct connections**, both set by the maintainer: the update check
+    **The only three sanctioned direct connections**, all set by the maintainer: the update check
     (`src/main/updater.ts`, `directFetch`, GitHub releases API, used while the gate is closed so a
-    broken core can still learn of a fixed release) and fetching a proxy subscription when the
+    broken core can still learn of a fixed release); downloading that update when the user clicks
+    download and no proxy is configured at all (`isProxyUnconfigured`; same `directFetch`, only the
+    release files on GitHub and its asset hosts, `isAllowedGithubDownloadUrl` on every hop; a
+    configured proxy that is merely closed never falls back to it); and fetching a proxy subscription when the
     user picks the "direct" route (`fetchSubscription` in `src/main/network.ts`). Do not remove
-    them, do not widen them to other hosts, and do not add a third.
+    them, do not widen them to other hosts, and do not add a fourth.
 
 ## Settled, do not re-test
 

@@ -313,6 +313,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   "set.about.statusInstalling": "Installing update…",
   "set.about.downloadSize": "Download size: {size}",
   "set.about.downloadGateHint": "Enable the proxy to download updates in Anyu.",
+  "set.about.downloadDirectHint": "No proxy is set up; downloads from GitHub directly from this computer",
   "set.about.progressKnown": "{received} / {total} ({percent}%)",
   "set.about.progressUnknown": "{received} downloaded",
   "set.about.checkedViaProxy": "checked via proxy",

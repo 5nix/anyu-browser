@@ -329,6 +329,69 @@ describe('UpdateChecker downloads and installation', () => {
     assert.deepEqual(directCalls, []);
   });
 
+  it('downloads directly only while no proxy is configured, and checks every redirect', async (t) => {
+    let unconfigured = true;
+    const directCalls: string[] = [];
+    const cdn = 'https://release-assets.githubusercontent.com/package';
+    let redirect = cdn;
+    const assets = [
+      { name: packageName, size: packageBytes.length, browser_download_url: `${assetBase}/${packageName}` },
+      { name: 'SHA256SUMS.txt', size: 1, browser_download_url: checksumsUrl },
+    ];
+    const fixture = downloadFixture(t, { checker: {
+      isGateOpen: () => false,
+      isProxyUnconfigured: () => unconfigured,
+      directFetch: async (url, init) => {
+        directCalls.push(url);
+        assert.equal(init?.redirect, 'manual');
+        if (url === GITHUB_RELEASES_API) return Response.json([{ tag_name: updateTag, html_url: `https://github.com/5nix/anyu-browser/releases/tag/${updateTag}`, assets }]);
+        if (url === checksumsUrl) return new Response(`${packageSha256}  ${packageName}\n`);
+        if (url === `${assetBase}/${packageName}`) return Response.redirect(redirect);
+        if (url === cdn) {
+          fixture.checker.notifyGateChanged(false); // the gate still being closed must not stop it
+          return new Response(packageBytes);
+        }
+        assert.fail(`Unexpected direct request: ${url}`);
+      },
+    } });
+    const { checker } = fixture;
+    await checker.checkNow();
+    redirect = 'https://evil.example/package';
+    assert.deepEqual((await checker.downloadUpdate()).error, { kind: 'invalid' });
+    redirect = cdn;
+    assert.equal((await checker.downloadUpdate()).status, 'ready');
+    assert.equal(directCalls.at(-1), cdn);
+
+    directCalls.length = 0;
+    unconfigured = false;
+    assert.deepEqual((await checker.downloadUpdate()).error, { kind: 'gateClosed' });
+    assert.deepEqual(directCalls, []);
+    assert.deepEqual(fixture.proxyCalls, []);
+  });
+
+  it('stops a direct download once a proxy is configured', { timeout: 3_000 }, async (t) => {
+    let unconfigured = false;
+    let gateOpen = true;
+    let onReading: () => void;
+    const reading = new Promise<void>(resolve => { onReading = resolve; });
+    const { checker, destDir } = downloadFixture(t, { checker: {
+      isGateOpen: () => gateOpen,
+      isProxyUnconfigured: () => unconfigured,
+      directFetch: async url => url === checksumsUrl ? new Response(`${packageSha256}  ${packageName}\n`)
+        : new Response(new ReadableStream({ pull() { onReading(); } }, { highWaterMark: 0 })),
+    } });
+    await checker.checkNow();
+    gateOpen = false;
+    unconfigured = true;
+    const downloading = checker.downloadUpdate();
+    await reading;
+    unconfigured = false;
+    gateOpen = true;
+    checker.notifyGateChanged(true);
+    assert.deepEqual((await downloading).error, { kind: 'gateClosed' });
+    assert.deepEqual(readdirSync(destDir), []);
+  });
+
   it('follows allowed HTTPS download redirects manually and blocks foreign hosts before fetching them', async (t) => {
     const allowedUrl = 'https://objects.githubusercontent.com/anyu/update';
     const foreignUrl = 'https://example.com/anyu/update';

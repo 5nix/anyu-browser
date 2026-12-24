@@ -10,7 +10,7 @@ import type { Profile, ProfilePatch, SubscriptionVia, NodeSelection, SetupChoice
 import type { CreateProfileInput, ProfileSummary } from './profiles.ts';
 import type { SetupStep } from './welcome.ts';
 import type { UaMode, UaOverrideEntry, UaPreference } from './ua.ts';
-import type { UpdateDownloadProgress, UpdateError, UpdateReadyInfo, UpdateState, UpdateStatus } from '../main/updater.ts';
+import type { DownloadRoute, UpdateDownloadProgress, UpdateError, UpdateReadyInfo, UpdateState, UpdateStatus } from '../main/updater.ts';
 import type { SelectedUpdateAsset, UpdateAsset, UpdateInstallMode, UpdateRelease } from './updates.ts';
 
 export interface Shortcut { id: number; name: string; url: string; favicon?: string | null }
@@ -126,7 +126,7 @@ export interface ShellState {
   /** Current profile summary and total profile count for the toolbar badge. */
   currentProfile: { id: string; name: string; accent: Accent; egressCountry: string };
   profiles: ProfileSummary[];
-  update: UpdateState;
+  update: UpdateState & { downloadRoute: DownloadRoute | null };
   updateMenuUnseen: boolean;
 }
 

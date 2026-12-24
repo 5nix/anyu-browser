@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { externalProxyNode, isLoopbackHost, EXTERNAL_NODE_NAME } from '../../src/main/external-proxy.ts';
+import { externalProxyNode, isLoopbackHost, EXTERNAL_NODE_NAME, isProxyUnconfigured } from '../../src/main/external-proxy.ts';
 import type { ExternalProxy } from '../../src/shared/profile.ts';
 
 const ep = (over: Partial<ExternalProxy> = {}): ExternalProxy => ({ protocol: 'socks5', host: '127.0.0.1', port: 7890, username: '', password: '', ...over });
@@ -31,4 +31,14 @@ test('an unset or invalid port means no node, so the gate stays closed', () => {
   assert.equal(externalProxyNode(ep({ port: 65536 })), null);
   assert.equal(externalProxyNode(ep({ port: 7890.5 })), null);
   assert.equal(externalProxyNode(ep({ protocol: 'socks4' as ExternalProxy['protocol'] })), null);
+});
+
+test('a proxy counts as unconfigured only without any source or usable local port', () => {
+  const externalProxy = { protocol: 'socks5' as const, host: '127.0.0.1', port: 0, username: '', password: '' };
+  const none = { sources: [], selected: null };
+  const source = { id: 'a', name: 'a', origin: { kind: 'text' as const }, nodes: [], updatedAt: 0 };
+  assert.equal(isProxyUnconfigured({ connectionMode: 'system', externalProxy, proxy: none }), true);
+  assert.equal(isProxyUnconfigured({ connectionMode: 'external', externalProxy, proxy: none }), true);
+  assert.equal(isProxyUnconfigured({ connectionMode: 'external', externalProxy: { ...externalProxy, port: 7890 }, proxy: none }), false);
+  assert.equal(isProxyUnconfigured({ connectionMode: 'system', externalProxy, proxy: { sources: [source], selected: null } }), false);
 });

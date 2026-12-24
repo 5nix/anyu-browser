@@ -761,8 +761,7 @@ function AboutMark() {
 
 function AboutSection({ active, state, data, act, busy }: Props) {
   const u = state.update;
-  const { available, selectedAsset, ready } = u;
-  const gateOpen = state.gate.state === 'open';
+  const { available, selectedAsset, ready, downloadRoute } = u;
   const checking = u.status === 'checking' || busy.has('check-updates');
   const downloading = u.status === 'downloading';
   const verifying = u.status === 'verifying';
@@ -774,13 +773,14 @@ function AboutSection({ active, state, data, act, busy }: Props) {
   const actionsBusy = checking || downloadBusy || installBusy;
   const offerRelease = available && (u.status === 'available' || failed);
   const showInstall = installAction && (u.status === 'ready' || installing || failed);
-  const showDownload = offerRelease && selectedAsset && gateOpen && !showInstall;
+  const showDownload = offerRelease && selectedAsset && downloadRoute && !showInstall;
   const showRelease = offerRelease || (u.status === 'ready' && available) || (failed && showInstall);
   const showCheck = !downloading && !verifying && !installing && (failed || !showInstall || !showRelease);
   const size = selectedAsset?.asset.size ?? 0;
-  const showDownloadGateHint = selectedAsset && !gateOpen && !ready && (u.status === 'available' || failed);
-  const availableHint = showDownloadGateHint ? t('set.about.downloadGateHint')
-    : u.status === 'available' && gateOpen && size > 0 && t('set.about.downloadSize', { size: formatBytes(size) });
+  const sizeHint = u.status === 'available' && downloadRoute && size > 0 && t('set.about.downloadSize', { size: formatBytes(size) });
+  const routeHint = selectedAsset && !ready && (u.status === 'available' || failed)
+    && (!downloadRoute ? t('set.about.downloadGateHint') : downloadRoute === 'direct' && t('set.about.downloadDirectHint'));
+  const availableHint = [sizeHint, routeHint].filter(Boolean).join(' · ');
   const viaText = u.via === 'proxy' ? t('set.about.checkedViaProxy') : u.via === 'direct' ? t('set.about.checkedDirect') : '';
   const timeText = u.checkedAt ? formatTime(new Date(u.checkedAt), state.systemTimezone, state.clock24Hour) : '';
   const metaSuffix = [viaText, timeText].filter(Boolean).join(' · ');

@@ -42,6 +42,7 @@ import { SETUP_KEYS, type ProfilePatch, type SetupChoices } from '../shared/prof
 import { deriveSetupStep } from '../shared/welcome.ts';
 import { localPortOpen } from './local-port.ts';
 import { UpdateChecker } from './updater.ts';
+import { isProxyUnconfigured } from './external-proxy.ts';
 import { createSessionFetch } from './update-fetch.ts';
 import { inspectUpdateEnvironment, prepareUpdateInstall } from './update-installer.ts';
 import { GITHUB_RELEASES_URL, isAllowedGithubReleaseUrl, MIHOMO_VERSION } from '../shared/updates.ts';
@@ -292,7 +293,7 @@ async function start(): Promise<void> {
     canBrowse: () => gate.open,
     gate: () => gate.view,
     setup: setupState,
-    update: () => updater.state,
+    update: () => ({ ...updater.state, downloadRoute: updater.downloadRoute }),
     seenUpdateTags: Array.isArray(seenUpdateTags) ? seenUpdateTags.filter(tag => typeof tag === 'string') : [],
     saveSeenUpdateTags: (tags) => prefs.set('seenUpdateTags', tags),
   });
@@ -311,6 +312,8 @@ async function start(): Promise<void> {
     updatesDir,
     autoCheck: prefs.get<boolean>('autoCheckUpdates', true) !== false,
     isGateOpen: () => gate.open,
+    // An unreadable profile falls back to an empty one; that does not mean no proxy was set up.
+    isProxyUnconfigured: () => !store.error && isProxyUnconfigured(profile()),
     proxyFetch: createSessionFetch(browserSession, (options) => net.request(options)),
     directFetch: (url, init) => fetch(url, init),
     onError: (phase, error, cause) => {

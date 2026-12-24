@@ -73,6 +73,7 @@ export interface UpdateState {
   error: UpdateError | null;
 }
 
+export type DownloadRoute = 'proxy' | 'direct';
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 type PreparedInstall = Pick<PreparedUpdateInstall, 'requiresQuit' | 'launch'>;
 
@@ -81,6 +82,8 @@ export interface UpdateCheckerOptions {
   cacheFile: string;
   autoCheck: boolean;
   isGateOpen: () => boolean;
+  /** No proxy is set up at all, so an update may be downloaded directly. Not merely a closed gate. */
+  isProxyUnconfigured?: () => boolean;
   proxyFetch: FetchLike;
   directFetch?: FetchLike;
   onChange: (state: UpdateState) => void;
@@ -202,6 +205,7 @@ export class UpdateChecker {
   private disposed = false;
   private controller: AbortController | null = null;
   private downloadController: AbortController | null = null;
+  private downloadVia: DownloadRoute = 'proxy';
 
   constructor(opts: UpdateCheckerOptions) {
     this.opts = opts;
@@ -222,6 +226,12 @@ export class UpdateChecker {
 
   get state(): UpdateState {
     return this.currentState;
+  }
+
+  /** How an update could be downloaded right now; null when a configured proxy is not open. */
+  get downloadRoute(): DownloadRoute | null {
+    if (this.opts.isGateOpen()) return 'proxy';
+    return this.opts.isProxyUnconfigured?.() ? 'direct' : null;
   }
 
   private emit(next: Partial<UpdateState>): UpdateState {
@@ -354,10 +364,11 @@ export class UpdateChecker {
   }
 
   notifyGateChanged(open: boolean): void {
-    if (!open) {
+    // A download never changes route: it stops as soon as the one it started on is not allowed.
+    if (this.downloadVia === 'proxy' ? !open : this.downloadRoute !== 'direct') {
       this.downloadController?.abort(DOWNLOAD_GATE_CLOSED);
-      return;
     }
+    if (!open) return;
     if (this.disposed || this.opts.disableAutoSchedule || !this.currentState.autoCheck) return;
     if (this.startupAttempted) return;
     if (!this.startupTimer) return;
@@ -507,7 +518,8 @@ export class UpdateChecker {
   async downloadUpdate(): Promise<UpdateState> {
     if (this.disposed || this.installInFlight || this.currentState.status === 'installing') return this.currentState;
     if (this.downloadInFlight) return this.downloadInFlight;
-    if (!this.opts.isGateOpen()) {
+    const via = this.downloadRoute;
+    if (!via) {
       return this.emit({ status: 'error', progress: null, error: { kind: 'gateClosed' } });
     }
     if (this.inFlight) {
@@ -528,7 +540,8 @@ export class UpdateChecker {
 
     const controller = new AbortController();
     this.downloadController = controller;
-    const run = Promise.resolve().then(() => this.performDownload(available, selectedAsset, checksumsUrl, controller));
+    this.downloadVia = via;
+    const run = Promise.resolve().then(() => this.performDownload(available, selectedAsset, checksumsUrl, controller, via));
     this.downloadInFlight = run;
     this.emit({
       status: 'downloading', selectedAsset, ready: null, error: null,
@@ -542,12 +555,13 @@ export class UpdateChecker {
     }
   }
 
-  private async fetchDownload(initialUrl: string, signal: AbortSignal): Promise<Response> {
+  private async fetchDownload(initialUrl: string, signal: AbortSignal, via: DownloadRoute): Promise<Response> {
+    const fetcher = via === 'proxy' ? this.opts.proxyFetch : (this.opts.directFetch ?? fetch);
     let url = initialUrl;
     for (let redirects = 0; ; redirects++) {
       signal.throwIfAborted();
-      if (!this.opts.isGateOpen()) throw new UpdateDownloadError({ kind: 'gateClosed' });
-      const response = await this.opts.proxyFetch(url, { signal, redirect: 'manual' });
+      if (this.downloadRoute !== via) throw new UpdateDownloadError({ kind: 'gateClosed' });
+      const response = await fetcher(url, { signal, redirect: 'manual' });
       const allowed = !response.url || isAllowedGithubDownloadUrl(response.url);
       if (signal.aborted || !allowed) {
         void response.body?.cancel().catch(() => {});
@@ -571,6 +585,7 @@ export class UpdateChecker {
     selectedAsset: SelectedUpdateAsset,
     checksumsUrl: string,
     controller: AbortController,
+    via: DownloadRoute,
   ): Promise<UpdateState> {
     const { asset, installMode } = selectedAsset;
     const { signal } = controller;
@@ -584,7 +599,7 @@ export class UpdateChecker {
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const networkActivity = () => {
       clearTimeout(stallTimer);
-      if (!this.opts.isGateOpen()) throw new UpdateDownloadError({ kind: 'gateClosed' });
+      if (this.downloadRoute !== via) throw new UpdateDownloadError({ kind: 'gateClosed' });
       stallTimer = setTimeout(timeOut, DOWNLOAD_STALL_TIMEOUT_MS);
     };
 
@@ -592,7 +607,7 @@ export class UpdateChecker {
       const readMetadata = async (url: string, kind: 'checksum' | 'signature'): Promise<Buffer | null> => {
         networkActivity();
         try {
-          const response = await this.fetchDownload(url, signal);
+          const response = await this.fetchDownload(url, signal, via);
           if (kind === 'signature' && (response.status === 404 || response.status === 410)) return null;
           if (!response.ok) throw new UpdateDownloadError({ kind: 'http', status: response.status });
           return await readChecksumFile(response, signal, kind, networkActivity);
@@ -636,7 +651,7 @@ export class UpdateChecker {
       }
 
       networkActivity();
-      const response = await this.fetchDownload(asset.url, signal);
+      const response = await this.fetchDownload(asset.url, signal, via);
       if (!response.ok) throw new UpdateDownloadError({ kind: 'http', status: response.status });
       await this.streamPackage(response, partPath, asset.size, signal, networkActivity);
       clearTimeout(stallTimer);

@@ -29,14 +29,14 @@ function findMacApp(execPath: string): string | null {
   return null;
 }
 
-function isMacInstallLocation(path: string): boolean {
-  const location = path.split(sep).join('/');
-  return !location.startsWith('/Volumes/') && !location.includes('/AppTranslocation/');
+/** Translocated copies are temporary. A mounted DMG needs no rule of its own: it is read-only, unlike an external disk. */
+function isTranslocated(path: string): boolean {
+  return path.split(sep).join('/').includes('/AppTranslocation/');
 }
 
 function canReplaceMacApp(path: string): boolean {
   try {
-    if (!isMacInstallLocation(path) || !lstatSync(path).isDirectory() || !isMacInstallLocation(realpathSync(path))) return false;
+    if (isTranslocated(path) || !lstatSync(path).isDirectory() || isTranslocated(realpathSync(path))) return false;
     accessSync(path, constants.W_OK);
     accessSync(dirname(path), constants.W_OK);
     return true;

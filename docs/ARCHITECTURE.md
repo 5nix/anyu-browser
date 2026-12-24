@@ -490,7 +490,7 @@ Anyu 通过 GitHub Releases API 检查更新。开闸时走代理，关闸时仅
 只有客户端内置 `UPDATE_SIGNING_PUBLIC_KEY_PEM` 且 `SHA256SUMS.txt.sig` 通过 Ed25519 验签时，才允许自动覆盖安装；未配置公钥的构建会自动降级为仅下载校验后手动打开安装包（macOS 打开 `.dmg`，Windows 在资源管理器中定位文件），绝不静默执行未签名的二进制。CI 在检测到源码已嵌入公钥时，会强制要求配置与之匹配的 `UPDATE_SIGNING_KEY`，否则中止发布。
 
 - Windows 的 NSIS 自动更新先获取跨进程安装锁并确认没有其他配置实例运行，正常退出 `cave-core` 并关闭 SQLite，再按当前安装范围与目录（`/currentuser` 或 `/allusers` + `/D=...`）静默运行已校验的安装器，安装成功后重新启动。便携版在资源管理器中打开已校验的 `.zip`。
-- macOS 退出前用 `ditto` 将已校验的 `.zip` 解包到同卷独占暂存目录。应用位于可写位置，且未处于 App Translocation 或只读卷时，退出后替换 `.app`（移动或重启失败时自动从备份回滚），成功后重新启动。无法替换或未启用签名时打开已校验的 `.dmg`。
+- macOS 退出前用 `ditto` 将已校验的 `.zip` 解包到同卷独占暂存目录。应用位于可写位置，且未处于 App Translocation 或只读卷（例如直接从 DMG 运行）时，无论装在内置盘还是外置盘，都在退出后替换 `.app`（移动或重启失败时自动从备份回滚），成功后重新启动。无法替换或未启用签名时打开已校验的 `.dmg`。
 
 macOS 的 Developer ID 签名与公证、Windows 的 Authenticode 签名留待后续。崩溃上报保持关闭。
 

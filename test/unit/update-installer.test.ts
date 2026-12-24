@@ -209,7 +209,7 @@ test('verifies the exact package checksum and requires an Ed25519 signature when
   assert.equal(verifyChecksumsSignature(checksumsBytes, signatureBase64, 'bad PEM'), false);
 });
 
-test('detects a writable macOS app and rejects translocated or mounted apps', t => {
+test('detects a writable macOS app and rejects translocated apps', t => {
   const root = tempDir(t);
   const macAppPath = join(root, 'Anyu Copy.app');
   const execPath = join(macAppPath, 'Contents', 'MacOS', 'Anyu');
@@ -226,7 +226,6 @@ test('detects a writable macOS app and rejects translocated or mounted apps', t 
   const translocated = join(root, 'AppTranslocation', 'random-id', 'Anyu.app', 'Contents', 'MacOS', 'Anyu');
   mkdirSync(dirname(translocated), { recursive: true });
   assert.equal(inspectUpdateEnvironment({ ...mac, execPath: translocated }).macCanReplace, false);
-  assert.equal(inspectUpdateEnvironment({ ...mac, execPath: '/Volumes/Anyu/Anyu.app/Contents/MacOS/Anyu' }).macCanReplace, false);
 });
 
 test('identifies packaged Windows NSIS installs by their uninstaller', t => {

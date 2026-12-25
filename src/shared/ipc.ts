@@ -3,6 +3,7 @@
 // CALLS and EVENTS, the main process must implement every call (Handlers), and the pages see
 // the result as CaveApi, so a call that is missing or mistyped on any side fails the typecheck.
 import type { Accent, Theme } from './appearance.ts';
+import type { IconName } from '../renderer/icons.ts';
 import type { GateView } from '../main/gate.ts';
 import type { Locale, LocalePreference } from './i18n/index.ts';
 import type { CommandId } from './commands.ts';
@@ -71,7 +72,12 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export type Permission = 'media-camera' | 'media-microphone' | 'geolocation' | 'notifications' | 'clipboard-read';
 /** What can float above the page: each is an element of the overlay page, anchored to an element of the chrome. */
 export type SurfaceName = 'siteInfo' | 'status' | 'menu' | 'contextMenu' | 'suggestions' | 'permission' | 'httpAuth' | 'restoreSession' | 'downloads' | 'bookmarkEdit';
-export type MenuEntry = { separator: true } | { id: string; label: string; enabled: boolean; shortcut?: string };
+export type MenuEntry = { separator: true } | MenuItemEntry;
+export type MenuItemEntry = {
+  id: string; label: string; enabled: boolean; icon?: IconName; shortcut?: string;
+  /** Buttons in the row, which then does nothing itself: each has its own id, a label, and an icon or text to show. The menu stays open. */
+  steps?: { id: string; label: string; enabled: boolean; icon?: IconName; text?: string }[];
+};
 
 export interface AddressSuggestion { id: string; kind: 'tab' | 'bookmark' | 'history' | 'search'; title: string; url: string; favicon?: string | null }
 export interface AddressQueryResult { session: string; sequence: number; items: AddressSuggestion[]; unavailable: boolean }

@@ -201,7 +201,7 @@ export class Browser extends EventEmitter {
     return tag !== null && !this.seenUpdateTags.has(tag);
   }
 
-  private menuState: { canReopen: boolean; canBookmark: boolean; fullscreen: boolean; chromeHidden: boolean; locale: string } | null = null;
+  private menuState = '';
   private suppressSessionSave = false;
 
   private scheduleSession(): void {
@@ -263,18 +263,11 @@ export class Browser extends EventEmitter {
   }
 
   private updateMenu(): void {
-    const next = {
-      canReopen: this.front?.canReopenTab ?? false,
-      canBookmark: this.front?.canBookmark ?? false,
-      fullscreen: this.front?.isFullscreen ?? false,
-      chromeHidden: this.front?.isChromeHidden ?? false,
-      locale: this.locale,
-    };
-    const previous = this.menuState;
-    if (previous && previous.canReopen === next.canReopen && previous.canBookmark === next.canBookmark
-      && previous.fullscreen === next.fullscreen && previous.chromeHidden === next.chromeHidden && previous.locale === next.locale) return;
-    this.menuState = next;
-    Menu.setApplicationMenu(appMenu((id) => this.run(id), next.canReopen, next.canBookmark, next.fullscreen, next.chromeHidden));
+    const next = this.front?.menuState ?? { web: false, page: false, zoomable: false, back: false, forward: false, canReopen: false, canBookmark: false, fullscreen: false, chromeHidden: false, canToggleChrome: true, layout: this.tabLayout };
+    const key = JSON.stringify([this.locale, next]);
+    if (this.menuState === key) return;
+    this.menuState = key;
+    Menu.setApplicationMenu(appMenu((id) => this.run(id), next));
   }
 
   /** A new window with one tab. */

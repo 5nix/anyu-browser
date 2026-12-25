@@ -298,6 +298,7 @@ export class ShellWindow implements TabHost {
       this.closing = true;
       this.surfaces.dispose();
       this.peek.reset();
+      this.mover.dispose();
       if (this.lowerTimer) clearTimeout(this.lowerTimer);
       if (this.resizeSettled) clearTimeout(this.resizeSettled);
       this.clearPendingAddressCancel();
@@ -1030,7 +1031,8 @@ export class ShellWindow implements TabHost {
     this.tabs.splice(i, 1);
     this.host.forget(tab.wc);
     const home = this.homes.get(tab.id);
-    if (home) { this.root.removeChildView(home); if (this.visibleHome === tab.id) this.visibleHome = null; this.homes.delete(tab.id); if (!home.webContents.isDestroyed()) home.webContents.close(); }
+    this.mover.forget(tab.view);
+    if (home) { this.mover.forget(home); this.root.removeChildView(home); if (this.visibleHome === tab.id) this.visibleHome = null; this.homes.delete(tab.id); if (!home.webContents.isDestroyed()) home.webContents.close(); }
     this.root.removeChildView(tab.view);
     if (this.lastWeb === tab.id) this.lastWeb = null;
     if (this.active === tab.id) this.active = null;

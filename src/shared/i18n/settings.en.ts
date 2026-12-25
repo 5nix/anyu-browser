@@ -12,7 +12,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   'set.nodes.modeSystem': 'Built-in proxy',
   'set.nodes.modeSystemHint': 'Connects through the node selected below',
   'set.nodes.modeSystemDetail': 'Connections follow the system\'s current network path. When another network program on this system has TUN enabled, connections pass through it first, and some servers may fail as a result.',
-  'set.nodes.modeSystemDetailWin': 'If that happens, try “Built-in proxy (bypassing virtual adapters)”.',
+  'set.nodes.modeSystemDetailWin': ' If that happens, try “Built-in proxy (bypassing virtual adapters)”.',
   'set.nodes.modeIndependent': 'Built-in proxy (bypassing virtual adapters)',
   'set.nodes.modeIndependentHint': 'Connects through the node selected below, avoiding the virtual network adapter of other proxy software',
   'set.nodes.modeIndependentDetail': 'Connections do not pass through the virtual network adapter (also called TUN mode) enabled by other proxy programs on this system. Windows only. If no usable physical network card is found, the connection stays closed.',

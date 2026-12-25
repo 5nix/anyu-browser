@@ -134,7 +134,7 @@ details.more > summary { list-style: none; display: inline-flex; align-items: ce
 details.more > summary::-webkit-details-marker { display: none; }
 details.more > summary:hover { background: var(--hover); }
 details.more > summary:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-details.more > summary svg.icon { --i: 14; transition: transform var(--dur-2) var(--ease-out); }
+details.more > summary svg.icon { --i: 14; transition: transform var(--dur-move) var(--ease-out); }
 details.more[open] > summary svg.icon { transform: rotate(90deg); }
 .idd { display: flex; flex-direction: column; gap: 16px; padding: var(--s-3) 0 var(--s-2) var(--s-2); }
 .radio-row { display: flex; align-items: center; gap: var(--s-3); min-height: 32px; }

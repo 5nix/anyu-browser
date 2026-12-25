@@ -13,6 +13,8 @@
   --dur-1: 100ms; --dur-2: 160ms; --dur-exit: 120ms;
   --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-move: cubic-bezier(.32, .72, 0, 1); --ease-exit: cubic-bezier(.4, 0, 1, 1);
   --spring: linear(0, .147, .414, .656, .829, .933, .987, 1.01, 1.015, 1.013, 1.009, 1.006, 1); --dur-spring: 320ms;
+  /* What travels, turns or grows takes this one, so that reduced motion can stop it and leave the fades. */
+  --dur-move: var(--dur-2);
 
   /* Surfaces, from the window's frame up. */
   --frame: #e5e6e8; --sunken: #f4f5f6; --surface: #ffffff; --band: #f8f8f9; --pop: #ffffff;
@@ -81,7 +83,7 @@ body.win { --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft Y
 }
 /* Less motion, not less information: nothing travels or grows, but changes still fade. */
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-2: 100ms; --dur-exit: 100ms; --dur-spring: 0ms; }
+  :root { --dur-2: 100ms; --dur-exit: 100ms; --dur-spring: 0ms; --dur-move: 0ms; }
 }
 
 * { box-sizing: border-box; }
@@ -135,7 +137,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, .btn.primar
 /* Switch-styled checkbox. */
 input.switch { width: 34px; height: 20px; border-radius: var(--r-pill); background: var(--track); box-shadow: none; margin: 0; transition: background var(--dur-2) var(--ease-out); }
 input.switch:hover:not(:disabled) { box-shadow: none; }
-input.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transform: none; transition: transform var(--dur-2) var(--ease-out); }
+input.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transform: none; transition: transform var(--dur-move) var(--ease-out); }
 input.switch:checked { background: var(--accent-fill); }
 input.switch:checked::after { transform: translateX(14px); }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
@@ -174,9 +176,10 @@ input.switch:checked::after { transform: translateX(14px); }
 
 /* Windows contrast themes drop shadows and backgrounds, which is where borders and states are drawn otherwise. */
 @media (forced-colors: active) {
-  .btn, input, select, textarea, .surface, dialog { border: 1px solid ButtonBorder; }
+  .btn, input, select, textarea, .surface, dialog, .row-menu:popover-open { border: 1px solid ButtonBorder; }
   input:is([type=checkbox], [type=radio]) { appearance: auto; forced-color-adjust: auto; }
   input:is([type=checkbox], [type=radio])::after { content: none !important; }
   .tab.active, #nav a.current, .nodes li.selected label, :is(.theme-picker, .seg) input:checked + span, [role=option][aria-selected=true], .ui-menu [data-active] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .ui-menu { --hover: Highlight; --press: Highlight; }
   .swatch span, .swatch-dot, .dot { forced-color-adjust: none; }
 }

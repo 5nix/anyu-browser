@@ -90,7 +90,7 @@ input.num { width: 96px; }
 .source-card header { position: relative; display: flex; align-items: center; gap: var(--s-4); height: 56px; padding: 0 var(--s-3) 0 var(--s-5); }
 .source-toggle { display: flex; align-items: center; gap: var(--s-3); flex: 1; min-width: 0; height: 40px; padding: 0 var(--s-2); margin-left: calc(-1 * var(--s-2)); text-align: start; }
 .source-toggle:hover { background: var(--hover); }
-.source-chevron { display: flex; flex: none; color: var(--text-2); transition: transform var(--dur-2) var(--ease-out); }
+.source-chevron { display: flex; flex: none; color: var(--text-2); transition: transform var(--dur-move) var(--ease-out); }
 .source-toggle[aria-expanded="true"] .source-chevron { transform: rotate(90deg); }
 .source-icon { width: 20px; display: grid; place-items: center; flex: none; color: var(--text-2); }
 .source-card header .label b { font-weight: var(--fw-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -120,7 +120,7 @@ input.num { width: 96px; }
 .check-group summary b { flex: 1; font-weight: var(--fw-label); }
 .check-group summary span { color: var(--text-2); font-size: var(--fs-sm); }
 .check-group summary .icon { color: var(--text-2); }
-.check-group summary > .icon:last-child { transition: transform var(--dur-2) var(--ease-out); }
+.check-group summary > .icon:last-child { transition: transform var(--dur-move) var(--ease-out); }
 .check-group .checks { padding: 0 0 var(--s-3) calc(var(--s-5) + var(--s-4)); }
 /* Its text ends where the rows below end; the hover shape reaches past it. */
 .check-heading > button { height: var(--h-sm); padding: 0 var(--s-3); margin: 0 0 var(--s-3); color: var(--accent); font-size: var(--fs-sm); }
@@ -158,7 +158,7 @@ input.num { width: 96px; }
 .monitor-presets-box { display: flex; flex-direction: column; gap: var(--s-3); }
 .monitor-presets-toggle { align-self: flex-start; gap: var(--s-2); padding: 0 var(--s-2); color: var(--text-2); }
 .monitor-presets-toggle:hover { color: var(--text); }
-.monitor-presets-chevron { display: inline-flex; transition: transform var(--dur-2) var(--ease-out); }
+.monitor-presets-chevron { display: inline-flex; transition: transform var(--dur-move) var(--ease-out); }
 .monitor-presets-toggle[aria-expanded="true"] .monitor-presets-chevron { transform: rotate(90deg); }
 .monitor-preset-list { max-height: 220px; overflow-y: auto; border-radius: var(--r-ctl); background: var(--surface); box-shadow: inset 0 0 0 1px var(--sep); }
 .monitor-preset-row { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4); }
@@ -221,7 +221,7 @@ input.num { width: 96px; }
 .card > .row + .about-progress-row { border-top: 0; }
 .about-progress-row { display: grid; gap: var(--s-3); padding-bottom: 12px; }
 .about-progress { height: 4px; overflow: hidden; border-radius: var(--r-pill); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--sep); }
-.about-progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform var(--dur-2) var(--ease-out); }
+.about-progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform var(--dur-move) var(--ease-out); }
 .about-progress:not([aria-valuenow]) { background: var(--accent-soft); }
 .about-progress:not([aria-valuenow]) .about-progress-fill { width: 35%; animation: about-progress-slide 1.4s ease-in-out infinite; }
 .about-progress-meta { color: var(--text-2); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; text-align: end; }

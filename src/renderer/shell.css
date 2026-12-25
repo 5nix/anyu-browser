@@ -184,7 +184,7 @@ body.side #tablist:not(.reordering, .settling) .tab.last-pinned::after { content
 #tablist { position: relative; }
 #tablist:is(.reordering, .settling) { overflow-anchor: none; }
 #tablist.reordering .tab { transition: transform var(--dur-1) var(--ease-out); }
-#tablist.settling .tab { transition: transform var(--dur-2) var(--ease-out); }
+#tablist.settling .tab { transition: transform var(--dur-move) var(--ease-out); }
 #tablist .tab:is(.dragging, .settling) { z-index: 3; }
 #tablist.reordering .tab.dragging { transition: none; box-shadow: var(--shadow-raised); }
 .tab { touch-action: none; }
@@ -255,13 +255,13 @@ body.side #tablist:not(.reordering, .settling) .tab.last-pinned::after { content
 #address:not(.viewing) ~ #address-view { display: none; }
 #address.viewing::placeholder { color: transparent; }
 
-#find { display: flex; align-items: center; gap: var(--s-2); padding-right: var(--s-2); transition: opacity var(--dur-2) var(--ease-out), translate var(--dur-2) var(--ease-out); }
+#find { display: flex; align-items: center; gap: var(--s-2); padding-right: var(--s-2); transition: opacity var(--dur-2) var(--ease-out), translate var(--dur-move) var(--ease-out); }
 @starting-style { #find { opacity: 0; translate: 0 -4px; } }
 #find-input { width: 180px; }
 #find-count { color: var(--text-2); min-width: 36px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
 .downloads { position: relative; }
-.download-count { position: absolute; right: 1px; top: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent-fill); color: var(--on-accent); font-size: 10px; line-height: 14px; font-variant-numeric: tabular-nums; transition: scale var(--dur-2) var(--ease-out); }
+.download-count { position: absolute; right: 1px; top: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent-fill); color: var(--on-accent); font-size: 10px; line-height: 14px; font-variant-numeric: tabular-nums; transition: scale var(--dur-move) var(--ease-out); }
 @starting-style { .download-count { scale: .8; } }
 .download-count:empty { display: none; }
 .menu-button { position: relative; }
@@ -315,6 +315,7 @@ body.letting-go :is(#nav, #address-form, #find, #tabs, #tools) { opacity: .4; }
 /* Less motion: tabs take their place at once. */
 @media (prefers-reduced-motion: reduce) {
   .tab:is(.entering, .leaving) { animation-duration: 0s !important; }
+  #tablist.reordering .tab { transition: none; }
 }
 
 /* A window that is not in use steps back, like the system's title bars. */

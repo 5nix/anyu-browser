@@ -1,9 +1,7 @@
-html, body { height: 100%; background: var(--surface); }
-main { min-height: 100%; display: grid; place-items: center; padding: 32px; }
-.recovery { width: min(100%, 480px); }
-h1 { font-size: 22px; font-weight: 600; margin: 0 0 12px; }
-p { color: var(--text-2); margin: 0 0 12px; }
+body { background: var(--surface); }
+/* Set from the top, so nothing moves when the details open. */
+main.recovery { width: min(480px, 100% - var(--s-8)); padding-top: clamp(32px, 26vh, 240px); }
+p { color: var(--text-2); margin: 0 0 var(--s-3); }
+p:last-child:not(:only-child) { margin: 0; }
 .url { color: var(--text); overflow-wrap: anywhere; }
-.code { font: var(--fs-cap) var(--mono); color: var(--text-3); }
-.actions { display: flex; gap: 8px; margin-top: 24px; }
-.advanced { margin-top: 20px; }
+.code { font: var(--fs-cap)/16px var(--mono); color: var(--text-3); }

@@ -3,6 +3,7 @@ import type { DownloadAction, DownloadState, ShellState } from '../shared/ipc.ts
 import { t } from '../shared/i18n/index.ts';
 import { cave } from './bridge.ts';
 import { Icon } from './ui/index.tsx';
+import { osNames } from './ui/platform.ts';
 
 export function useDownloadDateFormat({ locale, systemTimezone, clock24Hour }: Pick<ShellState, 'locale' | 'systemTimezone' | 'clock24Hour'>) {
   return useMemo(() => new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
@@ -19,7 +20,7 @@ export function DownloadTime({ started, format }: { started: number; format: Int
 }
 
 export function DownloadFileStatus({ download }: { download: DownloadState }) {
-  if (download.trashFailed && download.exists) return <small class="download-file-status" role="status">{t('download_trash_failed')}</small>;
+  if (download.trashFailed && download.exists) return <small class="download-file-status" role="status">{t('download_trash_failed', osNames())}</small>;
   if (download.state === 'completed' && !download.exists) return <small class="download-file-status">{t('download_missing')}</small>;
   return null;
 }
@@ -38,8 +39,8 @@ export function DownloadActions({ download }: { download: DownloadState }) {
   return <>
     {download.state === 'completed' && <>
       {action('open', 'external-link', t(download.exists ? 'download_open' : 'download_missing'), unavailable)}
-      {action('reveal', 'folder-open', t(download.exists ? 'download_reveal' : 'download_missing'), unavailable)}
-      {download.exists && action('trash', 'trash-2', t('download_trash'), unavailable)}
+      {action('reveal', 'folder-open', t(download.exists ? 'download_reveal' : 'download_missing', osNames()), unavailable)}
+      {download.exists && action('trash', 'trash-2', t('download_trash', osNames()), unavailable)}
     </>}
     {action('remove', 'x', t('download_remove'), download.trashing)}
   </>;

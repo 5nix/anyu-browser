@@ -50,7 +50,7 @@ export function trafficLights(layout: TabLayout, open = 1): { x: number; y: numb
 }
 
 /** Room for the window buttons, the sidebar button and the three navigation buttons. */
-export const MIN_SIDEBAR = 216;
+export const MIN_SIDEBAR = 224;
 /** Dragging the sidebar narrower than this and letting go hides it. */
 export const COLLAPSE_SIDEBAR = 140;
 

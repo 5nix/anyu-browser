@@ -248,7 +248,7 @@ export class ShellWindow implements TabHost {
       (card) => this.castShadow(card),
     );
     this.paint();
-    nativeTheme.on('updated', this.paint);
+    nativeTheme.on('updated', this.themeChanged);
     this.rim.setBorderRadius(METRICS.radius + 1);
     this.root.addChildView(this.chrome);
     this.root.addChildView(this.rim);
@@ -292,7 +292,7 @@ export class ShellWindow implements TabHost {
     this.win.on('close', () => { host.windowClosing(); cleanup(); });
     this.win.on('closed', () => {
       cleanup();
-      nativeTheme.off('updated', this.paint);
+      nativeTheme.off('updated', this.themeChanged);
       const contents = [...new Set([
         ...this.tabs.map((tab) => tab.wc),
         ...this.ui.map((v) => v.webContents),
@@ -339,6 +339,9 @@ export class ShellWindow implements TabHost {
     this.settings.setBackgroundColor(t.surface);
     this.welcome.setBackgroundColor(t.surface);
   };
+
+  /** The chrome page is told too: whether it may be opaque follows the system's transparency and contrast settings. */
+  private themeChanged = (): void => { this.paint(); this.broadcast(); };
 
   /** The system's material shows through the frame, unless the user asked for less of that. */
   private get material(): boolean { return !!frameMaterial && !nativeTheme.prefersReducedTransparency && !nativeTheme.shouldUseHighContrastColors; }
@@ -1312,6 +1315,7 @@ export class ShellWindow implements TabHost {
     const tab = this.tabs.find(t => t.id === this.active && t.kind === 'web');
     if (!tab || this.visibleHome !== null || this.recoveryVisible) return;
     this.exitHtmlFullscreen();
+    this.fold();
     this.findOpen = true;
     this.chrome.webContents.focus();
     this.send(this.chrome, 'openFind');
@@ -1404,7 +1408,9 @@ export class ShellWindow implements TabHost {
 
   private fold(): void { if (this.unfolded) this.setUnfolded(false); }
 
+  /** The unfolded chrome and the find box would share one row, so there is only ever one of them. */
   private setUnfolded(unfolded: boolean): void {
+    if (unfolded && this.findOpen) this.resetFind(true);
     this.unfolded = unfolded;
     this.awaitArrival();
     this.layout({ visibleOnly: true });
@@ -1511,7 +1517,7 @@ export class ShellWindow implements TabHost {
     const layout = this.host.tabLayout();
     this.tell('root', all, () => this.root.setBounds(all));
     if (this.setup) {
-      if (mac) this.tell('buttons', 'setup', () => this.win.setWindowButtonPosition(setupTrafficLights()));
+      if (mac) this.tell('buttons', ['setup', this.fullscreen], () => this.win.setWindowButtonPosition(setupTrafficLights()));
       else if (this.caption !== SETUP_CAPTION) { this.caption = SETUP_CAPTION; this.win.setTitleBarOverlay({ height: SETUP_CAPTION }); }
       this.welcome.setBounds(all);
       return;

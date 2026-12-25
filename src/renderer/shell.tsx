@@ -1,6 +1,6 @@
 import { gateReason } from '../shared/gate-conditions.ts';
 import { render } from 'preact';
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Rect, ShellState, SurfaceName, TabState } from '../shared/ipc.ts';
 import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
 import { COLLAPSE_SIDEBAR, LIGHTS_WIDTH, METRICS, sidebarWidth } from '../shared/layout.ts';
@@ -30,7 +30,7 @@ const slide = {
   open: new Spring(1), room: new Spring(1), frame: 0, last: 0,
   get moving() { return slide.open.moving || slide.room.moving; },
   to(open: number, room: number, atOnce: boolean) {
-    if (slide.open.target === open && slide.room.target === room) return;
+    if (slide.open.target === open && slide.room.target === room && !(atOnce && slide.moving)) return;
     if (!slide.moving) slide.measure();
     slide.open.target = open; slide.room.target = room;
     if (atOnce) { slide.open.jump(open); slide.room.jump(room); void cave.slidePage(room, open); }
@@ -127,6 +127,17 @@ function translate(horizontal: boolean, distance: number) {
 function transformTransitions(node: HTMLElement) {
   return node.getAnimations().filter(animation =>
     animation instanceof CSSTransition && animation.transitionProperty === 'transform');
+}
+
+/** One stop for Tab in a list of tabs; the arrows go through them without loading them, as reading a list should. */
+function tabKeys(e: KeyboardEvent) {
+  const list = e.currentTarget as HTMLElement, tabs = [...list.querySelectorAll<HTMLElement>('[role=tab]:not(.leaving)')];
+  const at = tabs.indexOf(e.target as HTMLElement);
+  if (at < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+  const [back, on] = list.ariaOrientation === 'horizontal' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+  const to = e.key === back ? at - 1 : e.key === on ? at + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+  if (e.key === 'Delete') { e.preventDefault(); tabs[at + 1 < tabs.length ? at + 1 : at - 1]?.focus(); void cave.closeTab(Number(tabs[at].dataset.tabId)); }
+  else if (tabs[to]) { e.preventDefault(); tabs[to].focus(); tabs[to].scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
 
 function Tabs({ state }: { state: ShellState }) {
@@ -354,19 +365,9 @@ function Tabs({ state }: { state: ShellState }) {
     next.splice(Math.min(index, next.length), 0, item);
   }
   list.current = next;
-  // One stop for Tab; the arrows go through the tabs without loading them, as reading a list should.
-  const keys = (e: KeyboardEvent) => {
-    const tabs = [...e.currentTarget instanceof HTMLElement ? e.currentTarget.querySelectorAll<HTMLElement>('.tab:not(.leaving)') : []];
-    const at = tabs.indexOf(e.target as HTMLElement);
-    if (at < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
-    const [back, on] = state.tabLayout === 'top' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
-    const to = e.key === back ? at - 1 : e.key === on ? at + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
-    if (e.key === 'Delete') { e.preventDefault(); tabs[at + 1 < tabs.length ? at + 1 : at - 1]?.focus(); void cave.closeTab(Number(tabs[at].dataset.tabId)); }
-    else if (tabs[to]) { e.preventDefault(); tabs[to].focus(); tabs[to].scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
-  };
   const lastPinned = ordered.filter((tab) => tab.pinned).at(-1)?.id;
   return <div id="tabs" onContextMenu={e => { if ((e.target as HTMLElement).closest('.tab, button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-    <div id="tablist" ref={tablist} role="tablist" aria-label={t('tabs')} aria-orientation={state.tabLayout === 'top' ? 'horizontal' : 'vertical'} onKeyDown={keys} class={settle ? 'settling' : draggingId !== null ? 'reordering' : ''}
+    <div id="tablist" ref={tablist} role="tablist" aria-label={t('tabs')} aria-orientation={state.tabLayout === 'top' ? 'horizontal' : 'vertical'} onKeyDown={tabKeys} class={settle ? 'settling' : draggingId !== null ? 'reordering' : ''}
       onPointerDown={startDrag} onPointerMove={moveDrag}
       onPointerUp={e => {
         if (drag.current?.pointer !== e.pointerId) return;
@@ -406,7 +407,7 @@ function Rail({ state, inert }: { state: ShellState; inert: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { list.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); }, [state.active, inert]);
   return <div id="rail" inert={inert}>
-    <div id="rail-list" ref={list} role="tablist" aria-label={t('tabs')} aria-orientation="vertical">{state.tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === state.active} title={tab.title} aria-label={tab.title}
+    <div id="rail-list" ref={list} role="tablist" aria-label={t('tabs')} aria-orientation="vertical" onKeyDown={tabKeys}>{state.tabs.map((tab) => <button key={tab.id} data-tab-id={tab.id} type="button" role="tab" tabIndex={tab.id === state.active ? 0 : -1} aria-selected={tab.id === state.active} title={tab.title} aria-label={tab.title}
       class={`rail-tab${tab.id === state.active ? ' active' : ''}`} onClick={() => { if (tab.id === state.active) void cave.run('address.focus'); else void cave.activate(tab.id); }} onAuxClick={(e) => { if (e.button === 1) void cave.closeTab(tab.id); }}
       onContextMenu={(e) => { e.preventDefault(); void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}><Favicon tab={tab} />{(tab.audible || tab.muted) && <span class="rail-audio"><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></span>}</button>)}</div>
     <button type="button" class="rail-tab" title={t('newTabTooltip', { shortcut: platformClass === 'mac' ? '⌘T' : 'Ctrl+T' })} aria-label={t('newTab')} onClick={() => cave.run('tab.new')}><Icon name="plus" /></button>
@@ -415,12 +416,17 @@ function Rail({ state, inert }: { state: ShellState; inert: boolean }) {
 /** The sidebar's edge. The drag follows the pointer exactly and is saved once, at its end; let go far to the left it hides the sidebar. */
 function SideResize({ width, preview }: { width: number; preview: (width: number | null) => void }) {
   const drag = useRef<{ offset: number; x: number; frame: number } | null>(null);
-  const end = (e: PointerEvent, commit: boolean) => {
+  const release = () => {
     const d = drag.current;
-    if (!d) return;
     drag.current = null;
-    cancelAnimationFrame(d.frame);
-    document.body.classList.remove('letting-go');
+    if (d) { cancelAnimationFrame(d.frame); document.body.classList.remove('letting-go'); }
+    return d;
+  };
+  // The layout can change under a drag, from another window: the edge is gone then, and no release will come.
+  useEffect(() => () => { if (release()) { preview(null); void cave.setSidebarWidth(null, false); } }, []);
+  const end = (e: PointerEvent, commit: boolean) => {
+    const d = release();
+    if (!d) return;
     const to = e.clientX - d.offset, hide = commit && to < COLLAPSE_SIDEBAR;
     void Promise.resolve(cave.setSidebarWidth(!commit || hide ? null : to, commit)).then(() => preview(null));
     if (hide && !document.body.classList.contains('collapsed')) void cave.run('window.hideChrome');
@@ -439,7 +445,7 @@ function SideResize({ width, preview }: { width: number; preview: (width: number
         void cave.setSidebarWidth(to, false);
       });
     }}
-    onPointerUp={e => end(e, true)} onPointerCancel={e => end(e, false)}
+    onPointerUp={e => end(e, true)} onPointerCancel={e => end(e, false)} onLostPointerCapture={e => end(e, false)}
     onDblClick={() => cave.setSidebarWidth(METRICS.side, true)} />;
 }
 function App() {
@@ -486,8 +492,8 @@ function App() {
       body.toggle('collapsed', collapsed);
       body.toggle('inactive', !s.windowFocused);
       if (s.material) document.body.dataset.material = ''; else delete document.body.dataset.material;
-      // Only the user's own showing and hiding travels; a new window, another layout and fullscreen are simply there.
-      const still = !before || before.tabLayout !== s.tabLayout || before.fullscreen !== s.fullscreen || matchMedia('(prefers-reduced-motion: reduce)').matches;
+      // Only the user's own showing and hiding travels; a new window, the end of setup, another layout and fullscreen are simply there.
+      const still = !before || before.setup.step !== s.setup.step || before.tabLayout !== s.tabLayout || before.fullscreen !== s.fullscreen || matchMedia('(prefers-reduced-motion: reduce)').matches;
       slide.to(collapsed && !s.unfolded ? 0 : 1, collapsed ? 0 : 1, still);
       previous.current = s;
       setState(s);
@@ -512,7 +518,7 @@ function App() {
     // Unfolded, the chrome lies over the whole page. A press or a turn of the wheel beside it is meant for the page and folds it up.
     const beside = (e: MouseEvent) => {
       const ground = document.getElementById('ground')!.getBoundingClientRect();
-      if (previous.current?.unfolded && !(e.target as Element).closest('button') && (e.clientX >= ground.right || e.clientY >= ground.bottom)) void cave.foldChrome();
+      if (previous.current?.unfolded && !(e.target as Element).closest('button, #side-resize') && (e.clientX >= ground.right || e.clientY >= ground.bottom)) void cave.foldChrome();
     };
     document.addEventListener('pointerdown', beside); document.addEventListener('wheel', beside, { passive: true });
     const observer = new ResizeObserver(() => { if (slide.moving) return; fitAddress(); reportAnchors(); }); observer.observe(document.body); observer.observe(document.getElementById('address-form')!);

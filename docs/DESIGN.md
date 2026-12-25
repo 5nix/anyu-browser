@@ -43,7 +43,7 @@
 ## 展开与点击
 
 - 只有点击和快捷键会展开界面，鼠标停留从不展开。
-- 展开的界面何时收回只有一条规则：键盘回到网页时（`focusPage()`）。不用计时器，也不跟踪鼠标位置。
+- 展开的界面何时收回只有一条规则：键盘离开界面时，也就是回到网页（`focusPage()`）或窗口失去焦点。不用计时器，也不跟踪鼠标位置。
 - 每种状态下，每个看得见的按钮，点它的中心都要落在它自己身上；空白的内边距不得盖住别的按钮。
 - `body` 上的状态样式名不得与外网状态（`open`、`checking`、`closed`、`paused`）重名。
 
@@ -58,4 +58,4 @@
 ## 平台与无障碍
 
 - `<body>` 带 `mac` 或 `win`。对话框按钮：macOS 主操作在右，Windows 主操作在左。
-- 能用鼠标做的都要能用键盘做；图标按钮必须有名称；`forced-colors`、`prefers-contrast`、`prefers-reduced-transparency` 集中写在 `style.css`。
+- 能用鼠标做的都要能用键盘做；图标按钮必须有名称；`forced-colors`、`prefers-contrast` 集中写在 `style.css`；减弱透明度由主进程处理（`window.ts` 的 `material`）。

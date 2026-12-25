@@ -571,7 +571,7 @@ async function start(): Promise<void> {
     setShowTime: (enabled) => browser.setShowTime(enabled),
     setClock24Hour: (enabled) => browser.setClock24Hour(enabled),
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
-    setSidebarWidth: (width, commit) => { if (commit && width !== null) browser.setSidebarWidth(width); win.previewSidebar(commit ? null : width); },
+    setSidebarWidth: (width, commit) => { if (width !== null && !Number.isFinite(width)) return; if (commit && width !== null) browser.setSidebarWidth(width); win.previewSidebar(commit ? null : width); },
     foldChrome: () => win.focusPage(),
     slidePage: (room, open) => win.slidePage(room, open),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
@@ -840,7 +840,7 @@ async function start(): Promise<void> {
       if (name === 'testSuggestionBounds' && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
       if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
-      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'foldChrome' || name === 'slidePage') && e.sender !== win.chrome.webContents) return;
+      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'foldChrome' || name === 'slidePage' || name === 'setSidebarWidth') && e.sender !== win.chrome.webContents) return;
       if (name === 'openShortcutMenu' && !win.isActiveHome(e.sender)) return;
       if (name === 'toggleSurface' && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if (name === 'setSurfaceBounds' && e.sender !== win.overlay.webContents) return;

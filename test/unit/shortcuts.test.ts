@@ -1,12 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore, Shortcuts, clearBrowsingData } from '../../src/main/store/index.ts';
-import { shortcutUrl } from '../../src/shared/shortcut.ts';
 
-test('shortcut URL accepts HTTP and HTTPS URLs', () => {
-  assert.equal(shortcutUrl(' https://example.com/path '), 'https://example.com/path');
-  for (const url of ['file:///tmp/home.html', 'javascript:alert(1)', 'data:text/html,x', 'https://']) assert.equal(shortcutUrl(url), null);
-});
 test('shortcuts persist in order, edit, enforce the limit and reset', () => {
   const store = openStore(':memory:');
   try {

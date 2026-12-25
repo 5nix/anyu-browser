@@ -23,12 +23,14 @@ test('a tied child dies with its parent, even when the parent is killed outright
   ], { stdio: ['ignore', 'pipe', 'inherit'] });
   const [line] = await once(parent.stdout!, 'data');
   const core = Number(String(line).trim());
-  assert.ok(alive(core), 'core started');
+  try {
+    assert.ok(alive(core), 'core started');
 
-  parent.kill('SIGKILL'); // TerminateProcess on Windows, like Task Manager.
-  await once(parent, 'exit');
-  for (let i = 0; i < 250 && alive(core); i++) await new Promise((r) => setTimeout(r, 20));
-  assert.equal(alive(core), false, 'core went with its parent');
+    parent.kill('SIGKILL'); // TerminateProcess on Windows, like Task Manager.
+    await once(parent, 'exit');
+    for (let i = 0; i < 250 && alive(core); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(alive(core), false, 'core went with its parent');
+  } finally { if (alive(core)) process.kill(core, 'SIGKILL'); }
 });
 
 test('when the child exits first, its watcher leaves too and kills nothing', { skip: process.platform === 'win32' }, async () => {

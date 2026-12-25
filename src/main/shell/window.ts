@@ -2,7 +2,7 @@ import { trustworthyPermissionOrigin } from './permission-origin.ts';
 // One browser window. Its chrome page fills it and draws the tab strip and toolbar (on top) or
 // the sidebar (on the left); the active tab, or the settings page as a tab of its own, sits
 // over the rest; the overlay page comes on top while a surface is open (surfaces.ts).
-import { BaseWindow, BrowserWindow, View, WebContentsView, nativeTheme, clipboard, screen, systemPreferences, type WebContents } from 'electron';
+import { BaseWindow, BrowserWindow, View, WebContentsView, nativeTheme, clipboard, screen, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { restorableUrl, type SavedTab, type SavedWindow } from './session-snapshot.ts';
 import { ClosedTabs } from './closed-tabs.ts';
@@ -11,11 +11,10 @@ import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
-import { FRAME, METRICS, SETUP_CAPTION, SLIDE_MS, captionHeight, pageBounds, peekBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
+import { FRAME, METRICS, SETUP_CAPTION, between, captionHeight, pageBounds, peekBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
 import { frameMaterial, mac, titleBar } from '../platform.ts';
-import { Peek, PEEK_ENTER_MS } from './peek.ts';
-import { ViewMover } from './view-mover.ts';
+import { Peek, PEEK_ENTER_MS, PEEK_RAIL_MS } from './peek.ts';
 import { addressMenu, offers, pageMenu, shortcutMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb, type WindowMenuState } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
@@ -134,13 +133,16 @@ export class ShellWindow implements TabHost {
   );
   /** A mouse button is down in the chrome (a tab or the sidebar's edge may be on its way). */
   private chromePressed = false;
-  /** The chrome stays above the page until then: it is sliding away, or the page is still moving out from under it. */
-  private raisedUntil = 0;
-  private lowerTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The chrome is above the page: it peeks, slides away again, or is being kept and the page still moves out from under it. */
+  private raised = false;
+  /** How much room the page leaves for the chrome now: 1 shown, 0 hidden. The chrome page moves it frame by frame together with itself. */
+  private room: number;
+  /** The chrome page is hidden, stuck or gone: whatever it was moving arrives without it. */
+  private arrive: ReturnType<typeof setTimeout> | null = null;
+  private pressedOnRail = false;
   /** A card asked for while its button was hidden; it opens when the peeking chrome reports the button. */
   private awaitingAnchor: 'status' | 'bookmarkEdit' | null = null;
   private lastGate: string | null = null;
-  private readonly mover = new ViewMover();
   /** The page card's hairline. A native view, so it does not blink when the chrome page changes size for a peek. */
   private readonly rim = new View();
   private resizeSettled: ReturnType<typeof setTimeout> | null = null;
@@ -171,7 +173,8 @@ export class ShellWindow implements TabHost {
     const t = theme();
     const layout = host.tabLayout();
     this.chromeHidden = host.chromeCollapsed();
-    this.caption = captionHeight(layout, this.chromeHidden);
+    this.room = this.chromeHidden ? 0 : 1;
+    this.caption = captionHeight(layout);
     this.win = new BaseWindow({
       width: 1280,
       height: 860,
@@ -298,8 +301,7 @@ export class ShellWindow implements TabHost {
       this.closing = true;
       this.surfaces.dispose();
       this.peek.reset();
-      this.mover.dispose();
-      if (this.lowerTimer) clearTimeout(this.lowerTimer);
+      if (this.arrive) clearTimeout(this.arrive);
       if (this.resizeSettled) clearTimeout(this.resizeSettled);
       this.clearPendingAddressCancel();
       this.permissionQueue.clear();
@@ -391,7 +393,7 @@ export class ShellWindow implements TabHost {
       permissionPrompt: this.permission && { id: this.permission.id, origin: this.permission.origin, permissions: this.permission.permissions, error: this.permission.error },
       contextMenu: this.menu && { token: this.menu.token, items: this.menu.items },
       focus: this.focus,
-      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : trafficLights(tabLayout, this.chromeHidden)) : null,
+      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : trafficLights(tabLayout)) : null,
     };
   }
 
@@ -751,7 +753,7 @@ export class ShellWindow implements TabHost {
     if (adopt) this.committed(tab, tab.wc.getURL());
     if (!saved && (foreground || this.active === null)) {
       this.activate(tab.id);
-      if (!this.setup) this.showChromeBriefly();
+      this.showTabsBriefly();
     }
     if (url) this.host.load(tab.wc, url);
     else if (!saved && !adopt && foreground && !this.setup) this.focusAddress();
@@ -890,7 +892,7 @@ export class ShellWindow implements TabHost {
     const i = this.tabs.findIndex((t) => t.id === this.active);
     if (i < 0) return;
     this.activate(this.tabs[(i + step + this.tabs.length) % this.tabs.length].id);
-    this.showChromeBriefly();
+    this.showTabsBriefly();
   }
 
   closeActive(): void {
@@ -905,7 +907,7 @@ export class ShellWindow implements TabHost {
     return tab?.kind === 'web' ? tab.wc : null;
   }
 
-  toggleBookmark(): void { this.host.toggleBookmark(this); if (!this.surfaces.state && !this.awaitingAnchor) this.showChromeBriefly(); }
+  toggleBookmark(): void { this.host.toggleBookmark(this); if (!this.surfaces.state && !this.awaitingAnchor && this.chromeMode === 'collapsed') this.peek.hint(800); }
   editBookmark(): void { if (!this.canBookmark) return; this.bookmarkTarget = { tab: this.active, url: this.current?.getURL() ?? '' }; this.openAnchored('bookmarkEdit', true); }
 
   private get zoomValue(): number {
@@ -1048,8 +1050,7 @@ export class ShellWindow implements TabHost {
     this.tabs.splice(i, 1);
     this.host.forget(tab.wc);
     const home = this.homes.get(tab.id);
-    this.mover.forget(tab.view);
-    if (home) { this.mover.forget(home); this.root.removeChildView(home); if (this.visibleHome === tab.id) this.visibleHome = null; this.homes.delete(tab.id); if (!home.webContents.isDestroyed()) home.webContents.close(); }
+    if (home) { this.root.removeChildView(home); if (this.visibleHome === tab.id) this.visibleHome = null; this.homes.delete(tab.id); if (!home.webContents.isDestroyed()) home.webContents.close(); }
     this.root.removeChildView(tab.view);
     if (this.lastWeb === tab.id) this.lastWeb = null;
     if (this.active === tab.id) this.active = null;
@@ -1374,26 +1375,54 @@ export class ShellWindow implements TabHost {
     this.setWindowFullscreen(!this.wantsFullscreen);
   }
 
-  /** Hides the chrome, or puts it back in place. */
+  /** Hides the chrome, or puts it back in place. The chrome page sees the new state and moves the page there with slidePage(). */
   toggleChrome(): void {
     if (this.htmlFullscreenTabId !== null) return;
     this.chromeHidden = !this.chromeHidden;
     this.host.saveChromeCollapsed(this.chromeHidden);
-    // A peeking chrome that is kept stays where it is, above the page, until the page has moved out from under it.
-    if (this.peek.shown) this.keepRaised(SLIDE_MS + 30);
     this.peek.reset();
     if (this.chromeHidden) this.hideChrome();
-    this.layout({ slide: true });
+    this.awaitArrival();
     this.broadcast();
+  }
+
+  slidePage(share: number): void {
+    if (!this.alive || this.setup || typeof share !== 'number' || !Number.isFinite(share)) return;
+    const target = this.chromeHidden ? 0 : 1;
+    this.room = Math.max(0, Math.min(1, share));
+    if (this.room === target) { this.arrived(); return; }
+    this.awaitArrival();
+    this.layout({ visibleOnly: true });
+  }
+
+  chromeAway(): void {
+    if (!this.alive || this.peek.shown || !this.raised) return;
+    this.raised = false;
+    this.layout({ visibleOnly: true });
+  }
+
+  /** Every slide ends here, also one whose frames stopped coming because the window is covered or the screen locked. */
+  private arrived(): void {
+    if (this.arrive) clearTimeout(this.arrive);
+    this.arrive = null;
+    this.room = this.chromeHidden ? 0 : 1;
+    if (!this.peek.shown) this.raised = false;
+    this.layout();
+  }
+
+  private awaitArrival(): void {
+    if (this.arrive) clearTimeout(this.arrive);
+    this.arrive = setTimeout(() => { if (this.alive) this.arrived(); }, 700);
   }
 
   /** Brings the chrome up if it is hidden, for something that needs it now. */
   private showChrome(): void { if (this.chromeMode === 'collapsed' && !this.setup) this.peek.enter(); }
 
-  private showChromeBriefly(): void { if (this.chromeMode === 'collapsed' && !this.setup) this.peek.hint(800); }
+  /** In fullscreen nothing of the chrome is in sight; elsewhere the tabs still are. */
+  private showTabsBriefly(): void { if (this.fullscreen && this.chromeMode === 'collapsed' && !this.setup) this.peek.hint(800); }
 
   /** The pointer moved over the page. */
-  pagePointer(): void { this.peek.leave(); }
+  pagePointer(): void { this.chromePressed = false; this.peek.leave(); }
 
   /** The button that shows the hidden chrome, in the title band. */
   peekChrome(on: boolean): void {
@@ -1411,6 +1440,8 @@ export class ShellWindow implements TabHost {
 
   setAnchors(anchors: Partial<Record<SurfaceName, Rect>>): void {
     this.surfaces.setAnchors(anchors);
+    // Typed while the address was still on its way in.
+    if (this.addressSession?.items.length && !this.surfaces.state && this.surfaces.anchor('suggestions')) this.surfaces.open('suggestions');
     const name = this.awaitingAnchor;
     if (!name || !this.surfaces.anchor(name)) return;
     this.awaitingAnchor = null;
@@ -1423,12 +1454,15 @@ export class ShellWindow implements TabHost {
       if (mouse.type === 'mouseLeave') this.peek.leave();
       return;
     }
-    const { edge, bar } = METRICS, side = this.host.tabLayout() === 'side';
-    const onEdge = side ? mouse.x < edge && (this.fullscreen || mouse.y >= bar) : this.fullscreen && mouse.y < edge;
-    if (onEdge && mouse.type === 'mouseDown') this.peek.enter();
-    else if (onEdge && mouse.type !== 'mouseLeave' && !this.chromePressed) this.peek.enter(PEEK_ENTER_MS);
+    const { edge, rail, sideTop } = METRICS, side = this.host.tabLayout() === 'side';
+    const over = mouse.type !== 'mouseLeave' && (this.fullscreen ? (side ? mouse.x : mouse.y) < edge : side && mouse.x < rail && mouse.y >= sideTop);
+    // A press on the rail already does what it was for; the sidebar need not follow it.
+    if (mouse.type === 'mouseDown') this.pressedOnRail = over && !this.fullscreen;
+    else if (!over) this.pressedOnRail = false;
+    if (over && this.fullscreen && mouse.type === 'mouseDown') this.peek.enter();
+    else if (over && !this.chromePressed && !this.pressedOnRail) this.peek.enter(this.fullscreen ? PEEK_ENTER_MS : PEEK_RAIL_MS);
     // Overshooting the window's edge a little still counts as resting on it.
-    else if (mouse.type !== 'mouseLeave' || !this.pointerJustOutside()) this.peek.cancelEnter();
+    else if (over || !this.pointerJustOutside()) this.peek.cancelEnter();
   }
 
   private pointerOverPeek(): boolean {
@@ -1440,7 +1474,7 @@ export class ShellWindow implements TabHost {
 
   private pointerJustOutside(): boolean {
     const { x, y } = this.pointer();
-    return this.host.tabLayout() === 'side' ? x >= -24 && x < METRICS.edge && y >= 0 && y < this.win.getContentBounds().height : false;
+    return this.host.tabLayout() === 'side' ? x >= -24 && x < METRICS.rail && y >= 0 && y < this.win.getContentBounds().height : false;
   }
 
   private pointer(): { x: number; y: number } {
@@ -1450,21 +1484,15 @@ export class ShellWindow implements TabHost {
 
   private peekChanged(): void {
     if (!this.alive) return;
-    if (!this.peek.shown) {
+    if (this.peek.shown) this.raised = true;
+    else {
       this.awaitingAnchor = null;
-      this.keepRaised(140);
       if (this.focus === 'chrome') this.focusPage();
+      // Lowered by chromeAway(), or here if that never comes.
+      this.awaitArrival();
     }
-    this.layout();
+    this.layout({ visibleOnly: true });
     this.broadcast();
-  }
-
-  private get raised(): boolean { return this.peek.shown || Date.now() < this.raisedUntil; }
-
-  private keepRaised(ms: number): void {
-    this.raisedUntil = Date.now() + ms;
-    if (this.lowerTimer) clearTimeout(this.lowerTimer);
-    this.lowerTimer = setTimeout(() => { this.lowerTimer = null; this.raisedUntil = 0; this.layout(); }, ms);
   }
 
   private hideChrome(): void {
@@ -1548,46 +1576,59 @@ export class ShellWindow implements TabHost {
     this.broadcast();
   }
 
-  /** Puts every view in its place. `slide`: the page card travels there. `visibleOnly`: tabs out of sight are left for the next full pass. */
-  layout({ slide = false, visibleOnly = false } = {}): void {
+  /** What the native side was last told: telling it again, even the same, costs a pass over the window and can blink. */
+  private told = new Map<string, string>();
+  private tell(what: string, value: unknown, act: () => void): void {
+    const key = JSON.stringify(value);
+    if (this.told.get(what) === key) return;
+    this.told.set(what, key);
+    act();
+  }
+
+  /** Puts every view in its place. `visibleOnly`: tabs out of sight are left for the next full pass. */
+  layout({ visibleOnly = false } = {}): void {
     if (!this.alive) return;
     if (this.surfaces.state?.name === 'contextMenu') this.surfaces.close();
     const { width, height } = this.win.getContentBounds();
     const all = { x: 0, y: 0, width, height };
     const layout = this.host.tabLayout();
-    this.root.setBounds(all);
+    this.tell('root', all, () => this.root.setBounds(all));
     if (this.setup) {
-      if (mac) this.win.setWindowButtonPosition(setupTrafficLights());
+      if (mac) this.tell('buttons', 'setup', () => this.win.setWindowButtonPosition(setupTrafficLights()));
       else if (this.caption !== SETUP_CAPTION) { this.caption = SETUP_CAPTION; this.win.setTitleBarOverlay({ height: SETUP_CAPTION }); }
       this.welcome.setBounds(all);
       return;
     }
     const chromeMode = this.chromeMode;
-    const caption = captionHeight(layout, this.chromeHidden);
-    if (mac) this.win.setWindowButtonPosition(trafficLights(layout, this.chromeHidden));
+    const caption = captionHeight(layout);
+    if (mac) this.tell('buttons', [layout, this.fullscreen], () => this.win.setWindowButtonPosition(trafficLights(layout)));
     else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
-    this.chrome.setVisible(chromeMode !== 'hidden');
-    // The chrome fills the window beneath the page; raised, it is only as large as it looks, so the page beside it keeps its presses.
-    const raised = this.raised && chromeMode !== 'hidden';
-    if (raised) {
-      this.root.addChildView(this.chrome);
-      this.root.addChildView(this.overlay);
-    } else {
-      this.root.addChildView(this.chrome, 0);
+    this.tell('chrome shown', chromeMode !== 'hidden', () => this.chrome.setVisible(chromeMode !== 'hidden'));
+    // The chrome fills the window beneath the page. Raised, it is only as large as it looks, so the page beside it keeps its presses.
+    const raised = this.raised && chromeMode !== 'hidden', order = this.root.children;
+    if (raised ? order.at(-2) !== this.chrome : order[0] !== this.chrome) {
+      if (raised) { this.root.addChildView(this.chrome); this.root.addChildView(this.overlay); }
+      else this.root.addChildView(this.chrome, 0);
     }
-    this.paintChrome();
-    this.chrome.setBounds(raised ? peekBounds(layout, width, height, this.host.sidebarWidth()) : all);
+    this.tell('chrome colour', [this.material, this.chromeHidden, raised, nativeTheme.shouldUseDarkColors], () => this.paintChrome());
+    const chrome = raised ? peekBounds(layout, width, height, this.host.sidebarWidth()) : all;
+    this.tell('chrome', chrome, () => this.chrome.setBounds(chrome));
     this.surfaces.fullBounds();
-    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, chromeMode);
-    const card = chromeMode === 'shown' || (chromeMode === 'collapsed' && !this.fullscreen);
-    const ms = slide && !backgroundE2e && !systemPreferences.getAnimationSettings().prefersReducedMotion ? SLIDE_MS : 0;
-    this.rim.setVisible(card);
-    this.mover.place(this.rim, { x: page.x - 1, y: page.y - 1, width: page.width + 2, height: page.height + 2 }, ms);
-    const inSight = new Set(this.root.children);
-    for (const v of [...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery]) {
+    const place = (mode: ChromeMode) => pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, mode);
+    const page = chromeMode === 'hidden' ? place('hidden') : between(place('collapsed'), place('shown'), this.room);
+    const card = chromeMode !== 'hidden' && !(this.fullscreen && this.room === 0);
+    this.tell('rim shown', card, () => this.rim.setVisible(card));
+    const rim = { x: page.x - 1, y: page.y - 1, width: page.width + 2, height: page.height + 2 };
+    this.tell('rim', rim, () => this.rim.setBounds(rim));
+    const inSight = new Set(this.root.children), radius = card ? METRICS.radius : 0;
+    for (const v of new Set<WebContentsView>([...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery])) {
       if (visibleOnly && !inSight.has(v)) continue;
-      this.mover.place(v, page, inSight.has(v) ? ms : 0);
-      v.setBorderRadius(card ? METRICS.radius : 0);
+      const last = this.placed.get(v);
+      if (last?.page !== JSON.stringify(page)) v.setBounds(page);
+      if (last?.radius !== radius) v.setBorderRadius(radius);
+      this.placed.set(v, { page: JSON.stringify(page), radius });
     }
   }
+
+  private placed = new WeakMap<WebContentsView, { page: string; radius: number }>();
 }

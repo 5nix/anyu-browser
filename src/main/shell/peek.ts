@@ -1,5 +1,7 @@
 /** Resting on the edge this long shows the hidden chrome; it goes this long after the pointer has left. */
 export const PEEK_ENTER_MS = 120;
+/** On the rail a little longer: most visits there are for one of its icons. */
+export const PEEK_RAIL_MS = 260;
 const PEEK_LEAVE_MS = 300;
 
 /** When the hidden chrome floats over the page, and when it goes again. Knows reasons and time, not views. */
@@ -22,7 +24,6 @@ export class Peek {
   }
 
   enter(delay = 0): void {
-    this.stopLeaving();
     if (this.shown || (delay && this.entering)) return;
     this.cancelEnter();
     if (delay) this.entering = setTimeout(() => { this.entering = null; this.set(true); }, delay);
@@ -36,19 +37,20 @@ export class Peek {
 
   /** Shows the chrome for a while without the pointer. */
   hint(ms: number): void {
-    this.enter();
     this.until = Date.now() + ms;
+    this.enter();
     this.leave();
   }
 
-  /** Safe to call on every pointer move over the page: a departure already under way is not put off. */
+  /** Goes as soon as nothing keeps it. Safe to call on every pointer move: a departure already under way is not put off. */
   leave(): void {
     this.cancelEnter();
     if (!this.shown || this.leaving) return;
     this.leaving = setTimeout(() => {
       this.leaving = null;
-      if (Date.now() < this.until) this.leave();
-      else if (!this.held() && !this.pointerInside()) this.set(false);
+      // Looks again instead of waiting for an event that may never come (a press swallowed by a drag region, a pointer that left through the window's edge).
+      if (Date.now() < this.until || this.held() || this.pointerInside()) this.leave();
+      else this.set(false);
     }, Math.max(PEEK_LEAVE_MS, this.until - Date.now()));
   }
 
@@ -67,5 +69,6 @@ export class Peek {
     this.shown = shown;
     if (!shown) this.until = 0;
     this.changed();
+    if (shown) this.leave();
   }
 }

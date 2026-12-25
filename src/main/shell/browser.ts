@@ -452,7 +452,7 @@ export class Browser extends EventEmitter {
   setTabLayout(layout: TabLayout): void {
     this.tabLayout = layout;
     this.o.saveTabLayout(layout);
-    for (const w of this.windows) w.layout({ slide: true });
+    for (const w of this.windows) w.layout();
     this.broadcast();
   }
 

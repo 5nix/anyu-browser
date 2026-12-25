@@ -12,14 +12,12 @@
   /* Direct manipulation (dragging, scrolling) and frequent actions (menus, switching tabs) take none of these. */
   --dur-1: 100ms; --dur-2: 160ms; --dur-3: 240ms; --dur-exit: 120ms;
   --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-move: cubic-bezier(.32, .72, 0, 1); --ease-exit: cubic-bezier(.4, 0, 1, 1);
-  /* The curve of Electron's own view animation ('ease-out'): for CSS that moves together with a view. */
-  --ease-native: cubic-bezier(.3333, .6667, .6667, 1);
   --spring: linear(0, .147, .414, .656, .829, .933, .987, 1.01, 1.015, 1.013, 1.009, 1.006, 1); --dur-spring: 320ms;
 
   /* Surfaces, from the window's frame up. */
   --frame: #e5e6e8; --sunken: #f4f5f6; --surface: #ffffff; --band: #f8f8f9; --pop: #ffffff;
-  /* What the frame is painted with: tinted system material where the window has one (body[data-material]). */
-  --frame-material: var(--frame);
+  /* A piece of frame that floats over a page: opaque, and as light as the frame's material usually comes out. */
+  --panel: #e8e8ea;
   --frame-raised: #ffffff; --field: #eeeff1; --band-field: #eaebed; --field-focus: #ffffff; --control: #ffffff;
   --text: #1b1c1e; --text-2: #525458; --text-3: #65676b;
   /* States are laid over whatever is beneath, so they hold on a translucent frame too. */
@@ -48,10 +46,10 @@ body.win { --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft Y
 :root[data-accent=berry] { --accent: #b02f68; }
 :root[data-accent=ochre] { --accent: #9c4f0c; }
 :root[data-accent=moss] { --accent: #3b7629; }
-body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 68%, transparent); }
 @media (prefers-color-scheme: dark) {
   :root {
     /* The toolbar band is lighter than the page: the frame's material can lift the tab strip up to the page's own grey. */
+    --panel: #19191b;
     --frame: #121214; --sunken: #1a1b1d; --surface: #222325; --band: #2b2c2f; --pop: #303134;
     --frame-raised: #343538; --field: #1d1e20; --band-field: #1a1b1d; --field-focus: #1a1b1d; --control: rgb(255 255 255 / .06);
     --text: #ebeced; --text-2: #b0b1b4; --text-3: #9c9da0;
@@ -75,9 +73,7 @@ body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 68%, tra
   :root[data-accent=berry] { --accent: #ff8cbb; }
   :root[data-accent=ochre] { --accent: #f0a75f; }
   :root[data-accent=moss] { --accent: #9fd27c; }
-  body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 78%, transparent); }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { body[data-material] { --frame-material: var(--frame); } }
 @media (prefers-contrast: more) {
   :root { --text-2: #3b3d41; --text-3: #4b4d51; --sep: rgb(27 28 30 / .4); --line-strong: rgb(27 28 30 / .6); --line-control: rgb(27 28 30 / .7); --track: rgb(27 28 30 / .7); }
 }

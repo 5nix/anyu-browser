@@ -13,7 +13,7 @@ test('chrome layout: tabs stay above the pinned new-tab row', async (t) => {
   await waitFor(() => shell("document.body.classList.contains('side')"));
   assert.equal(await shell("document.querySelector('#tablist').nextElementSibling.id"), 'new-tab');
   for (let i = 0; i < 39; i++) await shell("cave.run('tab.new')");
-  await waitFor(() => shell("document.querySelector('#tabs').classList.contains('overflowing')"));
+  await waitFor(() => shell("(() => { const l = document.querySelector('#tablist'); return l.scrollHeight > l.clientHeight; })()"));
   await waitFor(() => shell("!document.querySelector('.tab.active').classList.contains('entering')"));
   const result = await shell(`(() => {
     const list = document.querySelector('#tablist'), row = document.querySelector('#new-tab').getBoundingClientRect(),
@@ -57,7 +57,7 @@ test('chrome layout: sidebar width and address dismissal persist across views', 
   await waitFor(() => evaluate(port2, home, `innerWidth === ${width2 - 328}`));
 });
 
-test('Windows side chrome places navigation below the caption band', async (t) => {
+test('Windows side chrome places navigation in the caption band', async (t) => {
   process.env.CAVE_TEST_WINDOWS_CHROME = '1';
   const w = await startWorld({ blank: true, extra: ['--remote-debugging-port=0'] });
   delete process.env.CAVE_TEST_WINDOWS_CHROME;
@@ -67,10 +67,10 @@ test('Windows side chrome places navigation below the caption band', async (t) =
   await shell("cave.setTabLayout('side')");
   await waitFor(() => shell("document.body.classList.contains('side')"));
   const rects = await shell(`(() => { const r = id => { const b = document.querySelector(id).getBoundingClientRect(); return { x: b.x, y: b.y, bottom: b.bottom }; }; return { nav: r('#nav'), sheet: r('#sheet'), band: r('#drag-bar') }; })()`);
-  assert.equal(rects.nav.y, 44);
+  assert.equal(rects.nav.y, 0);
   assert.equal(rects.nav.x, 0);
-  assert.equal(rects.sheet.y, 44);
-  assert.equal(rects.band.bottom, 44);
+  assert.equal(rects.sheet.y, 36);
+  assert.equal(rects.band.bottom, 36);
   // Top layout: the caption band is the 40px tab strip; tabs stand on its bottom edge and the
   // + shares their centre line; the page card starts below the 44px toolbar band.
   await shell("cave.setTabLayout('top')");
@@ -79,7 +79,7 @@ test('Windows side chrome places navigation below the caption band', async (t) =
   const top = await shell(`(() => { const r = s => { const el = document.querySelector(s); if (!el) return null; const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, right: innerWidth - b.right, width: b.width, bottom: b.bottom, cy: b.y + b.height / 2 }; };
     return { band: r('#drag-bar'), tab: r('.tab'), add: r('#new-tab svg'), fav: r('.tab .fav svg, .tab .fav img'), sheet: r('#sheet'), field: r('#address-form'), site: r('#site-icon'), star: r('#bookmark') }; })()`);
   assert.equal(top.band.bottom, 40);
-  assert.deepEqual([top.tab.x, top.tab.y, top.tab.bottom], [8, 8, 40]);
+  assert.deepEqual([top.tab.x, top.tab.y, top.tab.bottom], [40, 8, 40]);
   assert.equal(top.add.cy, top.tab.cy);
   assert.equal(top.fav.cy, top.tab.cy);
   assert.equal(top.sheet.y, 84);

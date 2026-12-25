@@ -572,6 +572,8 @@ async function start(): Promise<void> {
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
     setSidebarWidth: (width, commit) => browser.setSidebarWidth(width, commit),
     peekChrome: (on) => win.peekChrome(on),
+    slidePage: (share) => win.slidePage(share),
+    chromeAway: () => win.chromeAway(),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
     setSearchEngine: (engine) => browser.setSearchEngine(engine),
     setLocale: (locale) => browser.setLocale(locale === 'zh' || locale === 'en' ? locale : 'system'),
@@ -838,7 +840,7 @@ async function start(): Promise<void> {
       if (name === 'testSuggestionBounds' && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
       if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
-      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'peekChrome') && e.sender !== win.chrome.webContents) return;
+      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'peekChrome' || name === 'slidePage' || name === 'chromeAway') && e.sender !== win.chrome.webContents) return;
       if (name === 'openShortcutMenu' && !win.isActiveHome(e.sender)) return;
       if (name === 'toggleSurface' && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if (name === 'setSurfaceBounds' && e.sender !== win.overlay.webContents) return;

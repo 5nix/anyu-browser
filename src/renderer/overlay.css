@@ -137,3 +137,5 @@ body.closed .status-heading.unchecked .dot { background: transparent; box-shadow
 .site-info-confirm p { margin: var(--s-2) 0 var(--s-4); color: var(--text-2); }
 #siteInfo .site-info-actions { padding: var(--s-3) 0; box-shadow: inset 0 1px var(--sep); }
 .site-info-settings { margin-left: auto; }
+/* The address field is higher in the sidebar, which puts its icon and text 2px further in. */
+body.side #suggestions button { padding-inline: 10px; }

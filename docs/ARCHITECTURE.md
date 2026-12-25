@@ -301,7 +301,11 @@ open --换节点、改国家码或用户要求复查--> checking
 
 壳的 chrome、设置和 overlay 是本地页面，各自是沙箱化的 `WebContentsView`；preload 只挂第 12 节的类型化接口。网页标签不能导航到这些文件。每个窗口有一个始终在最上层的透明 overlay：没有浮层时停在窗口外，打开时范围就是卡片本身，只有权限、登录和恢复会话这几种模态浮层覆盖整个窗口。`Surfaces` 记录锚点和原焦点，关闭后恢复焦点。
 
-侧栏或工具栏可以收起（`window.hideChrome`，状态存入偏好，新窗口沿用）。`ChromeMode` 只有 `shown`、`collapsed`、`hidden`，网页尺寸只由它决定。收起后把指针停在窗口边缘，chrome 视图会缩到自身大小并抬到网页上方滑入（`peek.ts` 决定何时出现和离开），网页不改变尺寸。放行后又意外关闸时会自动出现 2.5 秒，不取焦点。所有网页视图的位置只经 `view-mover.ts` 设置：原生动画期间的普通 `setBounds` 会在动画结束时被覆盖，窗口被遮住时动画又不会播放，所以每次动画都以一次普通落位收尾。
+侧栏或工具栏可以收起（`window.hideChrome`，状态存入偏好，新窗口沿用）。侧边布局留下一列图标（标签、新标签页、环境状态），顶部布局留下标签条；全屏时全部隐藏，只留边缘 8px。`ChromeMode` 只有 `shown`、`collapsed`、`hidden`。
+
+收起和展开由 chrome 页逐帧驱动：它用弹簧算出 0 到 1 的展开程度，自己按它绘制，并用 `slidePage()` 把网页让出的空间告诉主进程，主进程用 `between()` 得到这一帧的网页位置。页面被遮住或锁屏时没有帧，`awaitArrival()` 会直接落到终点。指针停在图标列（全屏时为边缘）上，chrome 视图缩到自身大小并抬到网页上方展开，网页不改变尺寸；`peek.ts` 决定何时出现，出现后每 300ms 检查一次能否离开，不依赖可能丢失的鼠标事件。放行后又意外关闸时会自动出现 2.5 秒，不取焦点。
+
+`layout()` 只把变化的值告诉原生视图。重复调用 `addChildView` 或 `setWindowButtonPosition` 会闪烁，收起状态下进入全屏时还会让整页不显示。
 
 macOS 的窗口边框使用系统材质：窗口构造时带 `vibrancy`，`window.ts` 用原生 `View` 画边框底色和网页卡片描边，chrome 页面在这些位置透明。用户要求降低透明度或增强对比度时改为实色；Windows 和 Linux 始终是实色。界面规则见 [DESIGN.md](DESIGN.md)。
 
@@ -362,7 +366,6 @@ src/main/permissions.ts        网站权限
 src/main/platform.ts            原生标题栏与平台判断
 src/main/shell/browser.ts      多窗口、共享状态和命令分发
 src/main/shell/window.ts       单窗口、视图、焦点和 TabHost
-src/main/shell/view-mover.ts   网页视图的位置与原生动画
 src/main/shell/peek.ts         收起的侧栏何时浮出和离开
 src/main/shell/tab.ts          标签及状态
 src/main/shell/navigation.ts   闸门前的导航与待放行请求

@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FRAME, METRICS, MIN_SIDEBAR, captionHeight, pageBounds, peekBounds, sidebarWidth, trafficLights } from '../../src/shared/layout.ts';
+import { FRAME, METRICS, MIN_SIDEBAR, between, captionHeight, pageBounds, peekBounds, sidebarWidth, trafficLights } from '../../src/shared/layout.ts';
 import { Peek } from '../../src/main/shell/peek.ts';
+import { Spring } from '../../src/renderer/spring.ts';
 import { CALLS, EVENTS } from '../../src/shared/ipc.ts';
 import { COMMANDS, accelerators, isCommand } from '../../src/shared/commands.ts';
 
@@ -20,30 +21,46 @@ test('the page fills what the chrome leaves free and clamps at tiny sizes', () =
   assert.deepEqual(pageBounds('side', 100, 4, true), { x: side, y: gap, width: 0, height: 0 }, 'never negative');
 });
 
-test('hiding the chrome leaves the page a title band, or in fullscreen only an edge', () => {
-  const { gap, bar, strip, toolbar, edge } = METRICS;
+test('hiding the chrome leaves the icons or the tab strip, and in fullscreen only an edge', () => {
+  const { gap, rail, sideTop, strip, toolbar, edge } = METRICS;
   const side = 300;
   for (const mac of [true, false]) {
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), { x: side, y: gap, width: 1280 - side - gap, height: 860 - 2 * gap });
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), { x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap });
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'collapsed'), { x: 0, y: edge, width: 1280, height: 860 - edge });
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'collapsed'), { x: edge, y: 0, width: 1280 - edge, height: 860 });
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, false, 'collapsed'), { x: rail, y: sideTop, width: 1280 - rail - gap, height: 860 - sideTop - gap });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: strip + 4, width: 1280 - 2 * gap, height: 860 - strip - 4 - gap });
     for (const layout of ['top', 'side'] as const) {
-      assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: bar, width: 1280 - 2 * gap, height: 860 - bar - gap });
-      assert.deepEqual(pageBounds(layout, 0, 4, mac, side, false, 'collapsed'), { x: gap, y: bar, width: 0, height: 0 });
+      const tiny = pageBounds(layout, 0, 4, mac, side, false, 'collapsed');
+      assert.deepEqual([tiny.width, tiny.height], [0, 0], 'never negative');
       assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, 'hidden'), { x: 0, y: 0, width: 1280, height: 860 });
-      assert.equal(captionHeight(layout, true), bar);
     }
   }
-  assert.equal(captionHeight('top'), strip);
-  assert.equal(captionHeight('side'), METRICS.caption);
+  // On Windows the navigation row lies in the caption band, so the page's top does not move for the sidebar.
+  assert.equal(METRICS.caption, sideTop);
+  assert.deepEqual([captionHeight('top'), captionHeight('side')], [strip, METRICS.caption]);
+  assert.deepEqual(peekBounds('side', 1280, 860, 300), { x: 0, y: 0, width: 300, height: 860 });
+  assert.deepEqual(peekBounds('top', 1280, 860, 300), { x: 0, y: 0, width: 1280, height: strip + toolbar });
 });
 
-test('the peeking chrome stands where it does when shown, and the window buttons stay put beside the sidebar', () => {
-  assert.deepEqual(peekBounds('side', 1280, 860, 300), { x: 0, y: 0, width: 300, height: 860 });
-  assert.deepEqual(peekBounds('top', 1280, 860, 300), { x: 0, y: 0, width: 1280, height: METRICS.strip + METRICS.toolbar });
-  assert.deepEqual(trafficLights('side', true), trafficLights('side'));
-  assert.deepEqual(trafficLights('top', true), trafficLights('side'));
+test('the page card moves with its far edges still, and a spring neither overshoots nor stops short', () => {
+  const from = pageBounds('side', 1280, 860, true, 256, false, 'collapsed'), to = pageBounds('side', 1280, 860, true, 256);
+  assert.deepEqual([between(from, to, 0), between(from, to, 1)], [from, to]);
+  for (let share = 0; share <= 1; share += .013) {
+    const r = between(from, to, share);
+    assert.deepEqual([r.x + r.width, r.y + r.height], [1272, 852]);
+  }
+  const spring = new Spring(1);
+  spring.target = 0;
+  let frames = 0;
+  for (let last = 1; spring.moving; frames++, last = spring.value) { spring.step(1 / 120); assert.ok(spring.value >= 0 && spring.value <= last); }
+  assert.ok(frames > 24 && frames < 72, `${frames} frames`);
+  // Turned round on the way it goes on a little before it comes back: no break in speed.
+  spring.target = 1; for (let i = 0; i < 12; i++) spring.step(1 / 120);
+  const turned = spring.value;
+  spring.target = 0; spring.step(1 / 120);
+  assert.ok(spring.value > turned);
 });
 
 test('the hidden chrome comes after a pause, stays while in use and leaves once', async () => {
@@ -98,6 +115,7 @@ test('stylesheets take type, weight, shape and time from the tokens', () => {
       ...css.matchAll(/(?:padding|margin|gap):[^;}]*(?<![\d.\w-])(?:5|7|9|11|13|15|18|22|28|36|56)px/g),
     ].map((m) => m[0]);
     assert.deepEqual(bad, [], file);
+    assert.equal(css.split('{').length, css.split('}').length, `${file}: braces`);
   }
 });
 

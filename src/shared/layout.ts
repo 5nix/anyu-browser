@@ -1,14 +1,12 @@
 // The window's geometry and frame colours, in one place. The main process places the page view
 // with pageBounds() and the window buttons with trafficLights(); the chrome page turns METRICS
-// into CSS variables (--strip, --bar, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
+// into CSS variables (--strip, --rail, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
 // and draws around the same hole, so the two cannot drift apart.
 import type { Rect, TabLayout } from './ipc.ts';
 
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
-  /** Title band above the page card while the chrome is hidden, in either tab layout. */
-  bar: 36,
   /** Setup: the band across the top of the welcome page; dragging the window, window buttons inside it. */
   setupBand: 52,
   /** Tab height (top layout); tabs sit on the strip's bottom edge and join the toolbar below. */
@@ -17,17 +15,21 @@ export const METRICS = {
   toolbar: 44,
   /** Round toolbar button (top layout). */
   button: 32,
-  /** Windows/Linux caption-button band above the page card (side layout). */
-  caption: 44,
-  /** Navigation row height (side layout). The same as `bar`, so the window buttons do not move when the sidebar goes. */
+  /** Windows/Linux caption-button band above the page card (side layout); the navigation row lies in it. */
+  caption: 36,
+  /** Navigation row height (side layout): the window buttons, the sidebar button and the navigation buttons. It is there whether the sidebar is or not. */
   sideTop: 36,
+  /** Height of a tab and of the address field in the sidebar. */
+  row: 36,
+  /** What stays of the sidebar when it is hidden: one column of icons, exactly where they are in the sidebar. */
+  rail: 48,
   /** Sidebar width (side layout). */
   side: 256,
   /** Gap around the page card. */
   gap: 8,
   /** Corner radius of the page card. */
   radius: 10,
-  /** The strip along the edge that shows the hidden chrome: beside the page card, or left free of the page in fullscreen. */
+  /** Fullscreen with the chrome hidden: the strip along the edge that brings it back. */
   edge: 8,
   /** macOS window buttons: 14px circles at a 23px pitch (measured on macOS 27). */
   light: 14,
@@ -38,16 +40,16 @@ export const METRICS = {
 export const LIGHTS_WIDTH = METRICS.light + 2 * METRICS.lightPitch;
 
 /** Height of the Windows/Linux caption-button band in this layout. */
-export const captionHeight = (layout: TabLayout, collapsed = false): number => collapsed ? METRICS.bar : layout === 'top' ? METRICS.strip : METRICS.caption;
+export const captionHeight = (layout: TabLayout): number => layout === 'top' ? METRICS.strip : METRICS.caption;
 
 /**
  * Top-left of the macOS close button. Top layout: the red light's centre is the back button's
- * centre (x) and the tab's centre (y). Side layout, and either layout while the chrome is hidden:
- * centred in the navigation row, which is as high as the title band.
+ * centre (x) and the tab's centre (y). Side layout: centred in the navigation row. The chrome being
+ * shown or hidden makes no difference, so the buttons never move for that.
  */
-export function trafficLights(layout: TabLayout, collapsed = false): { x: number; y: number } {
+export function trafficLights(layout: TabLayout): { x: number; y: number } {
   const { gap, button, strip, tab, light, sideTop } = METRICS;
-  return layout === 'top' && !collapsed
+  return layout === 'top'
     ? { x: gap + button / 2 - light / 2, y: strip - tab / 2 - light / 2 }
     : { x: 14, y: (sideTop - light) / 2 };
 }
@@ -71,9 +73,6 @@ export const FRAME = {
   dark: { frame: '#121214', symbol: '#ebeced', surface: '#222325', tint: '#c7121214', rim: '#12ffffff' },
 } as const;
 
-/** How long the page card takes to move when the chrome is hidden, shown or switched; CSS that moves with it uses --dur-3 and --ease-native. */
-export const SLIDE_MS = 240;
-
 /** Whether the page leaves room for the chrome. Peeking is not a mode: the chrome then floats, and the page cannot change size. */
 export type ChromeMode = 'shown' | 'collapsed' | 'hidden';
 
@@ -81,17 +80,24 @@ export type ChromeMode = 'shown' | 'collapsed' | 'hidden';
 export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: ChromeMode = 'shown'): Rect {
   if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
   if (chromeMode === 'collapsed') {
-    const { edge, gap, bar } = METRICS;
+    const { edge, gap, rail, sideTop, strip } = METRICS, side = layout === 'side';
     const box = fullscreen
-      ? layout === 'side' ? { left: edge, top: 0, right: 0, bottom: 0 } : { left: 0, top: edge, right: 0, bottom: 0 }
-      : { left: gap, top: bar, right: gap, bottom: gap };
-    return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.right), height: Math.max(0, height - box.top - box.bottom) };
+      ? { left: side ? edge : 0, top: side ? 0 : edge, inset: 0 }
+      : { left: side ? rail : gap, top: side ? sideTop : strip + gap / 2, inset: gap };
+    return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
   }
   const { strip, toolbar, gap, caption } = METRICS;
   // Side layout: the page is a rounded card beside the sidebar; on Windows/Linux it starts
   // below the caption-button band.
   const box = layout === 'side' ? { left: sidebarWidth(sidebar), top: mac || fullscreen ? gap : caption, inset: gap } : { left: gap, top: strip + toolbar, inset: gap };
   return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
+}
+
+/** The page part of the way between two places. Both of its edges are rounded, so its size never flickers by a pixel. */
+export function between(from: Rect, to: Rect, share: number): Rect {
+  const at = (a: number, b: number) => Math.round(a + (b - a) * share);
+  const x = at(from.x, to.x), y = at(from.y, to.y);
+  return { x, y, width: at(from.x + from.width, to.x + to.width) - x, height: at(from.y + from.height, to.y + to.height) - y };
 }
 
 /** The hidden chrome while it peeks: where it stands when shown, over the page. */

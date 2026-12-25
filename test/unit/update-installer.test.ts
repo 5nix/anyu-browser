@@ -414,3 +414,21 @@ for (const { name, stagedAppExists, relaunchFails, succeeds } of [
     assert.equal(readFileSync(openLog, 'utf8'), `${targetApp}\n`.repeat(relaunchFails ? 2 : 1));
   });
 }
+
+test('the Windows script reopens the old version when the installer fails', { skip: process.platform !== 'win32' }, async t => {
+  const root = tempDir(t);
+  const txDir = join(root, 'tx');
+  mkdirSync(txDir);
+  const [script, installer, app, lock, opened] = [join(txDir, 'apply-update.ps1'), join(txDir, 'setup.cmd'), join(root, 'Anyu.cmd'), join(root, 'lock'), join(root, 'opened')];
+  writeFileSync(script, buildWindowsInstallScript());
+  writeFileSync(installer, '@exit 3\r\n');
+  writeFileSync(app, `@echo %*> "${opened}"\r\n`);
+  writeFileSync(lock, '');
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+    '-TargetPid', '999999', '-InstallerPath', installer, '-ExecPath', app, '-ProfileId', 'prof_1', '-TxDir', txDir, '-LockPath', lock], { encoding: 'utf8' });
+  assert.equal(run.status, 3, run.stderr);
+  for (let i = 0; i < 250 && !(existsSync(opened) && readFileSync(opened, 'utf8').trim()); i++) await new Promise(r => setTimeout(r, 20));
+  assert.match(readFileSync(opened, 'utf8'), /--profile-id.prof_1/);
+  assert.equal(existsSync(txDir), false);
+  assert.equal(existsSync(lock), false);
+});

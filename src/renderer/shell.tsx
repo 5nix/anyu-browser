@@ -6,7 +6,7 @@ import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
 import { COLLAPSE_SIDEBAR, LIGHTS_WIDTH, METRICS, SLIDE_MS, sidebarWidth } from '../shared/layout.ts';
 import { canBookmarkTab } from '../shared/url.ts';
 import { chromeLabel } from '../shared/commands.ts';
-import { cave } from './bridge.ts';
+import { cave, platformClass } from './bridge.ts';
 import { STATUS_TITLE, status } from './gate.ts';
 import { Icon } from './ui/index.tsx';
 import { addressDisplay } from '../shared/address-display.ts';
@@ -347,7 +347,7 @@ function Tabs({ state }: { state: ShellState }) {
           update((n) => n + 1);
         }} />)}
     </div>
-    <button id="new-tab" class="icon-btn" title={t('newTabTooltip')} onClick={() => cave.run('tab.new')}><Icon name="plus" /><span class="label">{t('newTab')}</span></button>
+    <button id="new-tab" class="icon-btn" title={t('newTabTooltip', { shortcut: platformClass === 'mac' ? '⌘T' : 'Ctrl+T' })} onClick={() => cave.run('tab.new')}><Icon name="plus" /><span class="label">{t('newTab')}</span></button>
   </div>;
 }
 function Tab({ tab, active, lastPinned, leaving, dragging, settling, canScroll, remove }: { tab: TabState; active: boolean; lastPinned: boolean; leaving: boolean; dragging: boolean; settling: boolean; canScroll: () => boolean; remove: () => void }) {

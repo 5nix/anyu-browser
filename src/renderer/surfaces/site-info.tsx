@@ -4,7 +4,8 @@ import { formatDate, t } from '../../shared/i18n/index.ts';
 import { uaModeLabel, UA_MODES, type UaPreference } from '../../shared/ua.ts';
 import { cave } from '../bridge.ts';
 import { addressSecurity } from '../address-display.ts';
-import { Actions, Icon, Surface } from '../ui/index.tsx';
+import { Icon, Surface } from '../ui/index.tsx';
+import { Actions } from '../ui/page.tsx';
 
 const labels: Record<Permission, Parameters<typeof t>[0]> = { 'media-camera': 'set.permissions.camera', 'media-microphone': 'set.permissions.microphone', geolocation: 'set.permissions.location', notifications: 'set.permissions.notifications', 'clipboard-read': 'set.permissions.clipboard' };
 export function SiteInfo({ state, open }: { state: ShellState; open: boolean }) {

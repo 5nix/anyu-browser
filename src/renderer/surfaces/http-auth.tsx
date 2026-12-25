@@ -2,7 +2,8 @@ import { useLayoutEffect, useRef } from 'preact/hooks';
 import { t } from '../../shared/i18n/index.ts';
 import type { ShellState } from '../../shared/ipc.ts';
 import { cave } from '../bridge.ts';
-import { Actions, Icon, Surface } from '../ui/index.tsx';
+import { Icon, Surface } from '../ui/index.tsx';
+import { Actions } from '../ui/page.tsx';
 
 export function HttpAuthPrompt({ state, open }: { state: ShellState; open: boolean }) {
   const username = useRef<HTMLInputElement>(null);

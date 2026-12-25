@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Rect, ShellState, SurfaceName } from '../../shared/ipc.ts';
 import { setLocale } from '../../shared/i18n/index.ts';
-import { cave, platformClass } from '../bridge.ts';
+import { cave } from '../bridge.ts';
 import { PATHS } from '../icons.ts';
 export { List } from './list.tsx';
 import { place } from './place.ts';
@@ -25,11 +25,6 @@ export function Mark({ size, className }: { size?: number; className?: string })
 let surfaceViewport = { width: 0, height: 0 };
 let surfaceGeneration = 0;
 export function setSurfaceViewport(viewport?: { width: number; height: number }, generation = 0): void { if (viewport) surfaceViewport = viewport; surfaceGeneration = generation; }
-
-/** A card's answers in the platform's order, which is also the order Tab takes: the main one last on macOS, first on Windows. */
-export function Actions({ primary, children, class: className = 'actions' }: { primary: ComponentChildren; children: ComponentChildren; class?: string }) {
-  return <div class={className}>{platformClass === 'win' && primary}{children}{platformClass === 'mac' && primary}</div>;
-}
 
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
 /** Tab goes round inside the card instead of leaving through its last control. Between controls the browser moves it. */

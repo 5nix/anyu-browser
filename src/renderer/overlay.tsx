@@ -15,7 +15,8 @@ import { Suggestions } from './surfaces/suggestions.tsx';
 import { HttpAuthPrompt } from './surfaces/http-auth.tsx';
 import { PermissionPrompt } from './surfaces/permission.tsx';
 import { ContextMenu } from './surfaces/context-menu.tsx';
-import { Actions, Icon, Surface, useCave, setSurfaceViewport } from './ui/index.tsx';
+import { Icon, Surface, useCave, setSurfaceViewport } from './ui/index.tsx';
+import { Actions } from './ui/page.tsx';
 import { Avatar } from './avatar.tsx';
 
 function Status({ state, open }: { state: ShellState; open: boolean }) {

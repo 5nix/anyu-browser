@@ -20,8 +20,6 @@ body { user-select: none; }
 
 /* Shared by the cards: one title, one row of answers, one text button whose label sits on the card's column. */
 .surface .card-title { margin: 0; font-size: var(--fs-title); font-weight: var(--fw-title); line-height: var(--lh); }
-.surface .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-3); }
-.win .surface .actions { justify-content: flex-start; }
 .surface .card-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
 .text-btn { height: var(--h-md); margin: 0 calc(-1 * var(--s-3)); padding: 0 var(--s-3); color: var(--text-2); white-space: nowrap; }
 .text-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }

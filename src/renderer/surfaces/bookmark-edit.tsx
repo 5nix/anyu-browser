@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { ShellState } from '../../shared/ipc.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { cave } from '../bridge.ts';
-import { Actions, Surface } from '../ui/index.tsx';
+import { Surface } from '../ui/index.tsx';
+import { Actions } from '../ui/page.tsx';
 
 export function BookmarkEdit({ state, open }: { state: ShellState; open: boolean }) {
   const initial = state.bookmarkMatches;

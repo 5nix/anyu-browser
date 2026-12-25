@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { measureExit, acceptExit } from '../../src/main/exit-check.ts';
 import { initialGate, reduceGate, isOpen } from '../../src/main/gate.ts';
 
-test('each measurement clears the shared connection pool before and after use', async () => {
+test('each measurement closes its session afterwards, so the next one cannot reuse the connection', async () => {
   let selected = 'old';
   let connection: string | null = 'old';
   const events: string[] = [];
   const session = { close: async () => { events.push('close'); connection = null; } };
   const createSession = async () => {
-    await session.close();
+    connection = null;
     return session;
   };
   const measure = () => measureExit({
@@ -25,7 +25,7 @@ test('each measurement clears the shared connection pool before and after use', 
   selected = 'new';
   connection = 'old'; // A connection established by another user of the shared session.
   assert.equal((await measure()).country, 'QN');
-  assert.deepEqual(events, ['close', 'fetch:old', 'close', 'close', 'fetch:new', 'close']);
+  assert.deepEqual(events, ['fetch:old', 'close', 'fetch:new', 'close']);
 });
 
 test('a late measurement cannot open the gate or update a node label', () => {

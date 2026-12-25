@@ -13,7 +13,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p .",
     "start": "npm run build && electron .",
-    "test": "npm run typecheck && node --test test/unit/*.test.ts",
+    "test": "npm run typecheck && node --test --test-isolation=none test/unit/*.test.ts",
     "dist": "npm run build && electron-builder --publish never"
   },
   "devDependencies": {

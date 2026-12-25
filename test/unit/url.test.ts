@@ -57,9 +57,9 @@ test('shortcut URLs normalize URL input without searching', () => {
   for (const [input, expected] of [
     ['example.net', 'https://example.net/'], ['example.net/path', 'https://example.net/path'],
     ['localhost:3000', 'http://localhost:3000/'], ['192.168.1.1', 'http://192.168.1.1/'],
-    ['[::1]:3000', 'http://[::1]:3000/'], ['https://example.com', 'https://example.com/'],
+    ['[::1]:3000', 'http://[::1]:3000/'], [' https://example.com ', 'https://example.com/'],
   ]) assert.equal(shortcutUrl(input), expected);
-  for (const input of ['', 'not a url', 'javascript:alert(1)', '999.999.999.999', 'https://']) assert.equal(shortcutUrl(input), null);
+  for (const input of ['', 'not a url', 'javascript:alert(1)', 'file:///tmp/home.html', 'data:text/html,x', '999.999.999.999', 'https://']) assert.equal(shortcutUrl(input), null);
 });
 
 test('bookmark eligibility only includes live http and https web tabs', () => {

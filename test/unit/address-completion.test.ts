@@ -7,5 +7,5 @@ test('completion uses only URL prefixes of bookmarks and history', () => {
   strictEqual(completion('https://ex', items), 'https://example.com/path');
   strictEqual(completion('path', items), null);
   strictEqual(completion('e', items), null);
-  strictEqual(completion('ex', [{ ...items[1], url: 'https://u:p@example.com/' }]), null);
+  strictEqual(completion('https://u', [{ ...items[1], url: 'https://u:p@example.com/' }]), null);
 });

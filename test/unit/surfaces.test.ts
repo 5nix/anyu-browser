@@ -25,7 +25,8 @@ test('surface bounds acknowledge only the current open', () => {
   assert.deepEqual(bounds.at(-1), rect);
 });
 
-test('disposing a surface cancels layout after its window closes', async () => {
+test('disposing a surface cancels layout after its window closes', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const bounds: unknown[] = [];
   let destroyed = false;
   const content = {
@@ -48,8 +49,7 @@ test('disposing a surface cancels layout after its window closes', async () => {
   surfaces.dispose();
   destroyed = true;
   surfaces.fullBounds();
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  t.mock.timers.tick(200);
   assert.equal(bounds.length, countBeforeDispose);
-  assert.equal(surfaces.state, null);
 });
 

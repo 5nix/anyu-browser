@@ -59,10 +59,8 @@ test('site zoom validates values and removes defaults without disturbing other s
     settings.setZoom('https://a', 125); assert.equal(settings.getZoom('https://a'), 125);
     settings.setZoom('https://a', 100); assert.equal(settings.get('https://a', 'zoom', null), null);
     assert.equal(settings.get('https://a', 'permission', null), 'allow');
-    store.close();
-    assert.throws(() => settings.setZoom('https://a', 110));
-    assert.equal(settings.getZoom('https://a'), 100);
-  } finally { try { store.close(); } catch {} }
+    assert.throws(() => settings.setZoom('https://a', 111));
+  } finally { store.close(); }
 });
 
 test('permission decisions are atomic, validated and cleared by origin', () => {

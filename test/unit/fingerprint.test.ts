@@ -76,14 +76,14 @@ test('applyFingerprint configures windows and workers before resuming and suppor
   };
   const id = buildIdentity(profile, '156.0.8078.96', linux);
   const handle = applyFingerprint({ debugger: dbg } as unknown as Electron.WebContents, emulationCommands(profile, id));
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setImmediate(r));
   dbg.emit('message', {}, 'Target.attachedToTarget', { sessionId: 's-iframe', targetInfo: { type: 'iframe' } });
   dbg.emit('message', {}, 'Target.attachedToTarget', { sessionId: 's-worker', targetInfo: { type: 'worker' } });
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setImmediate(r));
 
   const chromeId = buildIdentity(profile, '156.0.8078.96', linux, 'chrome');
   handle.update(emulationCommands(profile, chromeId));
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setImmediate(r));
 
   const forSession = (sid?: string) => calls.filter((c) => c.sessionId === sid).map((c) => c.method);
   assert.ok(forSession(undefined).includes('Page.addScriptToEvaluateOnNewDocument'));

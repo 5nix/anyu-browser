@@ -22,7 +22,7 @@ export function BookmarkEdit({ state, open }: { state: ShellState; open: boolean
     try { for (const item of initial) await cave.bookmarkRemove(item.id); await cave.closeSurface(); }
     catch { setError(true); setBusy(false); }
   };
-  return <Surface name="bookmarkEdit" anchor={state.surface!.anchor} open={open} prefer="bottom-right">
+  return <Surface name="bookmarkEdit" anchor={state.surface!.anchor} open={open}>
     <form onSubmit={e => { e.preventDefault(); void save(); }}>
       <label>{t('bookmark_title')}<input id="bookmark-title" autoFocus maxLength={1024} value={title} onInput={e => setTitle(e.currentTarget.value)} /></label>
       {initial.length > 1 && <p>{t('bookmark_count', { count: initial.length })}</p>}

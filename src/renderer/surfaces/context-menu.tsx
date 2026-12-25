@@ -12,9 +12,7 @@ export function ContextMenu({ state, open }: { state: ShellState; open: boolean 
   const name = state.surface.name;
   const label = t(name === 'menu' ? 'menu' : menu.items.some(i => !('separator' in i) && i.id === 'tab.close') ? 'tabMenu' : 'pageMenu');
   const showIcons = menu.items.every(item => 'separator' in item || !!icons[item.id]);
-  const compact = !state.fullscreen && state.chromeHidden && !state.chromeRevealed;
-  const prefer = name === 'contextMenu' ? 'bottom-right' : !compact && state.tabLayout === 'side' ? 'top' : 'bottom';
-  return <Surface open={open} name={name} anchor={state.surface.anchor} prefer={prefer} label={label}>
+  return <Surface open={open} name={name} anchor={state.surface.anchor} label={label}>
     <Menu ariaLabel={label} items={menu.items.map(item => 'separator' in item ? item : { label: item.label, icon: showIcons ? icons[item.id] : undefined, disabled: !item.enabled, shortcut: item.shortcut, action: () => { void cave.contextAction(menu.token, item.id); } })} onClose={() => { void cave.closeSurface(); }} />
   </Surface>;
 }

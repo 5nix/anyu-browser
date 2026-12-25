@@ -440,5 +440,4 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   </div>;
 }
 
-document.body.classList.add(cave.platform === 'darwin' ? 'mac' : 'winos');
 render(<Welcome />, document.body);

@@ -1,27 +1,34 @@
 /* Design tokens and base controls shared by every Cave UI page. */
+/* The values and the rules for using them are explained in docs/DESIGN.md. */
 :root {
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --fs-cap: 11px; --fs-sm: 12px; --fs-body: 13px; --fs-title: 14px; --fs-page: 22px;
-  --fw-label: 500; --fw-title: 600; --fw-page: 650; --lh: 1.45;
-  --r-sm: 4px; --r-ctl: 8px; --r-tab: 10px; --r-card: 10px; --r-pop: 14px; --r-dlg: 14px; --r-pill: 999px;
-  --h-field: 34px;
-  --sp-8: 8px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px; --sp-24: 24px; --sp-32: 32px; --sp-40: 40px;
-  --dur-fast: 120ms; --dur: 160ms; --dur-tab: 180ms; --dur-page: 180ms;
-  --ease-out: cubic-bezier(.2, 0, 0, 1); --ease-in-out: cubic-bezier(.4, 0, .2, 1);
+  --fs-cap: 11px; --fs-sm: 12px; --fs-body: 13px; --fs-title: 14px; --fs-head: 16px; --fs-page: 22px; --fs-display: 30px;
+  --fw-label: 500; --fw-title: 600; --lh: 20px;
+  --s-1: 2px; --s-2: 4px; --s-3: 8px; --s-4: 12px; --s-5: 16px; --s-6: 24px; --s-7: 32px; --s-8: 48px;
+  --h-sm: 24px; --h-md: 28px; --h-lg: 32px;
+  --r-sm: 4px; --r-ctl: 8px; --r-card: 10px; --r-pop: 12px; --r-pill: 999px;
 
-  --tab-frame-hover: var(--frame-hover); --frame: #e5e6e8; --frame-hover: #dadbdd; --frame-press: #cfd0d3; --frame-raised: #ffffff;
-  --field: #eeeff1; --field-focus: #ffffff; --surface: #ffffff; --sunken: #f4f5f6;
-  /* Top layout: the toolbar band the active tab joins, and the address field on it. */
-  --band: #f4f5f6; --band-field: #e6e7e9;
-  --pop: #f3f4f5; --pop-hover: rgb(27 28 30 / .065);
-  --text: #1b1c1e; --text-2: #5a5b5f; --text-3: #77797d;
-  --sep: rgb(27 28 30 / .11); --line-strong: rgb(27 28 30 / .2); --line-control: rgb(27 28 30 / .5);
-  --hover: rgb(27 28 30 / .045); --press: rgb(27 28 30 / .085);
+  /* Direct manipulation (dragging, scrolling) and frequent actions (menus, switching tabs) take none of these. */
+  --dur-1: 100ms; --dur-2: 160ms; --dur-3: 240ms; --dur-exit: 120ms;
+  --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-move: cubic-bezier(.32, .72, 0, 1); --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  /* The curve of Electron's own view animation ('ease-out'): for CSS that moves together with a view. */
+  --ease-native: cubic-bezier(.3333, .6667, .6667, 1);
+  --spring: linear(0, .147, .414, .656, .829, .933, .987, 1.01, 1.015, 1.013, 1.009, 1.006, 1); --dur-spring: 320ms;
+
+  /* Surfaces, from the window's frame up. */
+  --frame: #e5e6e8; --sunken: #f4f5f6; --surface: #ffffff; --band: #f8f8f9; --pop: #ffffff;
+  /* What the frame is painted with: tinted system material where the window has one (body[data-material]). */
+  --frame-material: var(--frame);
+  --frame-raised: #ffffff; --field: #eeeff1; --band-field: #eaebed; --field-focus: #ffffff; --control: #ffffff;
+  --text: #1b1c1e; --text-2: #525458; --text-3: #65676b;
+  /* States are laid over whatever is beneath, so they hold on a translucent frame too. */
+  --hover: rgb(27 28 30 / .055); --selected: rgb(27 28 30 / .075); --press: rgb(27 28 30 / .10);
+  --sep: rgb(27 28 30 / .11); --line-strong: rgb(27 28 30 / .2); --line-control: rgb(27 28 30 / .5); --track: rgb(27 28 30 / .5);
   --accent: #0b7479; --accent-fill: var(--accent); --on-accent: #fff;
   --accent-fill-hover: color-mix(in oklab, var(--accent-fill) 90%, #000);
   --accent-fill-press: color-mix(in oklab, var(--accent-fill) 80%, #000);
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent); --accent-nav: color-mix(in srgb, var(--accent) 8%, transparent);
   --ok: #17773f; --warn: #94590a; --danger: #c2352b; --danger-fill: #c2352b; --idle: #7e8084;
   --focus-ring: 1.5px solid var(--accent); --focus-offset: -1.5px;
   --shadow-sheet: 0 0 0 1px rgb(27 28 30 / .07), 0 1px 2px rgb(27 28 30 / .06), 0 10px 28px -10px rgb(27 28 30 / .18);
@@ -32,25 +39,26 @@
   font: var(--fs-body)/var(--lh) var(--font);
   -webkit-font-smoothing: antialiased;
 }
+body.win { --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", sans-serif; font-family: var(--font); }
 :root[data-accent=blue] { --accent: #1d5fd0; }
 :root[data-accent=indigo] { --accent: #4a46cf; }
 :root[data-accent=violet] { --accent: #7b3fc2; }
 :root[data-accent=berry] { --accent: #b02f68; }
 :root[data-accent=ochre] { --accent: #9c4f0c; }
 :root[data-accent=moss] { --accent: #3b7629; }
+body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 68%, transparent); }
 @media (prefers-color-scheme: dark) {
   :root {
-    --tab-frame-hover: #171718; --frame: #121213; --frame-hover: #1e1e20; --frame-press: #262628; --frame-raised: #2c2c2e;
-    --field: #1e1e20; --field-focus: #2c2c2e; --surface: #232325; --sunken: #1b1b1d;
-    --band: #1c1c1e; --band-field: #121213;
-    --pop: #1e1e20; --pop-hover: #2c2c2e;
-    --text: #ececed; --text-2: #a6a7aa; --text-3: #76777a;
-    --sep: rgb(255 255 255 / .09); --line-strong: rgb(255 255 255 / .16); --line-control: rgb(255 255 255 / .38);
-    --hover: rgb(255 255 255 / .05); --press: rgb(255 255 255 / .09);
-    --accent: #4fc4c1; --accent-fill: oklch(from var(--accent) .52 calc(c * .9) h);
-    --accent-fill-hover: color-mix(in oklab, var(--accent-fill) 94%, #fff);
-    --accent-fill-press: color-mix(in oklab, var(--accent-fill) 85%, #000);
-    --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent);
+    /* The toolbar band is lighter than the page: the frame's material can lift the tab strip up to the page's own grey. */
+    --frame: #121214; --sunken: #1a1b1d; --surface: #222325; --band: #2b2c2f; --pop: #303134;
+    --frame-raised: #343538; --field: #1d1e20; --band-field: #1a1b1d; --field-focus: #1a1b1d; --control: rgb(255 255 255 / .06);
+    --text: #ebeced; --text-2: #b0b1b4; --text-3: #9c9da0;
+    --hover: rgb(255 255 255 / .065); --selected: rgb(255 255 255 / .09); --press: rgb(255 255 255 / .11);
+    --sep: rgb(255 255 255 / .09); --line-strong: rgb(255 255 255 / .16); --line-control: rgb(255 255 255 / .4); --track: rgb(255 255 255 / .4);
+    --accent: #4fc4c1; --accent-fill: oklch(from var(--accent) .55 calc(c * .9) h);
+    --accent-fill-hover: oklch(from var(--accent) .53 calc(c * .9) h);
+    --accent-fill-press: oklch(from var(--accent) .48 calc(c * .9) h);
+    --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent); --accent-nav: color-mix(in srgb, var(--accent) 12%, transparent);
     --ok: #52c985; --warn: #e0a030; --danger: #ff6a5e; --danger-fill: #c4382e; --idle: #8b8c8f;
     --shadow-sheet: 0 0 0 1px rgb(255 255 255 / .06), 0 16px 40px -16px rgb(0 0 0 / .9);
     --shadow-raised: inset 0 1px 0 rgb(255 255 255 / .05);
@@ -64,47 +72,58 @@
   :root[data-accent=berry] { --accent: #ff8cbb; }
   :root[data-accent=ochre] { --accent: #f0a75f; }
   :root[data-accent=moss] { --accent: #9fd27c; }
+  body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 78%, transparent); }
 }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { body[data-material] { --frame-material: var(--frame); } }
+@media (prefers-contrast: more) {
+  :root { --text-2: #3b3d41; --text-3: #4b4d51; --sep: rgb(27 28 30 / .4); --line-strong: rgb(27 28 30 / .6); --line-control: rgb(27 28 30 / .7); --track: rgb(27 28 30 / .7); }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root { --text-2: #cfd1d4; --text-3: #bcbec1; --sep: rgb(255 255 255 / .4); --line-strong: rgb(255 255 255 / .6); --line-control: rgb(255 255 255 / .7); --track: rgb(255 255 255 / .7); }
+}
+/* Less motion, not less information: nothing travels or grows, but changes still fade. */
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-fast: 0ms; --dur: 0ms; --dur-tab: 0ms; --dur-page: 0ms; }
+  :root { --dur-2: 100ms; --dur-3: 0ms; --dur-exit: 100ms; --dur-spring: 0ms; }
 }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; color: var(--text); }
-svg.icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+small { font-size: var(--fs-sm); }
+b, strong, h1, h2, h3 { font-weight: var(--fw-title); }
+/* Set --i (14, 16 or 20) to size an icon: its stroke stays 1.25px at every size. */
+svg.icon { --i: 16; width: calc(var(--i) * 1px); height: calc(var(--i) * 1px); flex: none; fill: none; stroke: currentColor; stroke-width: calc(1.25 * 24 / var(--i)); stroke-linecap: round; stroke-linejoin: round; }
 
-button { font: inherit; color: inherit; background: none; border: 0; border-radius: var(--r-ctl); padding: 0; cursor: default; transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+button { font: inherit; color: inherit; background: none; border: 0; border-radius: var(--r-ctl); padding: 0; cursor: default; transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out); }
 button:disabled { opacity: .45; }
 button:focus-visible, a:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.icon-btn { width: 30px; height: 30px; display: inline-grid; place-items: center; color: var(--text-2); }
-.icon-btn svg.icon { width: 17px; height: 17px; }
+.icon-btn { width: var(--h-lg); height: var(--h-lg); display: inline-grid; place-items: center; color: var(--text-2); }
 .icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .icon-btn:active:not(:disabled) { background: var(--press); }
-.btn { height: 28px; padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-weight: var(--fw-label); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-ctl); }
-.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--surface) 94%, var(--text)); }
-.btn:active:not(:disabled) { background: color-mix(in srgb, var(--surface) 88%, var(--text)); }
+.btn { height: var(--h-md); padding: 0 var(--s-4); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; font-weight: var(--fw-label); background: var(--control); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-ctl); }
+.btn:hover:not(:disabled) { background: linear-gradient(var(--hover) 0 0), var(--control); }
+.btn:active:not(:disabled) { background: linear-gradient(var(--press) 0 0), var(--control); }
 .btn.primary { background: var(--accent-fill); color: var(--on-accent); box-shadow: none; }
 .btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .btn.primary:active:not(:disabled) { background: var(--accent-fill-press); }
 .btn.danger { color: var(--danger); }
-.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 8%, var(--surface)); }
-.btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+.btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.btn.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .btn.primary.danger { background: var(--danger-fill); color: #fff; }
 .btn.primary.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 90%, #000); }
 .btn.primary.danger:active:not(:disabled) { background: color-mix(in srgb, var(--danger-fill) 80%, #000); }
 .btn.link { padding: 0 4px; background: transparent; box-shadow: none; color: var(--accent); }
 .btn.link:hover:not(:disabled) { background: var(--hover); }
 .btn.link:active:not(:disabled) { background: var(--press); }
-input, select, textarea { font: inherit; color: inherit; background: var(--surface); border: 0; box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-ctl); border-radius: var(--r-ctl); padding: 0 10px; height: 28px; accent-color: var(--accent-fill); transition: box-shadow var(--dur-fast) var(--ease-out); }
+input, select, textarea { font: inherit; color: inherit; background: var(--control); border: 0; box-shadow: inset 0 0 0 1px var(--line-control), var(--shadow-ctl); border-radius: var(--r-ctl); padding: 0 10px; height: 28px; accent-color: var(--accent-fill); transition: box-shadow var(--dur-1) var(--ease-out); }
 input::placeholder, textarea::placeholder { color: var(--text-3); }
-input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--line-control), var(--shadow-ctl); }
+input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--text-2), var(--shadow-ctl); }
 input:disabled, select:disabled, textarea:disabled { opacity: .45; }
 textarea { height: auto; padding: 8px 10px; font: var(--fs-sm)/1.5 var(--mono); }
 /* Drawn with gradients: the pages' CSP allows no images. */
-select { appearance: none; min-width: 148px; padding: 0 36px 0 12px; background: linear-gradient(45deg, transparent calc(50% - .75px), var(--text-2) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)) right 17px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent calc(50% - .75px), var(--text-2) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)) right 12px center / 5px 5px no-repeat, var(--surface); }
+select { appearance: none; min-width: 148px; padding: 0 var(--s-7) 0 var(--s-4); background: linear-gradient(45deg, transparent calc(50% - .75px), var(--text-2) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)) right 17px center / 5px 5px no-repeat, linear-gradient(-45deg, transparent calc(50% - .75px), var(--text-2) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)) right 12px center / 5px 5px no-repeat, var(--control); }
 input:focus, textarea:focus, select:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-input[type=checkbox], input[type=radio] { appearance: none; position: relative; width: 16px; height: 16px; padding: 0; flex: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-control), var(--shadow-ctl); }
+input[type=checkbox], input[type=radio] { appearance: none; position: relative; width: 16px; height: 16px; padding: 0; flex: none; background: var(--control); box-shadow: inset 0 0 0 1px var(--line-control), var(--shadow-ctl); }
 input[type=checkbox] { border-radius: var(--r-sm); }
 input[type=radio] { border-radius: 50%; }
 input[type=checkbox]:hover:not(:disabled), input[type=radio]:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--text-2), var(--shadow-ctl); }
@@ -116,9 +135,9 @@ input[type=checkbox]:focus, input[type=radio]:focus { outline: none; }
 input[type=checkbox]:focus-visible, input[type=radio]:focus-visible, .btn.primary:focus-visible { outline: var(--focus-ring); outline-offset: 1px; }
 
 /* Switch-styled checkbox. */
-input.switch { width: 34px; height: 20px; border-radius: var(--r-pill); background: var(--line-strong); box-shadow: none; margin: 0; transition: background var(--dur) var(--ease-out); }
+input.switch { width: 34px; height: 20px; border-radius: var(--r-pill); background: var(--track); box-shadow: none; margin: 0; transition: background var(--dur-2) var(--ease-out); }
 input.switch:hover:not(:disabled) { box-shadow: none; }
-input.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transform: none; transition: transform var(--dur) var(--ease-out); }
+input.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transform: none; transition: transform var(--dur-2) var(--ease-out); }
 input.switch:checked { background: var(--accent-fill); }
 input.switch:checked::after { transform: translateX(14px); }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
@@ -126,32 +145,40 @@ input.switch:checked::after { transform: translateX(14px); }
 /* Gate status dot: open / checking / closed / paused. */
 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: var(--idle); }
 .open .dot, .dot.open { background: var(--ok); }
-.checking .dot, .dot.checking { background: var(--warn); animation: breathe 1.4s var(--ease-in-out) infinite; }
+.checking .dot, .dot.checking { background: var(--warn); animation: breathe 1.4s var(--ease-move) infinite; }
 .closed .dot, .dot.closed { background: var(--danger); }
 .paused .dot, .dot.paused { background: var(--idle); }
 @keyframes breathe { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .checking .dot, .dot.checking { animation: none; } }
 
-/* A loading icon, on every page. */
+/* A loading icon, on every page. It turns under reduced motion too, like the system's own: standing still it says nothing. */
 .spin { animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 
 /* Environment avatar: initials on the environment's swatch, tinted into a neutral fill. */
 :root { --avatar: #d9dadd; --avatar-tint: 18%; }
-.avatar { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--swatch) var(--avatar-tint), var(--avatar)); color: var(--ink); font-size: 11.5px; font-weight: 600; line-height: 1; }
+.avatar { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--swatch) var(--avatar-tint), var(--avatar)); color: var(--ink); font-size: var(--fs-cap); font-weight: var(--fw-title); line-height: 1; }
 .avatar.latin { font-size: 10px; letter-spacing: .01em; }
-.avatar.big { width: 34px; height: 34px; font-size: 15px; }
-.avatar.big.latin { font-size: 13px; }
+.avatar.big { width: 34px; height: 34px; font-size: var(--fs-head); }
+.avatar.big.latin { font-size: var(--fs-title); }
 /* The accent colours; the settings page draws its swatches with them too. */
-:is(.avatar, .swatch, .swatch-dot).teal { --swatch: #0b7479; --ink: #0b7479; } :is(.avatar, .swatch, .swatch-dot).blue { --swatch: #1d5fd0; --ink: #1d5fd0; } :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: #4a46cf; --ink: #4a46cf; } :is(.avatar, .swatch, .swatch-dot).violet { --swatch: #7b3fc2; --ink: #7b3fc2; } :is(.avatar, .swatch, .swatch-dot).berry { --swatch: #b02f68; --ink: #b02f68; } :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: #9c4f0c; --ink: #9c4f0c; } :is(.avatar, .swatch, .swatch-dot).moss { --swatch: #3b7629; --ink: #3b7629; }
+:is(.avatar, .swatch, .swatch-dot).teal { --swatch: #0b7479; --ink: oklch(from #0b7479 .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).blue { --swatch: #1d5fd0; --ink: oklch(from #1d5fd0 .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: #4a46cf; --ink: oklch(from #4a46cf .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).violet { --swatch: #7b3fc2; --ink: oklch(from #7b3fc2 .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).berry { --swatch: #b02f68; --ink: oklch(from #b02f68 .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: #9c4f0c; --ink: oklch(from #9c4f0c .41 calc(c * .9) h); } :is(.avatar, .swatch, .swatch-dot).moss { --swatch: #3b7629; --ink: oklch(from #3b7629 .41 calc(c * .9) h); }
 @media (prefers-color-scheme: dark) {
   :root { --avatar: #3a3a3d; --avatar-tint: 30%; }
-  :is(.avatar, .swatch, .swatch-dot).teal { --swatch: oklch(from #4fc4c1 .52 calc(c * .9) h); --ink: #4fc4c1; }
-  :is(.avatar, .swatch, .swatch-dot).blue { --swatch: oklch(from #7eaaff .52 calc(c * .9) h); --ink: #7eaaff; }
-  :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: oklch(from #a19dff .52 calc(c * .9) h); --ink: #a19dff; }
-  :is(.avatar, .swatch, .swatch-dot).violet { --swatch: oklch(from #c49dff .52 calc(c * .9) h); --ink: #c49dff; }
-  :is(.avatar, .swatch, .swatch-dot).berry { --swatch: oklch(from #ff8cbb .52 calc(c * .9) h); --ink: #ff8cbb; }
-  :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: oklch(from #f0a75f .52 calc(c * .9) h); --ink: #f0a75f; }
-  :is(.avatar, .swatch, .swatch-dot).moss { --swatch: oklch(from #9fd27c .52 calc(c * .9) h); --ink: #9fd27c; }
+  :is(.avatar, .swatch, .swatch-dot).teal { --swatch: oklch(from #4fc4c1 .55 calc(c * .9) h); --ink: oklch(from #4fc4c1 .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).blue { --swatch: oklch(from #7eaaff .55 calc(c * .9) h); --ink: oklch(from #7eaaff .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: oklch(from #a19dff .55 calc(c * .9) h); --ink: oklch(from #a19dff .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).violet { --swatch: oklch(from #c49dff .55 calc(c * .9) h); --ink: oklch(from #c49dff .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).berry { --swatch: oklch(from #ff8cbb .55 calc(c * .9) h); --ink: oklch(from #ff8cbb .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: oklch(from #f0a75f .55 calc(c * .9) h); --ink: oklch(from #f0a75f .80 calc(c * .8) h); }
+  :is(.avatar, .swatch, .swatch-dot).moss { --swatch: oklch(from #9fd27c .55 calc(c * .9) h); --ink: oklch(from #9fd27c .80 calc(c * .8) h); }
+}
+
+/* Windows contrast themes drop shadows and backgrounds, which is where borders and states are drawn otherwise. */
+@media (forced-colors: active) {
+  .btn, input, select, textarea, .surface, dialog { border: 1px solid ButtonBorder; }
+  input:is([type=checkbox], [type=radio]) { appearance: auto; forced-color-adjust: auto; }
+  input:is([type=checkbox], [type=radio])::after { content: none !important; }
+  .tab.active, #nav a.current, .nodes li.selected label, :is(.theme-picker, .seg) input:checked + span, [role=option][aria-selected=true], .ui-menu [data-active] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  .swatch span, .swatch-dot, .dot { forced-color-adjust: none; }
 }

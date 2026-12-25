@@ -14,7 +14,6 @@ import { completion } from './address-completion.ts';
 import { useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
 
-document.body.classList.add(cave.platform === 'darwin' ? 'mac' : 'win');
 for (const [name, px] of Object.entries({ strip: METRICS.strip, 'compact-bar': METRICS.compactBar, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
   document.documentElement.style.setProperty(`--${name}`, `${px}px`);
 

@@ -14,7 +14,7 @@ export const METRICS = {
   /** Tab height (top layout); tabs sit on the strip's bottom edge and join the toolbar below. */
   tab: 32,
   /** Toolbar height (top layout). */
-  toolbar: 45,
+  toolbar: 44,
   /** Round toolbar button (top layout). */
   button: 32,
   /** Windows/Linux caption-button band above the page card (side layout). */
@@ -63,8 +63,11 @@ export function sidebarWidth(value: unknown): number {
 /** Window background and caption-button colour per theme; style.css repeats them as --frame and --text. */
 export const FRAME = {
   light: { frame: '#e5e6e8', symbol: '#1b1c1e', surface: '#ffffff' },
-  dark: { frame: '#121213', symbol: '#ececed', surface: '#232325' },
+  dark: { frame: '#121214', symbol: '#ebeced', surface: '#222325' },
 } as const;
+
+/** How long the page card takes to move when the chrome is hidden, shown or switched; CSS that moves with it uses --dur-3 and --ease-native. */
+export const SLIDE_MS = 240;
 
 export type ChromeMode = 'shown' | 'compact' | 'edge' | 'hidden';
 

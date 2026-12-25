@@ -26,7 +26,7 @@ body.chrome-edge { background: var(--frame); position: relative; }
 body.chrome-edge > * { visibility: hidden; }
 body.chrome-edge.top { box-shadow: inset 0 -1px 0 var(--sep); }
 body.chrome-edge.side { box-shadow: inset -1px 0 0 var(--sep); }
-body.chrome-edge::after { content: ''; position: fixed; inset: 0; margin: auto; border-radius: var(--r-pill); background: color-mix(in srgb, var(--text-2) 45%, transparent); pointer-events: none; transition: background var(--dur-fast) var(--ease-out); }
+body.chrome-edge::after { content: ''; position: fixed; inset: 0; margin: auto; border-radius: var(--r-pill); background: color-mix(in srgb, var(--text-2) 45%, transparent); pointer-events: none; transition: background var(--dur-1) var(--ease-out); }
 body.chrome-edge.top::after { width: 38px; height: 3px; }
 body.chrome-edge.side::after { width: 3px; height: 38px; }
 body.chrome-edge:hover::after { background: color-mix(in srgb, var(--text) 72%, transparent); }
@@ -58,7 +58,7 @@ body.top #nav, body.top #find, body.top #tools, body.top #address-form { margin-
 body.top #nav { padding: 0 8px 0 var(--gap); gap: 2px; }
 body.top #tools { padding: 0 var(--gap) 0 8px; gap: 2px; }
 /* The toolbar band: a pill address field and round buttons, all centred in the band. */
-body.top #address-form { --field-r: calc(var(--h-field) / 2); align-self: center; background: var(--band-field); box-shadow: inset 0 0 0 1px var(--sep); }
+body.top #address-form { --field-r: calc(var(--h-lg) / 2); align-self: center; background: var(--band-field); box-shadow: inset 0 0 0 1px var(--sep); }
 body.top :is(#nav, #find, #tools) .icon-btn { width: var(--button); height: var(--button); border-radius: 50%; }
 body.top .icon-btn svg.icon { width: 16px; height: 16px; }
 body.top :is(#nav, #find, #tools) .icon-btn:hover:not(:disabled) { background: var(--press); }
@@ -67,7 +67,7 @@ body.top #tablist { display: flex; gap: 2px; min-width: 0; flex: 0 1 auto; align
 body.top #tablist.more-above { mask-image: linear-gradient(to right, transparent, black 16px); }
 body.top #tablist.more-below { mask-image: linear-gradient(to right, black calc(100% - 16px), transparent); }
 body.top #tablist.more-above.more-below { mask-image: linear-gradient(to right, transparent, black 16px, black calc(100% - 16px), transparent); }
-body.top .tab { flex: 0 1 auto; width: 220px; max-width: 240px; min-width: 40px; height: var(--tab); padding: 0 4px 0 8px; gap: 9px; overflow: visible; container-type: inline-size; isolation: isolate; border-radius: var(--r-tab) var(--r-tab) 0 0; }
+body.top .tab { flex: 0 1 auto; width: 220px; max-width: 240px; min-width: 40px; height: var(--tab); padding: 0 4px 0 8px; gap: 9px; overflow: visible; container-type: inline-size; isolation: isolate; border-radius: var(--r-card) var(--r-card) 0 0; }
 body.top .tab.active:not(.pinned) { min-width: 72px; }
 @container (max-width: 67px) {
   body.top .tab .title, body.top .tab:not(.active) .close, body.top .tab:not(.active) .audio { display: none; }
@@ -78,9 +78,9 @@ body.top .tab:hover, body.top .tab:active { background: none; }
 body.top .tab + .tab::before { content: ''; position: absolute; left: -2px; top: calc(50% - 8px); height: 16px; width: 1px; background: var(--sep); pointer-events: none; }
 body.top #tablist:is(.reordering, .settling) .tab + .tab:not(.active)::before,
 body.top .tab:not(.active):hover::before, body.top .tab.active + .tab::before, body.top .tab:hover + .tab:not(.active)::before { display: none; }
-body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 2px 0; z-index: -1; border-radius: calc(var(--r-tab) - 2px); pointer-events: none; }
-body.top .tab:not(.active):hover::after { background: var(--tab-frame-hover); }
-body.top .tab:not(.active):active::after { background: var(--frame-press); }
+body.top .tab:not(.active)::after { content: ''; position: absolute; inset: 2px 0; z-index: -1; border-radius: calc(var(--r-card) - 2px); pointer-events: none; }
+body.top .tab:not(.active):hover::after { background: var(--hover); }
+body.top .tab:not(.active):active::after { background: var(--press); }
 /* The active tab is cut from the toolbar band: same colour, square bottom, concave feet. The feet
    stand outside the tab's box and take no pointer events, so the tab's hit area is its own box. */
 body.top .tab.active { background: var(--band); box-shadow: none; z-index: 1; }
@@ -91,8 +91,8 @@ body.top #tablist.reordering .tab.dragging { box-shadow: none; }
 /* Pulled into the list's foot padding: 4px from the last tab. */
 body.top #new-tab { width: 28px; height: 28px; border-radius: 50%; margin-left: calc(4px - var(--foot)); flex: none; }
 body.top #new-tab .label { display: none; }
-body.top .tab.entering { animation: tab-in-x var(--dur-tab) var(--ease-out); }
-body.top .tab.leaving { animation: tab-out-x var(--dur-tab) var(--ease-out) forwards; pointer-events: none; }
+body.top .tab.entering { animation: tab-in-x var(--dur-2) var(--ease-out); }
+body.top .tab.leaving { animation: tab-out-x var(--dur-2) var(--ease-out) forwards; pointer-events: none; }
 @keyframes tab-in-x { from { width: 0; min-width: 0; opacity: 0; } }
 @keyframes tab-out-x { to { width: 0; min-width: 0; padding: 0; opacity: 0; } }
 
@@ -110,7 +110,7 @@ body.side #nav, body.side #tools { display: flex; align-items: center; gap: 2px;
 body.side #nav { justify-content: flex-end; padding-right: 8px; }
 body.side #tools { border-top: 1px solid var(--sep); margin: 0 12px; }
 body.side #status { order: -1; margin-right: auto; }
-body.side #address-form { --field-r: calc(var(--h-field) / 2); margin: 0 8px 10px; background: var(--field); box-shadow: inset 0 0 0 1px var(--sep); }
+body.side #address-form { --field-r: calc(var(--h-lg) / 2); margin: 0 8px 10px; background: var(--field); box-shadow: inset 0 0 0 1px var(--sep); }
 body.side #find { margin: 0 8px 10px; }
 body.side #find-input { flex: 1; }
 body.side #tabs { flex-direction: column; align-items: stretch; gap: 2px; margin: 0 4px; padding: 4px; overflow: visible; }
@@ -119,36 +119,36 @@ body.side #tablist.more-below { mask-image: linear-gradient(to bottom, black cal
 body.side #tablist.more-above { mask-image: linear-gradient(to bottom, transparent, black 24px); }
 body.side #tablist.more-above.more-below { mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent); }
 body.side .tab { flex: none; height: 34px; padding: 0 5px 0 12px; }
-body.side #new-tab { position: relative; flex: none; width: auto; height: 34px; justify-content: flex-start; gap: 10px; padding: 0 5px 0 12px; display: flex; align-items: center; border-radius: var(--r-tab); }
+body.side #new-tab { position: relative; flex: none; width: auto; height: 34px; justify-content: flex-start; gap: 10px; padding: 0 5px 0 12px; display: flex; align-items: center; border-radius: var(--r-card); }
 body.side #tabs.overflowing #new-tab { margin-top: 7px; }
 body.side #tabs.overflowing #new-tab::before { content: ''; position: absolute; top: -5px; left: 4px; right: 4px; height: 1px; background: var(--sep); }
-body.side .tab.entering { animation: tab-in-y var(--dur-tab) var(--ease-out); }
-body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) forwards; pointer-events: none; }
+body.side .tab.entering { animation: tab-in-y var(--dur-2) var(--ease-out); }
+body.side .tab.leaving { animation: tab-out-y var(--dur-2) var(--ease-out) forwards; pointer-events: none; }
 @keyframes tab-in-y { from { height: 0; opacity: 0; } }
 @keyframes tab-out-y { to { height: 0; opacity: 0; } }
 
 /* ---- shared parts ---- */
 #tablist { position: relative; }
 #tablist:is(.reordering, .settling) { overflow-anchor: none; }
-#tablist.reordering .tab { transition: transform var(--dur-fast) var(--ease-out); }
-#tablist.settling .tab { transition: transform var(--dur-tab) var(--ease-out); }
+#tablist.reordering .tab { transition: transform var(--dur-1) var(--ease-out); }
+#tablist.settling .tab { transition: transform var(--dur-2) var(--ease-out); }
 #tablist .tab:is(.dragging, .settling) { z-index: 3; }
 #tablist.reordering .tab.dragging { transition: none; box-shadow: var(--shadow-raised); }
 .tab { touch-action: none; }
 
-.icon-btn:hover:not(:disabled) { background: var(--frame-hover); }
+.icon-btn:hover:not(:disabled) { background: var(--hover); }
 :is(#nav, #find, #tools) .icon-btn { border-radius: 50%; }
-.icon-btn:active:not(:disabled), .icon-btn.on { background: var(--frame-press); }
+.icon-btn:active:not(:disabled), .icon-btn.on { background: var(--press); }
 #nav { grid-area: nav; }
 #address-form { grid-area: address; }
 #find { grid-area: find; }
 #tools { grid-area: tools; }
 #tabs { grid-area: tabs; display: flex; min-width: 0; min-height: 0; }
 
-.tab { position: relative; display: flex; align-items: center; gap: 10px; overflow: hidden; border-radius: var(--r-tab); color: var(--text-2); white-space: nowrap; }
+.tab { position: relative; display: flex; align-items: center; gap: 10px; overflow: hidden; border-radius: var(--r-card); color: var(--text-2); white-space: nowrap; }
 .tab:focus-visible, #new-tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.tab:hover { background: var(--frame-hover); color: var(--text); }
-.tab:active { background: var(--frame-press); }
+.tab:hover { background: var(--hover); color: var(--text); }
+.tab:active { background: var(--press); }
 .tab.active { background: var(--frame-raised); color: var(--text); font-weight: 500; box-shadow: var(--shadow-raised); }
 .tab .fav { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
 .tab .fav .spin { color: var(--accent); }
@@ -156,7 +156,7 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
 .tab .close { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; opacity: 0; flex: none; }
 .tab .close svg { width: 14px; height: 14px; }
 .tab.active .close, .tab:hover .close { opacity: 1; }
-.tab .close:hover { background: var(--frame-press); }
+.tab .close:hover { background: var(--press); }
 #new-tab { color: var(--text-2); }
 
 /* The address field, both layouts. The site-info button and the star are one matched pair: one
@@ -164,9 +164,9 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
    both the same inset, equal to the vertical one, so their corners are concentric with the
    field's. The URL text (the input and the view laid over it share one grid cell) starts and ends
    --text-gap inside the cell between them; the zoom chip takes its own column before the star. */
-#address-form { --end: 28px; --inset: calc((var(--h-field) - var(--end)) / 2); --text-gap: 7px; --field-r: var(--r-tab);
+#address-form { --end: 28px; --inset: calc((var(--h-lg) - var(--end)) / 2); --text-gap: 7px; --field-r: var(--r-card);
   position: relative; flex: 1; display: grid; grid-template-columns: var(--end) minmax(0, 1fr) auto auto var(--end); align-items: center;
-  height: var(--h-field); min-width: 0; padding: 0 var(--inset); border-radius: var(--field-r); }
+  height: var(--h-lg); min-width: 0; padding: 0 var(--inset); border-radius: var(--field-r); }
 #address-form:not(:has(#bookmark)) { grid-template-columns: var(--end) minmax(0, 1fr) auto auto auto; }
 #site-icon, #bookmark { display: grid; place-items: center; width: var(--end); height: var(--end); border-radius: calc(var(--field-r) - var(--inset)); color: var(--text-2); }
 #site-icon svg.icon, #bookmark svg.icon { width: 16px; height: 16px; }
@@ -203,8 +203,8 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
 /* One control for the environment and the gate: the avatar, with the gate's state on its corner badge. --ring is the
    opaque colour behind the button, so the badge's ring cuts the avatar in every button state. */
 #status { --ring: var(--frame); }
-#status:hover { --ring: var(--frame-hover); }
-#status:active, #status.on { --ring: var(--frame-press); }
+#status:hover { --ring: var(--hover); }
+#status:active, #status.on { --ring: var(--press); }
 body.top #status { --ring: var(--band); }
 body.top #status:hover { --ring: color-mix(in srgb, var(--text) 8.5%, var(--band)); }
 body.top #status:active, body.top #status.on { --ring: color-mix(in srgb, var(--text) 15%, var(--band)); }
@@ -237,7 +237,7 @@ body.win.side #sheet { top: var(--caption); }
 body.top #sheet { left: var(--gap); top: calc(var(--strip) + var(--toolbar)); }
 
 #side-resize { position: fixed; left: calc(var(--side) - 3px); top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; -webkit-app-region: no-drag; touch-action: none; }
-#side-resize:hover { background: var(--frame-hover); }
+#side-resize:hover { background: var(--hover); }
 
 .tab .fav img, #site-icon img { width: 16px; height: 16px; object-fit: contain; }
 

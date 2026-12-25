@@ -5,7 +5,7 @@ nav button { color: inherit; padding: 4px; }
 nav button:hover { color: var(--text); background: var(--hover); }
 nav .crumb > span, nav > span { color: var(--text); overflow-wrap: anywhere; }
 .toolbar { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
-main > form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 16px; margin-bottom: 16px; background: var(--sunken); border-radius: var(--r-tab); }
+main > form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 16px; margin-bottom: 16px; background: var(--sunken); border-radius: var(--r-card); }
 main > form label { display: grid; flex: 1 1 200px; min-width: 0; gap: 8px; color: var(--text-2); }
 main > form input { width: 100%; background: var(--surface); color: var(--text); }
 .row { flex-wrap: wrap; gap: 8px; }

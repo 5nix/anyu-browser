@@ -3,7 +3,7 @@ import { t } from '../shared/i18n/index.ts';
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AddressQueryResult, ShellState, SurfaceName } from '../shared/ipc.ts';
-import { cave } from './bridge.ts';
+import { cave, platformClass } from './bridge.ts';
 import { status } from './gate.ts';
 import { gateReason } from '../shared/gate-conditions.ts';
 import { clockTime, useMinute } from './clock.ts';
@@ -31,7 +31,7 @@ function Status({ state, open }: { state: ShellState; open: boolean }) {
   const cardRows = rows.map(row => row.id === 'node' && st !== 'open' ? { ...row, condition: 'unknown' as const } : row.id === 'exit' && st === 'checking' ? { ...row, condition: 'running' as const } : row.id === 'exit' && failed && !state.gate.egress ? { ...row, value: t('statusCard.failed'), condition: 'failed' as const } : row);
   const toggle = () => { setBusy(true); void (st === 'paused' ? cave.resume() : cave.pause()).finally(() => setBusy(false)); };
   const others = state.profiles.filter(p => !p.current);
-  return <Surface name="status" anchor={state.surface!.anchor} open={open} prefer={state.tabLayout === 'side' ? 'top' : 'bottom'}>
+  return <Surface name="status" anchor={state.surface!.anchor} open={open}>
     <div class={`status-heading ${phase}`}>
       <Avatar name={state.currentProfile.name} accent={state.currentProfile.accent} big />
       <div class="label"><b id="title" title={state.currentProfile.name}>{state.currentProfile.name}</b>
@@ -79,7 +79,7 @@ function App() {
     return () => { document.removeEventListener('click', pointer); document.removeEventListener('keydown', key); };
   }, []);
   if (!state) return null;
-  document.body.className = status(state.gate);
+  document.body.className = `${platformClass} ${status(state.gate)}`;
   const viewport = (state.surface ?? last.current?.surface)?.viewport;
   setSurfaceViewport(viewport, (state.surface ?? last.current?.surface)?.generation);
   if (viewport) { document.documentElement.style.setProperty('--window-width', `${viewport.width}px`); document.documentElement.style.setProperty('--window-height', `${viewport.height}px`); }

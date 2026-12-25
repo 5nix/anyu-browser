@@ -26,7 +26,7 @@ let surfaceViewport = { width: 0, height: 0 };
 let surfaceGeneration = 0;
 export function setSurfaceViewport(viewport?: { width: number; height: number }, generation = 0): void { if (viewport) surfaceViewport = viewport; surfaceGeneration = generation; }
 
-export function Surface({ name, anchor, prefer = 'bottom', open, placement = 'anchor', label, session, measureKey, children }: { name: SurfaceName; anchor: Rect; prefer?: 'bottom' | 'bottom-right' | 'top'; open: boolean; placement?: 'anchor' | 'center'; label?: string; session?: string; measureKey?: number; children: ComponentChildren }) {
+export function Surface({ name, anchor, open, placement = 'anchor', label, session, measureKey, children }: { name: SurfaceName; anchor: Rect; open: boolean; placement?: 'anchor' | 'center'; label?: string; session?: string; measureKey?: number; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(placement === 'center');
   useLayoutEffect(() => {
@@ -38,10 +38,9 @@ export function Surface({ name, anchor, prefer = 'bottom', open, placement = 'an
       if (placement === 'center') { el.style.left = `${Math.max(8, (innerWidth - el.offsetWidth) / 2)}px`; el.style.top = `${Math.max(40, (innerHeight - el.offsetHeight) / 2)}px`; return; }
       if (name === 'suggestions') { el.style.width = `${anchor.width}px`; el.style.left = '0px'; el.style.top = '0px'; if (session && measureKey !== undefined) apply(session, measureKey, { x: anchor.x, y: anchor.y + anchor.height + 4, width: anchor.width, height: el.offsetHeight }); return; }
       const viewport = surfaceViewport;
-      el.style.maxHeight = prefer === 'top' ? `${Math.max(0, anchor.y - 44)}px` : '';
       // Fractional, not offsetWidth's rounding: a view rounded down would clip the card's edge.
       const { width, height } = el.getBoundingClientRect();
-      const p = place(anchor, { width, height }, viewport, prefer);
+      const p = place(anchor, { width, height }, viewport);
       const x = Math.min(Math.max(p.x, 0), Math.max(0, viewport.width - width));
       const y = p.y;
       // The overlay view is exactly the card: nothing outside the card can take a press.
@@ -52,6 +51,6 @@ export function Surface({ name, anchor, prefer = 'bottom', open, placement = 'an
     const observer = new ResizeObserver(update); observer.observe(el);
     addEventListener('resize', update);
     return () => { live = false; observer.disconnect(); removeEventListener('resize', update); };
-  }, [anchor, prefer, session, measureKey, placement, open]);
+  }, [anchor, session, measureKey, placement, open]);
   return <div ref={ref} id={name} class={`surface ${placement === 'center' ? 'modal' : 'card'}${open && ready ? ' in' : ''}`} data-surface={name} role={label ? undefined : "dialog"} aria-modal={placement === 'center' ? true : undefined} aria-label={label} aria-labelledby={label ? undefined : "title"}>{children}</div>;
 }

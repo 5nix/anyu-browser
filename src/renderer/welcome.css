@@ -7,14 +7,14 @@ button, label, select, h1, summary { cursor: default; user-select: none; }
 
 .setup { height: 100vh; display: flex; flex-direction: column; container: win / size; }
 body.mac .setup { --inset-l: 76px; --inset-r: 0px; }
-body.winos .setup { --inset-l: 0px; --inset-r: 138px; }
+body.win .setup { --inset-l: 0px; --inset-r: 138px; }
 
 /* The band: drags the window and leaves room for the window buttons; only its button takes a press, at exactly its own box. */
 .setup-bar { position: relative; height: 52px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 calc(12px + var(--inset-r)) 0 calc(16px + var(--inset-l)); -webkit-app-region: drag; }
 .setup-bar button { -webkit-app-region: no-drag; }
 .setup-bar .grow { flex: 1; min-width: 0; }
 .setup-bar .later { color: var(--text-2); font-weight: 400; }
-body.winos .setup-bar .later { margin-right: 4px; }
+body.win .setup-bar .later { margin-right: 4px; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: var(--fw-title); }
 .mark { color: var(--text); display: block; flex: none; }
 
@@ -33,7 +33,7 @@ body.winos .setup-bar .later { margin-right: 4px; }
 
 /* Welcome: one centred composition. */
 .welcome { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 0 32px 40px; }
-.welcome .name { margin: 22px 0 0; font-size: 30px; font-weight: var(--fw-page); letter-spacing: .01em; outline: none; }
+.welcome .name { margin: 22px 0 0; font-size: 30px; font-weight: var(--fw-title); letter-spacing: .01em; outline: none; }
 .welcome .line { margin-top: 12px; font-size: 15px; color: var(--text-2); }
 .welcome .ctl { margin-top: 36px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
 @container win (max-height: 600px) { .welcome .name { margin-top: 14px; } .welcome .ctl { margin-top: 24px; } .welcome svg.mark { width: 44px; height: 44px; } }
@@ -42,7 +42,7 @@ body.winos .setup-bar .later { margin-right: 4px; }
 .a-main { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .a-col { width: min(540px, calc(100% - 64px)); margin: 0 auto; }
 .a-main .a-col { margin-block: auto; padding: 28px 0 clamp(28px, 8cqh, 72px); display: flex; flex-direction: column; gap: 16px; }
-.a-main h1 { font-size: var(--fs-page); font-weight: var(--fw-page); margin: 0 0 8px; letter-spacing: -.01em; outline: none; }
+.a-main h1 { font-size: var(--fs-page); font-weight: var(--fw-title); margin: 0 0 8px; letter-spacing: -.01em; outline: none; }
 .a-main.center .a-col { padding: 24px 0; align-items: center; text-align: center; gap: 0; }
 .a-foot { flex: none; border-top: 1px solid var(--sep); }
 .a-foot .a-col { height: 60px; display: flex; align-items: center; gap: 8px; }
@@ -61,12 +61,12 @@ body.winos .setup-bar .later { margin-right: 4px; }
 .seg svg.icon { width: 15px; height: 15px; }
 .seg input:checked + span { background: var(--frame-raised); box-shadow: var(--shadow-raised); color: var(--text); font-weight: 500; }
 .seg input:focus-visible + span { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.seg label:has(input:not(:checked)):hover span { background: var(--frame-hover); color: var(--text); }
+.seg label:has(input:not(:checked)):hover span { background: var(--hover); color: var(--text); }
 .theme-picker { flex: none; }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field > span { font-weight: var(--fw-label); }
-.field > input, .field > select { height: var(--h-field); width: 100%; }
+.field > input, .field > select { height: var(--h-lg); width: 100%; }
 .field textarea { width: 100%; resize: vertical; }
 .field small, .hint { color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
 .field.grow { flex: 1; }
@@ -138,7 +138,7 @@ details.more > summary { list-style: none; display: inline-flex; align-items: ce
 details.more > summary::-webkit-details-marker { display: none; }
 details.more > summary:hover { background: var(--hover); }
 details.more > summary:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-details.more > summary svg.icon { width: 14px; height: 14px; transition: transform var(--dur) var(--ease-out); }
+details.more > summary svg.icon { width: 14px; height: 14px; transition: transform var(--dur-2) var(--ease-out); }
 details.more[open] > summary svg.icon { transform: rotate(90deg); }
 .idd { display: flex; flex-direction: column; gap: 16px; padding: 10px 0 4px 4px; }
 .radio-row { display: flex; align-items: center; gap: 10px; min-height: 30px; }

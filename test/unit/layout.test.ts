@@ -5,6 +5,9 @@ import { FRAME, METRICS, captionHeight, pageBounds, sidebarWidth } from '../../s
 import { CALLS, EVENTS } from '../../src/shared/ipc.ts';
 import { COMMANDS, accelerators, isCommand } from '../../src/shared/commands.ts';
 
+/** Stylesheets held to the token rules in docs/DESIGN.md. */
+const TOKEN_FILES = ['style.css', 'ui/ui.css'];
+
 const read = (file: string) => readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
 
 test('the page fills what the chrome leaves free and clamps at tiny sizes', () => {
@@ -59,6 +62,34 @@ test('the chrome takes its frame colours from the shared values', () => {
   const dark = tokens.slice(tokens.indexOf('prefers-color-scheme: dark'));
   assert.match(tokens.slice(0, tokens.indexOf('prefers-color-scheme: dark')), new RegExp(`--frame: ${FRAME.light.frame};`));
   assert.match(dark, new RegExp(`--frame: ${FRAME.dark.frame};`));
+});
+
+test('surfaces rise in lightness and text stays readable on all of them', () => {
+  const css = read('renderer/style.css'), split = css.indexOf('prefers-color-scheme: dark');
+  const luminance = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+  for (const [theme, block] of [['light', css.slice(0, split)], ['dark', css.slice(split)]] as const) {
+    const value = (name: string) => new RegExp(`--${name}: (#[0-9a-f]{6});`).exec(block)![1];
+    const order = theme === 'dark' ? ['frame', 'sunken', 'surface', 'band', 'pop'] : ['frame', 'sunken', 'surface', 'pop'];
+    order.slice(1).forEach((name, i) => assert.ok(luminance(value(name)) >= luminance(value(order[i])), `${theme}: ${name} is not below ${order[i]}`));
+    assert.ok(contrast(value('band'), value('frame')) >= 1.15, `${theme}: the toolbar stands apart from the tab strip`);
+    for (const ground of ['sunken', 'surface', 'pop', 'band', 'band-field', 'field']) for (const text of ['text', 'text-2', 'text-3']) {
+      assert.ok(contrast(value(text), value(ground)) >= 4.5, `${theme}: --${text} on --${ground} is ${contrast(value(text), value(ground)).toFixed(2)}`);
+    }
+  }
+});
+
+test('stylesheets take type, weight, shape and time from the tokens', () => {
+  // Optical exceptions, each explained where it stands: glyphs inside badges and step numbers.
+  for (const file of TOKEN_FILES) {
+    const css = read(`renderer/${file}`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^:root[^}]*\}/gm, '').replace(/^ {2}:root[^}]*\}/gm, '');
+    const bad = [
+      ...css.matchAll(/font-size:\s*(?!10px)[\d.]+px/g), ...css.matchAll(/font-weight:\s*(?!400|inherit)\d+/g),
+      ...css.matchAll(/(?:transition|animation):[^;}]*?(?<![\d.])(?!0ms|0s)[\d.]+ms/g), ...css.matchAll(/(?:transition|animation):[^;}]*cubic-bezier/g),
+      ...css.matchAll(/(?:padding|margin|gap):[^;}]*(?<![\d.\w-])(?:5|7|9|11|13|15|18|22|28|36|56)px/g),
+    ].map((m) => m[0]);
+    assert.deepEqual(bad, [], file);
+  }
 });
 
 test('only the .drag elements are drag regions, and the overlay page has none', () => {

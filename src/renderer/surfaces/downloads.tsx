@@ -9,7 +9,7 @@ const middle = (name: string) => { const i = name.lastIndexOf('.'); return i > 0
 
 export function Downloads({ state, open }: { state: ShellState; open: boolean }) {
   const dateFormat = useDownloadDateFormat(state);
-  return <Surface name="downloads" anchor={state.surface!.anchor} open={open} prefer={state.tabLayout === 'side' ? 'top' : 'bottom-right'}>
+  return <Surface name="downloads" anchor={state.surface!.anchor} open={open}>
     <div class="downloads-heading"><h2 id="title">{t('downloads')}</h2>{state.downloads.some(d => d.state !== 'progressing') && <button onClick={() => state.downloads.filter(d => d.state !== 'progressing').forEach(d => void cave.downloadAction(d.id, 'remove'))}>{t('downloads_clear')}</button>}</div>
     {!state.downloads.length ? <div class="downloads-empty"><Icon name="download" /><span>{t('downloads_empty')}</span></div> :
       <ul class="download-list">{state.downloads.map(d => {

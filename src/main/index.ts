@@ -44,7 +44,7 @@ import { localPortOpen } from './local-port.ts';
 import { UpdateChecker } from './updater.ts';
 import { isProxyUnconfigured } from './external-proxy.ts';
 import { createSessionFetch } from './update-fetch.ts';
-import { inspectUpdateEnvironment, prepareUpdateInstall } from './update-installer.ts';
+import { inspectUpdateEnvironment, prepareUpdateInstall, removeStaleStaging } from './update-installer.ts';
 import { GITHUB_RELEASES_URL, isAllowedGithubReleaseUrl, MIHOMO_VERSION } from '../shared/updates.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -275,6 +275,13 @@ async function start(): Promise<void> {
     saveSeenUpdateTags: (tags) => prefs.set('seenUpdateTags', tags),
   });
   let pendingUpdateInstall: (() => void) | null = null;
+  const refuseWhileInstalling = () => {
+    if (updater.state.status !== 'installing') return;
+    const message = () => updater.state.status === 'installing' ? t('profiles_updateInstalling') : '';
+    // The notice reaches the status card, the error the settings page.
+    browser.setNotice(message);
+    throw new Error(message());
+  };
   const updatesDir = join(baseDir, 'updates');
   const getUpdateEnv = () => inspectUpdateEnvironment({
     isPackaged: app.isPackaged,
@@ -298,7 +305,7 @@ async function start(): Promise<void> {
       });
     },
     getTarget: getUpdateEnv,
-    otherRunningProfiles: async () => (await profileManager.runningOtherIds()).length,
+    otherRunningProfiles: () => profileManager.otherInstanceCount(),
     prepareInstall: (ready, lockPath) => prepareUpdateInstall({
       mode: ready.installMode,
       filePath: ready.filePath,
@@ -348,7 +355,7 @@ async function start(): Promise<void> {
     callback(browser.certificateError(wc, url, certificate.data, isMainFrame));
   });
   if (databaseNotice) { const notice = databaseNotice; browser.setNotice(() => t(notice.key, notice.key === 'databaseRecovered' ? { path: notice.value } : { error: notice.value })); }
-  app.once('will-quit', () => {
+  app.once('will-quit', (event) => {
     browser.stopSessionSaving();
     favicons.cancelRequests();
     prefs.set('cleanExit', true);
@@ -356,7 +363,13 @@ async function start(): Promise<void> {
     const runInstall = pendingUpdateInstall;
     pendingUpdateInstall = null;
     if (runInstall) {
-      try { runInstall(); } catch (err) { console.error('Update install launch failed:', err); }
+      try { runInstall(); } catch (err) {
+        console.error('Update install launch failed:', err);
+        diagnosticLog.record('update.error', { phase: 'install', kind: 'install', detail: err instanceof Error ? err.message : String(err) });
+        // The process would be gone before the line reaches the disk.
+        event.preventDefault();
+        void diagnosticLog.flush().finally(() => app.exit());
+      }
     }
   });
   browser.on('closed', () => { if (!shuttingDown) app.quit(); });
@@ -476,7 +489,7 @@ async function start(): Promise<void> {
       }
       if (options.from === 0) compact(database);
     },
-    historyDelete: (urls) => { if (Array.isArray(urls) && urls.length <= 100 && urls.every(url => typeof url === 'string' && url.length <= 2048)) history.removeMany(urls); },
+    historyDelete: (urls) => { if (Array.isArray(urls) && urls.length <= 100 && urls.every(url => typeof url === 'string')) history.removeMany(urls); },
     historyList: (query, before, limit) => {
       if (typeof query !== 'string' || query.length > 256 || (before !== null && (!Number.isSafeInteger(before) || before < 0)) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) return [];
       return history.list(query, before, limit).map(row => ({ url: row.url, title: row.title, lastVisit: row.last_visit, favicon: favicons.get(row.url) }));
@@ -525,9 +538,10 @@ async function start(): Promise<void> {
     },
     renameProfile: async (id, name) => { await profileManager.rename(id, name); return refreshProfiles(); },
     deleteProfile: async (id) => { await profileManager.remove(id); return refreshProfiles(); },
-    launchProfile: async (id) => { await profileManager.launch(id); await refreshProfiles(); },
+    launchProfile: async (id) => { refuseWhileInstalling(); await profileManager.launch(id); await refreshProfiles(); },
     switchProfile: async (id) => {
       if (id === profileManager.currentId) return;
+      refuseWhileInstalling();
       await profileManager.launch(id);
       app.quit();
     },
@@ -544,7 +558,7 @@ async function start(): Promise<void> {
     openTabStripMenu: (anchor) => win.openTabStripMenu(anchor),
     openShortcutMenu: (id, anchor) => win.openShortcutMenu(id, anchor),
     contextAction: (token, id) => win.contextAction(token, id),
-    closeSurface: () => { if (win.surfaces.state?.name === 'restoreSession') browser.discardSession(); else win.surfaces.close(); },
+    closeSurface: () => { if (win.surfaces.state?.name !== 'restoreSession') win.dismissSurface(); },
     restoreSession: () => browser.acceptSession(),
     discardSession: () => browser.discardSession(),
     setSurfaceBounds: (session, sequence, bounds, generation) => win.setSuggestionBounds(session, sequence, bounds, generation),
@@ -777,11 +791,11 @@ async function start(): Promise<void> {
       }
       // Setup can only be finished from its last screen, which exists only while the gate is open.
       if (patch.finished && setupState().step !== 'done') throw new Error('forbidden');
-      await store.update({ setup: { ...profile().setup, ...patch } });
+      await store.update({ setup: patch });
     },
     continueSetup: async () => {
       if (profile().setup.finished || store.error) return;
-      await store.update({ setup: { ...profile().setup, dismissed: false } });
+      await store.update({ setup: { dismissed: false } });
     },
     restartSetup: async () => {
       if (store.error) return;
@@ -830,8 +844,8 @@ async function start(): Promise<void> {
       if (e.sender === win.welcome.webContents) {
         if (!WELCOME_CALLS.includes(name)) throw new Error('forbidden');
         if (name === 'updateProfile' && (!args[0] || typeof args[0] !== 'object' || Array.isArray(args[0]) || !Object.keys(args[0]).every(key => WELCOME_PROFILE_KEYS.includes(key)))) throw new Error('forbidden');
-        // Setup fetches a subscription only directly, and only while there is no route yet.
-        if (name === 'addSubscription' && (args[1] !== 'direct' || gate.open)) throw new Error('forbidden');
+        // Setup fetches a subscription directly only while there is no route yet; with one, only through it.
+        if (name === 'addSubscription' && args[1] !== (gate.open ? 'proxy' : 'direct')) throw new Error('forbidden');
       }
       if ((name === 'setSetup' || name === 'localPortOpen') && e.sender !== win.welcome.webContents) throw new Error('forbidden');
       if (name === 'restartSetup' && e.sender !== win.settings.webContents) throw new Error('forbidden');
@@ -840,7 +854,7 @@ async function start(): Promise<void> {
       if (['bookmarkChildren', 'bookmarkMove'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.bookmarks.webContents) return;
       if (['bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents && e.sender !== win.bookmarks.webContents) return;
       if (e.sender === win.bookmarks.webContents && !['getState', 'bookmarkChildren', 'bookmarkMove', 'bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove', 'importBookmarks', 'newTab'].includes(name)) return;
-      if ((e.sender === win.history.webContents || e.sender === win.bookmarks.webContents) && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
+      if ((e.sender === win.history.webContents || e.sender === win.bookmarks.webContents) && name === 'newTab' && (typeof args[0] !== 'string' || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
       if (['clearData', 'storageReport', 'clearProfileCache', 'updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'updateSource', 'updateSourceFile', 'updateSourceText', 'renameSource', 'removeSource', 'selectNode', 'testDelays'].includes(name) && e.sender !== win.settings.webContents && !(e.sender === win.welcome.webContents && ['updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'selectNode', 'testDelays'].includes(name))) throw new Error('forbidden');
       if (['testMonitorUrl', 'setCollapsedSources'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
       if (name === 'testDelays' && e.sender === win.welcome.webContents && args[0] !== undefined) throw new Error('forbidden');
@@ -882,6 +896,7 @@ async function start(): Promise<void> {
   }
   await gate.start();
   void updater.scheduleAutoCheck();
+  void removeStaleStaging(updatesDir, getUpdateEnv().macAppPath).catch(error => console.error('Update staging cleanup:', error));
   void trimDisk();
   setInterval(() => void trimDisk(), DISK_CHECK_INTERVAL).unref();
 
@@ -914,5 +929,5 @@ async function trimDisk(): Promise<void> {
 
 function validateBookmark(kind: unknown, title: unknown, url: unknown): void {
   if ((kind !== 'link' && kind !== 'folder') || typeof title !== 'string' || title.length > 1024) throw new Error('invalid bookmark');
-  if (kind === 'folder' ? url !== null : typeof url !== 'string' || url.length > 2048 || !URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error('invalid bookmark URL');
+  if (kind === 'folder' ? url !== null : typeof url !== 'string' || !URL.canParse(url) || !['http:', 'https:'].includes(new URL(url).protocol)) throw new Error('invalid bookmark URL');
 }

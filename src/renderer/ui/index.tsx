@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import type { Rect, ShellState, SurfaceName } from '../../shared/ipc.ts';
 import { setLocale } from '../../shared/i18n/index.ts';
 import { cave } from '../bridge.ts';
-import { icon } from '../icons.ts';
+import { PATHS } from '../icons.ts';
 export { List } from './list.tsx';
 import { place } from './place.ts';
 
@@ -13,10 +13,9 @@ export function useCave(): ShellState | null {
   return state;
 }
 
+// The svg is the component's own element, so child selectors in the stylesheets match it.
 export function Icon({ name, className }: { name: string; className?: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => { const svg = icon(name); if (className) svg.classList.add(className); ref.current?.replaceChildren(svg); }, [name, className]);
-  return <span ref={ref} style="display:contents" />;
+  return <svg class={className ? `icon ${className}` : 'icon'} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: PATHS[name] ?? '' }} />;
 }
 
 export function Mark({ size, className }: { size?: number; className?: string }) {

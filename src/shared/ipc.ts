@@ -92,6 +92,7 @@ export interface ShellState {
   active: number | null;
   zoom: number;
   zoomError: boolean;
+  addressTooLong: boolean;
   /** Origin of the web tab most recently in front ('' when none): the site "this site" refers to. */
   site: string;
   gate: GateView;

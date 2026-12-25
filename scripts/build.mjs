@@ -23,5 +23,8 @@ await Promise.all([
 await cp('src/renderer/ui/ui.css', 'dist/renderer/ui.css');
 await cp('design/logo/anyu-mark-white.svg', 'dist/renderer/anyu-mark-white.svg');
 await cp('resources/icon.png', 'dist/renderer/app-icon.png');
-for (const p of ['preact', 'tldts', 'tldts-core']) await cp(`node_modules/${p}/LICENSE`, `dist/licenses/${p}.txt`); // bundled, MIT: the notice must ship
+// Bundled code whose licence (MIT, ISC) requires the notice in every copy.
+for (const p of ['preact', 'tldts', 'tldts-core', 'yaml']) await cp(`node_modules/${p}/LICENSE`, `dist/licenses/${p}.txt`);
+// The icons are inlined in src/renderer/icons.ts, so their text is kept here, verbatim from https://github.com/lucide-icons/lucide/blob/main/LICENSE
+await cp('resources/licenses/lucide.txt', 'dist/licenses/lucide.txt');
 for (const f of ['welcome.html', 'welcome.css', 'shell.html', 'settings.html', 'home.html', 'history.html', 'bookmarks.html', 'history.css', 'bookmarks.css', 'home.css', 'internal-error.html', 'internal-error.css', 'overlay.html', 'shadow.html', 'shadow.css', 'style.css', 'shell.css', 'settings.css', 'overlay.css']) await cp(`src/renderer/${f}`, `dist/renderer/${f}`);

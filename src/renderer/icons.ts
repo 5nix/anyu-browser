@@ -1,7 +1,8 @@
 // Lucide icons (https://lucide.dev), ISC License, Copyright (c) Lucide Contributors.
 // Only the icons Cave uses, inlined: no runtime dependency and nothing loaded from the network.
 
-const PATHS: Record<string, string> = {
+/** 1.5px-stroke icons for <Icon>; their size comes from CSS (16px by default). */
+export const PATHS: Record<string, string> = {
   'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   'circle-pause': '<circle cx="12" cy="12" r="10"/><path d="M10 9v6m4-6v6"/>',
   'circle-x': '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
@@ -84,13 +85,3 @@ const PATHS: Record<string, string> = {
   'languages': '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
   'layers': '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
 };
-
-/** A 1.5px-stroke Lucide icon; its size comes from CSS (16px by default). */
-export function icon(name: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('icon');
-  svg.innerHTML = PATHS[name] ?? '';
-  return svg;
-}

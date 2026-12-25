@@ -1,4 +1,4 @@
-// The gate's summary and its four release conditions, drawn the same way on the settings status page and in the toolbar status card.
+// The four release conditions, shared by the settings status page, the toolbar status card and setup, and the status page's summary.
 import { t } from '../shared/i18n/index.ts';
 import type { ShellState } from '../shared/ipc.ts';
 import { gateConditions, type Condition } from '../shared/gate-conditions.ts';
@@ -7,7 +7,7 @@ import { Icon } from './ui/index.tsx';
 
 export const regionName = (locale: string, code: string) => { try { return new Intl.DisplayNames([locale], { type: 'region' }).of(code) || code; } catch { return code; } };
 
-/** `running` and `pending` are used by setup, which shows a check while it runs. */
+/** `running` marks a check in progress (setup and the status card); `pending` is used by setup only. */
 export type GateRow = { id: 'switch' | 'core' | 'node' | 'exit'; icon: string; label: string; value: string; condition: Condition | 'running' | 'pending' };
 
 /** `selectedNode` and `country` are left out while they are not known yet. */

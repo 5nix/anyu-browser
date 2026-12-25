@@ -55,17 +55,18 @@ export function bindCommands(newWindow: () => void): Commands {
 }
 
 /** The application menu: every item is a command, so its label and shortcut come from the table. */
-export function appMenu(run: (id: CommandId) => void, canReopen = false, canBookmark = false, fullscreen = false, chromeHidden = false): Menu {
+export function appMenu(run: (id: CommandId) => void, canReopen: boolean, canBookmark: boolean, fullscreen: boolean, chromeHidden: boolean): Menu {
   const enabled = (id: CommandId) => (id !== 'tab.reopen' || canReopen) && (id !== 'bookmark.toggle' || canBookmark);
   const item = (id: CommandId, title = label(id)): Electron.MenuItemConstructorOptions => ({ id, enabled: enabled(id), label: title, accelerator: accelerators(id, mac)[0], click: () => run(id) });
   // Invisible menu entries still register accelerators, including when the menu bar is hidden.
   const alternatives = (Object.keys(COMMANDS) as CommandId[]).flatMap((id) => accelerators(id, mac).slice(1).map((key) => ({ id, enabled: enabled(id), label: label(id), accelerator: key, visible: false, click: () => run(id) })));
   const sep = { type: 'separator' as const };
+  const settings = [item('profiles.open'), item('settings.open'), item('settings.status')];
   return Menu.buildFromTemplate([
-    ...(mac ? [{ role: 'appMenu' as const, submenu: [{ role: 'about' as const, label: t('about') }, { role: 'services' as const, label: t('services') }, { role: 'hide' as const, label: t('hide') }, { role: 'hideOthers' as const, label: t('hideOthers') }, { role: 'unhide' as const, label: t('unhide') }, sep, item('app.quit')] }] : []),
+    ...(mac ? [{ role: 'appMenu' as const, submenu: [{ role: 'about' as const, label: t('about') }, { role: 'services' as const, label: t('services') }, { role: 'hide' as const, label: t('hide') }, { role: 'hideOthers' as const, label: t('hideOthers') }, { role: 'unhide' as const, label: t('unhide') }, sep, ...settings, sep, item('app.quit')] }] : []),
     {
       label: t('menuFile'),
-      submenu: [item('tab.new'), item('window.new'), item('tab.close'), item('tab.reopen'), item('address.focus'), sep, item('page.print'), ...(mac ? [] : [sep, item('app.quit')])],
+      submenu: [item('tab.new'), item('window.new'), item('tab.close'), item('tab.reopen'), item('address.focus'), sep, item('page.print'), ...(mac ? [] : [sep, ...settings, item('app.quit')])],
     },
     { label: t('menuEdit'), submenu: [{ role: 'undo', label: t('undo') }, { role: 'redo', label: t('redo') }, sep, { role: 'cut', label: t('cut') }, { role: 'copy', label: t('copy') }, { role: 'paste', label: t('paste') }, ...(mac ? [{ role: 'pasteAndMatchStyle' as const, label: t('pasteAndMatchStyle') }] : []), { role: 'delete', label: t('deleteText') }, { role: 'selectAll', label: t('selectAll') }, ...(mac ? [sep, { label: t('speech'), submenu: [{ role: 'startSpeaking' as const, label: t('startSpeaking') }, { role: 'stopSpeaking' as const, label: t('stopSpeaking') }] }] : [])] },
     {
@@ -78,8 +79,7 @@ export function appMenu(run: (id: CommandId) => void, canReopen = false, canBook
         item('window.hideChrome', chromeHidden ? t('command_window_showChrome') : label('window.hideChrome')),
       ],
     },
-    { label: t('menuNavigation'), submenu: [item('page.back'), item('page.forward'), item('tab.next'), item('tab.previous')] },
-    { label: 'Cave', submenu: [item('bookmark.toggle'), item('bookmarks.open'), item('history.open'), item('downloads.open'), item('profiles.open'), item('settings.open'), item('settings.status'), ...alternatives] },
+    { label: t('menuNavigation'), submenu: [item('page.back'), item('page.forward'), item('tab.next'), item('tab.previous'), sep, item('bookmark.toggle'), item('bookmarks.open'), item('history.open'), item('downloads.open'), ...alternatives] },
     ...(mac ? [{ label: t('menuWindow'), submenu: [{ role: 'minimize' as const, label: t('minimize') }, { role: 'zoom' as const, label: t('zoomWindow') }, sep, { role: 'front' as const, label: t('front') }] }] : []),
   ]);
 }

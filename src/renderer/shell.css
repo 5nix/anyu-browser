@@ -151,8 +151,7 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
 .tab:active { background: var(--frame-press); }
 .tab.active { background: var(--frame-raised); color: var(--text); font-weight: 500; box-shadow: var(--shadow-raised); }
 .tab .fav { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
-.tab .fav .spin { animation: spin .9s linear infinite; color: var(--accent); }
-@keyframes spin { to { transform: rotate(360deg); } }
+.tab .fav .spin { color: var(--accent); }
 .tab .title { flex: 1; min-width: 0; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }
 .tab .close { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; opacity: 0; flex: none; }
 .tab .close svg { width: 14px; height: 14px; }

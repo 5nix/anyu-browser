@@ -34,7 +34,7 @@ export function verifyBytes(data, sigBase64, publicKeyPem) {
   }
 }
 
-export function derivePublicKeyPem(privateKeyPem) {
+function derivePublicKeyPem(privateKeyPem) {
   const privateKey = createPrivateKey(normalizePem(privateKeyPem));
   if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('需要 Ed25519 私钥');
   return createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString().trim();

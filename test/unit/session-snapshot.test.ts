@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validSession } from '../../src/main/shell/session-snapshot.ts';
+import { restorableUrl, validSession } from '../../src/main/shell/session-snapshot.ts';
 
 test('session snapshot validation rejects versions, invalid URLs and bad active indices', () => {
   const s = { version: 1, windows: [{ tabs: [{ url: 'https://example.com/', title: 'Example', pinned: false }], active: 0 }] };
@@ -18,4 +18,9 @@ test('startup decision requires a valid snapshot and distinguishes clean exit fr
   assert.equal(sessionStartup(snapshot, true, true).action, 'restore');
   assert.equal(sessionStartup(snapshot, false, false).action, 'offer');
   assert.equal(sessionStartup(snapshot, true, false).action, 'offer');
+});
+
+test('an over-long tab address is not restorable, so the writer drops only that tab', () => {
+  assert.equal(restorableUrl('https://example.com/'), true);
+  assert.equal(restorableUrl(`https://example.com/${'a'.repeat(8192)}`), false);
 });

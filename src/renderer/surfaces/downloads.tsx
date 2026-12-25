@@ -3,8 +3,8 @@ import type { ShellState } from '../../shared/ipc.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { Icon, Surface } from '../ui/index.tsx';
 import { DownloadActions, DownloadFileStatus, DownloadTime, useDownloadDateFormat } from '../download-row.tsx';
+import { formatBytes } from '../ui/logic.ts';
 
-const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
 const middle = (name: string) => { const i = name.lastIndexOf('.'); return i > 0 ? [name.slice(0, i), name.slice(i)] : [name, '']; };
 
 export function Downloads({ state, open }: { state: ShellState; open: boolean }) {
@@ -20,7 +20,7 @@ export function Downloads({ state, open }: { state: ShellState; open: boolean })
         return <li class="download-item" key={d.id}><Icon name="file" />
           <div class="download-detail">
             <div class="download-name" title={d.name}><span>{base}</span><span>{ext}</span></div>
-            <div><small>{size(d.received)} · {status}</small></div>
+            <div><small>{formatBytes(d.received)} · {status}</small></div>
             <div><small><DownloadTime started={d.started} format={dateFormat} /></small></div>
             <DownloadFileStatus download={d} />
             {d.state === 'progressing' && <div class="download-progress"><div style={{ width: `${d.total ? Math.min(100, d.received / d.total * 100) : 0}%` }} /></div>}

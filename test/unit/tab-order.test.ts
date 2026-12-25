@@ -5,9 +5,9 @@ import { moveOrder, pinOrder } from '../../src/main/shell/tab-order.ts';
 test('pin and unpin preserve the order within each zone', () => {
   const a = { pinned: true }, b = { pinned: false }, c = { pinned: false };
   b.pinned = true;
-  assert.deepEqual(pinOrder([a, b, c], b, true), [a, b, c]);
+  assert.deepEqual(pinOrder([a, b, c], b), [a, b, c]);
   a.pinned = false;
-  assert.deepEqual(pinOrder([a, b, c], a, false), [b, a, c]);
+  assert.deepEqual(pinOrder([a, b, c], a), [b, a, c]);
 });
 
  test('moves clamp to the pinned or normal zone', () => {

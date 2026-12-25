@@ -12,6 +12,7 @@ import {
   inspectUpdateEnvironment,
   prepareUpdateInstall,
   releaseInstallLock,
+  removeStaleStaging,
   verifyChecksumsSignature,
   verifyUpdatePackage,
 } from '../../src/main/update-installer.ts';
@@ -40,15 +41,16 @@ function tempDir(t: TestContext): string {
 }
 
 test('allows release assets and official HTTPS download redirects', () => {
-  const assetUrl = `${downloadUrl}Anyu-0.7.1-mac-arm64.zip`;
-  assert.equal(isAllowedGithubAssetUrl(assetUrl), true);
+  const name = 'Anyu-0.7.1-mac-arm64.zip';
+  const assetUrl = `${downloadUrl}${name}`;
+  assert.equal(isAllowedGithubAssetUrl(assetUrl, tag, name), true);
   assert.equal(isAllowedGithubDownloadUrl(assetUrl), true);
   assert.equal(isAllowedGithubDownloadUrl(releaseRecord.html_url), true);
-  assert.equal(isAllowedGithubAssetUrl(releaseRecord.html_url), false);
+  assert.equal(isAllowedGithubAssetUrl(releaseRecord.html_url, tag, name), false);
   for (const host of ['objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com']) {
     const url = `https://${host}/asset?token=example`;
     assert.equal(isAllowedGithubDownloadUrl(url), true);
-    assert.equal(isAllowedGithubAssetUrl(url), false);
+    assert.equal(isAllowedGithubAssetUrl(url, tag, name), false);
   }
   for (const url of [
     undefined, 'not a URL', assetUrl.replace('https:', 'http:'),
@@ -56,7 +58,7 @@ test('allows release assets and official HTTPS download redirects', () => {
     assetUrl.replace('anyu-browser/', 'anyu-browser-copy/'),
     'http://objects.githubusercontent.com/asset', 'https://github.com/other/project/releases/download/v1/file.zip',
   ]) {
-    assert.equal(isAllowedGithubAssetUrl(url), false);
+    assert.equal(isAllowedGithubAssetUrl(url, tag, name), false);
     assert.equal(isAllowedGithubDownloadUrl(url), false);
   }
 });
@@ -265,7 +267,7 @@ test('prepares each NSIS install in a distinct directory with its own package an
   const dirs = readdirSync(opts.stagingRoot);
   assert.equal(dirs.length, 2);
   for (const dir of dirs) {
-    assert.match(dir, /^tx-/);
+    assert.match(dir, /^anyu-tx-/);
     const txDir = join(opts.stagingRoot, dir);
     if (process.platform !== 'win32') assert.equal(statSync(txDir).mode & 0o777, 0o700);
     assert.equal(readFileSync(join(txDir, name), 'utf8'), stagedBytes);
@@ -319,6 +321,9 @@ test('install locks reject a live owner and let only one contender recover a dea
   const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
   assert.equal(owner.pid, process.pid);
   assert.equal(await acquireInstallLock(root), null);
+  // Left by a session before the last restart: the PID now belongs to another process.
+  utimesSync(lockPath, 0, 0);
+  assert.equal(await acquireInstallLock(root), lockPath);
   await releaseInstallLock(lockPath);
   assert.equal(existsSync(lockPath), false);
 
@@ -341,6 +346,26 @@ test('install locks reject a live owner and let only one contender recover a dea
   utimesSync(lockPath, staleTime, staleTime);
   assert.equal(await acquireInstallLock(root), lockPath);
   await releaseInstallLock(lockPath);
+});
+
+test('removes left-over staging only while no install holds the lock', async t => {
+  const root = tempDir(t);
+  const updatesDir = join(root, 'updates');
+  const staged = join(updatesDir, 'staging', 'anyu-tx-a');
+  const besideApp = join(root, 'anyu-tx-b');
+  const unrelated = join(root, 'tx-other');
+  for (const dir of [staged, besideApp, unrelated]) mkdirSync(dir, { recursive: true });
+  const app = join(root, 'Anyu.app');
+
+  const lockPath = await acquireInstallLock(updatesDir);
+  assert.ok(lockPath);
+  await removeStaleStaging(updatesDir, app);
+  assert.deepEqual([staged, besideApp].map(dir => existsSync(dir)), [true, true]);
+
+  await releaseInstallLock(lockPath);
+  await removeStaleStaging(updatesDir, app);
+  assert.deepEqual([staged, besideApp, unrelated].map(dir => existsSync(dir)), [false, false, true]);
+  assert.equal(existsSync(lockPath), false);
 });
 
 for (const { name, stagedAppExists, relaunchFails, succeeds } of [
@@ -370,9 +395,12 @@ for (const { name, stagedAppExists, relaunchFails, succeeds } of [
     const exited = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 });
     assert.equal(exited.status, 0);
     assert.ok(exited.pid > 0);
+    const openLog = join(root, 'opened');
+    const openCmd = join(root, 'open');
+    writeFileSync(openCmd, `#!/bin/sh\necho "$2" >> '${openLog}'\nexit ${relaunchFails ? 1 : 0}\n`, { mode: 0o700 });
     const swap = spawnSync('/bin/sh', [scriptPath, String(exited.pid), targetApp, stagedApp, backupApp, 'default', txDir, relaunchFails ? lockPath : ''], {
       encoding: 'utf8',
-      env: { ...process.env, ANYU_UPDATE_OPEN_CMD: relaunchFails ? 'false' : 'true' },
+      env: { ...process.env, ANYU_UPDATE_OPEN_CMD: openCmd },
       timeout: 5000,
     });
     assert.equal(swap.status, succeeds ? 0 : 1, swap.stderr);
@@ -381,6 +409,8 @@ for (const { name, stagedAppExists, relaunchFails, succeeds } of [
     assert.equal(existsSync(backupApp), false);
     assert.equal(existsSync(scriptPath), false);
     assert.equal(existsSync(lockPath), false);
-    if (stagedAppExists) assert.equal(existsSync(txDir), false);
+    assert.equal(existsSync(txDir), false);
+    // Whatever happened, the app at its place was opened again.
+    assert.equal(readFileSync(openLog, 'utf8'), `${targetApp}\n`.repeat(relaunchFails ? 2 : 1));
   });
 }

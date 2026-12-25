@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { accessSync, constants, createReadStream, lstatSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { access, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { uptime } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseSha256Sums, type UpdateInstallMode, type UpdateTarget } from '../shared/updates.ts';
 
@@ -17,7 +18,11 @@ export interface UpdateEnvironment extends UpdateTarget {
 export interface PreparedUpdateInstall {
   requiresQuit: boolean;
   launch: () => void | Promise<void>;
+  /** Removes the staged copy of an install that will not be launched. */
+  discard?: () => Promise<void>;
 }
+
+const STAGING_PREFIX = 'anyu-tx-';
 
 function findMacApp(execPath: string): string | null {
   const executable = resolve(execPath);
@@ -139,6 +144,11 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+/** After a restart another process, often one that never ends, can have the PID in a file an earlier session left. */
+export function writtenBeforeBoot(mtimeMs: number): boolean {
+  return mtimeMs < Date.now() - uptime() * 1000;
+}
+
 const WINDOWS_FS_CONTENTION = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -225,7 +235,8 @@ export async function acquireInstallLock(updatesDir: string, pid = process.pid):
   try {
     const entry = await lstat(lockPath);
     const owner = entry.isFile() ? readInstallLockPid(await readFile(lockPath, 'utf8')) : null;
-    const stale = owner === null ? Date.now() - entry.mtimeMs > MALFORMED_INSTALL_LOCK_TTL_MS : !isProcessAlive(owner);
+    const stale = owner === null ? Date.now() - entry.mtimeMs > MALFORMED_INSTALL_LOCK_TTL_MS
+      : !isProcessAlive(owner) || writtenBeforeBoot(entry.mtimeMs);
     if (!stale) return null;
     const current = await lstat(lockPath);
     if (entry.dev !== current.dev || entry.ino !== current.ino || entry.mtimeMs !== current.mtimeMs) return null;
@@ -243,37 +254,78 @@ export async function releaseInstallLock(lockPath: string): Promise<void> {
   await rm(lockPath, { force: true });
 }
 
+/**
+ * Removes the staged copies that installs which never finished left behind. A running install holds
+ * the lock, through the app and then through its helper, so nothing is removed while one is alive.
+ */
+export async function removeStaleStaging(updatesDir: string, macAppPath: string | null): Promise<void> {
+  const lockPath = await acquireInstallLock(updatesDir);
+  if (!lockPath) return;
+  try {
+    const stagingRoot = join(updatesDir, 'staging');
+    // On another volume than the updates directory, a macOS install is staged next to the app.
+    for (const dir of macAppPath ? [stagingRoot, dirname(macAppPath)] : [stagingRoot]) {
+      for (const name of await readdir(dir).catch(() => [])) {
+        const path = join(dir, name);
+        if (dir !== stagingRoot && !name.startsWith(STAGING_PREFIX)) continue;
+        // The old app, opened by hand from the backup of a failed swap, must not delete itself.
+        if (macAppPath?.startsWith(path + sep)) continue;
+        await rm(path, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  } finally {
+    await releaseInstallLock(lockPath);
+  }
+}
+
 export function buildMacSwapScript(): string {
   return `#!/bin/sh
-trap 'rm -f "$0" \${7:+"$7"}' 0
+# Named: inside a function, which give_up exits from, the script's arguments are not visible.
+lock=$7
+trap 'rm -f "$0" \${lock:+"$lock"}' 0
+
+target=$2
+backup=$4
+profile=$5
+tx=$6
+open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
+
+open_app() {
+  if [ -n "$profile" ]; then
+    "$open_cmd" -n "$target" --args "--profile-id=$profile"
+  else
+    "$open_cmd" -n "$target"
+  fi
+}
+
+# Anyu has quit by now: bring the old app back. The staging goes unless it holds its only copy.
+give_up() {
+  [ ! -d "$target" ] || open_app
+  [ -e "$backup" ] || rm -rf "$tx"
+  exit 1
+}
 
 waited=0
 while kill -0 "$1" 2>/dev/null; do
-  [ "$waited" -lt 150 ] || exit 1
+  [ "$waited" -lt 150 ] || give_up
   sleep 0.2
   waited=$((waited + 1))
 done
 
-[ -d "$2" ] && [ -d "$3" ] || exit 1
-[ ! -e "$4" ] || exit 1
-mv "$2" "$4" || exit 1
-if ! mv "$3" "$2"; then
-  mv "$4" "$2"
-  exit 1
+[ -d "$target" ] && [ -d "$3" ] || give_up
+[ ! -e "$backup" ] || give_up
+mv "$target" "$backup" || give_up
+if ! mv "$3" "$target"; then
+  mv "$backup" "$target"
+  give_up
 fi
 
-xattr -dr com.apple.quarantine "$2" 2>/dev/null || true
-open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
-if [ -n "$5" ]; then
-  "$open_cmd" -n "$2" --args "--profile-id=$5"
-else
-  "$open_cmd" -n "$2"
+xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+if ! open_app; then
+  rm -rf "$target" && mv "$backup" "$target"
+  give_up
 fi
-if [ "$?" -ne 0 ]; then
-  rm -rf "$2" && mv "$4" "$2" && rm -rf "$6"
-  exit 1
-fi
-rm -rf "$4" "$6"
+rm -rf "$backup" "$tx"
 `;
 }
 
@@ -322,8 +374,12 @@ try {
     }
   }
 
-  $installer = Start-Process -FilePath $InstallerPath -ArgumentList "$scope /S /D=$installDir" -Wait -PassThru
-  if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
+  $exitCode = 1
+  try {
+    $exitCode = (Start-Process -FilePath $InstallerPath -ArgumentList "$scope /S /D=$installDir" -Wait -PassThru).ExitCode
+  } catch {
+    # A refused permission prompt lands here: the old version is still in place and is reopened below.
+  }
   if (!(Test-Path -LiteralPath $ExecPath -PathType Leaf)) { exit 1 }
 
   if ($ProfileId) {
@@ -331,6 +387,7 @@ try {
   } else {
     Start-Process -FilePath $ExecPath
   }
+  exit $exitCode
 } finally {
   if ($TxDir) {
     Remove-Item -LiteralPath $TxDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -449,7 +506,8 @@ export async function prepareUpdateInstall(opts: {
     if ((await stat(stagingRoot)).dev !== (await stat(appParent)).dev) baseDir = appParent;
   }
 
-  const txDir = await mkdtemp(join(baseDir, 'tx-'));
+  const txDir = await mkdtemp(join(baseDir, STAGING_PREFIX));
+  const discard = () => rm(txDir, { recursive: true, force: true }).catch(() => {});
   try {
     await chmod(txDir, 0o700);
     const txFile = join(txDir, basename(filePath));
@@ -468,6 +526,7 @@ export async function prepareUpdateInstall(opts: {
       await writeFile(scriptPath, buildMacSwapScript(), { flag: 'wx', mode: 0o700 });
       return {
         requiresQuit: true,
+        discard,
         launch: () => launchInstallHelper('/bin/sh', [
           scriptPath, pid, macAppPath, stagedApp, backupApp, opts.profileId, txDir, lockPath,
         ], txDir, lockPath),
@@ -478,6 +537,7 @@ export async function prepareUpdateInstall(opts: {
     await writeFile(scriptPath, buildWindowsInstallScript(), { flag: 'wx', mode: 0o700 });
     return {
       requiresQuit: true,
+      discard,
       launch: () => launchInstallHelper('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
         '-File', scriptPath, '-TargetPid', pid, '-InstallerPath', txFile,
@@ -485,7 +545,7 @@ export async function prepareUpdateInstall(opts: {
       ], txDir, lockPath),
     };
   } catch (error) {
-    await rm(txDir, { recursive: true, force: true }).catch(() => {});
+    await discard();
     throw error;
   }
 }

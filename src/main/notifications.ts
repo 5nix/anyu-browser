@@ -95,7 +95,6 @@ export class WebNotifications {
       this.read(wc);
       for (const d of this.deliveries) if (d.wc === wc) this.dismiss(d);
     };
-    wc.on('did-start-navigation', e => { if (e.isMainFrame) forget(); });
     wc.on('did-navigate', forget);
     wc.on('render-process-gone', forget);
     wc.once('destroyed', forget);

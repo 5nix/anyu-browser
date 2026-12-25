@@ -8,7 +8,7 @@
 
 第一版采用现成的 Electron，不维护独立浏览器分支。理由在第 3 节。
 
-网站侧的目标是：看起来像这一版普通 Chrome，各项信号彼此一致，不留下脚本改写的痕迹。不把 Mac 伪装成 Windows，也不去模仿某一台具体的假设备。跨电脑保持一致的是用户写进配置文件的时区、语言和地理坐标，不是显卡和字体。
+网站侧的目标是：看起来像这一版普通 Chrome，各项信号彼此一致，尽量不靠脚本改写页面（例外见第 3 节）。默认不把 Mac 伪装成 Windows（呈现平台可由用户改为 macOS 或 Windows），也不去模仿某一台具体的假设备。跨电脑保持一致的是用户写进配置文件的时区、语言和地理坐标，不是显卡和字体。
 
 ## 2. 产品是什么，不是什么
 
@@ -28,7 +28,7 @@ Anyu 是 macOS 与 Windows 上的隐私隔离浏览器壳，Linux 能构建、�
 - DNS 在远端解析。Chromium 不使用系统解析器，也不自己做 DoH。
 - 出口国家核对只走代理。更新下载走代理，只有完全没有配置代理时才由用户点击后直连 GitHub 下载。关闸时允许直连 GitHub Releases API 查询更新元数据，见第 13 节。内核是纯全局的，没有分流规则和规则列表。
 - 宿主机上可以同时跑着系统级 TUN 客户端。Anyu 不把“宿主机 TUN 是通的”当成“自己的代理是通的”。
-- 网站看到的是普通 Chrome：UA、客户端提示（Client Hints）、`navigator`、时区、语言、`Accept-Language`、屏幕和窗口彼此一致。不用会留下 `toString` 异常、原型不一致、主线程和 Worker 不一致的脚本注入。
+- 网站看到的是普通 Chrome：UA、客户端提示（Client Hints）、`navigator`、时区、语言、`Accept-Language`、屏幕和窗口彼此一致。只有引擎接口覆盖不到的几处才注入脚本（屏幕色深、Worker 的 `navigator.platform`、用户手势标记），这些改写可能被页面察觉。
 - 机房 IP 的信誉、线路延迟这类信号，写进已知限度，不针对任何一家服务去消除。
 
 自检面板的信息层级是：闸门状态、关键检查、可复制报告、暂停和重新检查。Anyu 不是虚拟机，不实现虚拟机出站、共享目录、宿主管理接口那几项。
@@ -72,18 +72,19 @@ Chromium 网络栈
 
 壳的本地页面不加载远程文档。地址栏的导航只交给标签的 `WebContentsView`。`window.open` 收成同一会话里的新标签。拒绝 `<webview>`。
 
-配置目录是一份可以整个拷走的文件夹，默认在应用数据目录下，也可用菜单或 `CAVE_PROFILE` 换到别的路径。同一份文件夹不要在两台机器上同时开着。
+配置目录是一份可以整个拷走的文件夹，默认在应用数据目录下，也可用 `CAVE_PROFILE` 换到别的路径。设置里可以新建、导入和切换环境，每个环境有自己的文件夹。同一份文件夹不要在两台机器上同时开着。
 
 ```text
 <profile>/
   profile.json          用户配置，可手改
-  browser/              Chromium 用户数据（cookie、历史、缓存）
+  cave.sqlite           历史、书签、下载记录、站点设置和界面偏好
+  browser/              Chromium 用户数据（cookie、网站存储、缓存）
   downloads/
   runtime.yaml          每次启动生成的内核配置，不手改
   logs/
 ```
 
-拷走整个文件夹，另一台电脑就得到同一份时区、语言、地理坐标、国家码、书签式的设置，以及登录态。内核监听端口和控制器密钥不写进 `profile.json`，每次启动重新生成。
+拷走整个文件夹，另一台电脑就得到同一份时区、语言、地理坐标、国家码、书签和历史，以及登录态。内核监听端口和控制器密钥不写进 `profile.json`，每次启动重新生成。
 
 ## 5. 配置文件
 
@@ -101,7 +102,7 @@ Chromium 网络栈
 
 ### 6.1 做成普通 Chrome 的部分
 
-UA 字符串使用 Chromium 的精简形式，主版本取 `process.versions.chrome`，平台取本机，不写 Electron：
+UA 字符串使用 Chromium 的精简形式，主版本取 `process.versions.chrome`，平台默认取本机（`platform` 设为 `macos` 或 `windows` 时取该平台的常见值），不写 Electron：
 
 - Windows：`Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36`
 - macOS：`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36`
@@ -134,15 +135,15 @@ WebRTC 对每个 `webContents` 调用 `setWebRTCIPHandlingPolicy('disable_non_pr
 | --- | --- | --- |
 | 画布、WebGL 渲染器、WebGPU、音频指纹 | 保持引擎原值 | 脚本改写有痕迹；改成另一块 GPU 的字符串会和本机平台矛盾 |
 | 系统字体 | 不枚举、不替换。只拒绝 Local Font Access | Mac 与 Windows 的字体集本来不同。伪造一份共同列表会和画布测量矛盾 |
-| `screen`、`devicePixelRatio`、窗口外框 | 不调用 `Emulation.setDeviceMetricsOverride` | 那是开发工具的设备模拟，视口和真实窗口会对不上 |
+| `screen` 尺寸、`devicePixelRatio`、窗口外框 | 不调用 `Emulation.setDeviceMetricsOverride`；只有 `screen.colorDepth` 和 `pixelDepth` 由脚本固定为 24 | 那是开发工具的设备模拟，视口和真实窗口会对不上 |
 | `hardwareConcurrency`、`deviceMemory` | 不覆盖 | 后者没有 CDP 命令。只改前者会让两项彼此不配 |
 | 媒体设备数量 | 不启用虚假设备 | `--use-fake-device-for-media-stream` 是自动化特征。未授权时标签为空，数量仍可能露出，接受 |
 | 电池 API | 不处理 | Chromium 156 已不再向普通网页提供 Battery Status API |
-| 平台 | UA 跟本机操作系统走 | 在 Mac 上声称 Windows，会和 GPU、字体、平台提示矛盾，等于伪装一台假设备 |
+| 平台 | 默认跟本机操作系统走；用户可改为 macOS 或 Windows | 在 Mac 上声称 Windows，会和 GPU、字体矛盾，所以不作默认 |
 
 窗口大小是普通的界面偏好，可以记住，但不把它写成 `screen.width`。
 
-家里是 Mac、办公室是 Windows 时，两台机器的 UA 平台、GPU 和字体不相同。配置文件对齐的是时区、语言、地理坐标和期望的出口国家。这是有意的：一致，是指用户选定的环境一致，不是两台电脑伪装成同一台假电脑。
+家里是 Mac、办公室是 Windows 时，两台机器的 GPU 和字体不相同，默认的 UA 平台也不相同。配置文件对齐的是时区、语言、地理坐标和期望的出口国家。这是有意的：一致，是指用户选定的环境一致，不是两台电脑伪装成同一台假电脑。
 
 ### 6.3 网站仍然可能推断的东西
 
@@ -213,13 +214,13 @@ closed --核心在听，且配置了国家码--> checking
 checking --出口国家一致--> open
 checking --失败或国家不一致--> closed
 open --进程退出、用户暂停、复查失败--> closed
-open --到点或用户要求复查--> checking
+open --换节点、改国家码或用户要求复查--> checking
 ```
 
-- 启动是 `closed`。本地壳可以操作，标签不加载远程 URL。
+- 内核启动期间界面显示为 `checking`，原因是“代理核心启动中”。本地壳可以操作，标签不加载远程 URL。
 - `checking` 经代理访问内置固定核对端点及用户添加的监控网址，读取出口国家；全部等于 `egressCountry` 才进入 `open`。这些端点会看到出口 IP。
 - 端点故障和“国家不对”在界面上分开写。两者都回到 `closed`。不因为核对站点宕了就放行。
-- `open` 期间每 5 分钟复查一次，换节点、内核重启、用户点重新检查时也复查。一次失败就关闭。
+- `open` 期间每 5 分钟复查一次，等结果时保持放行。换节点、内核重启、用户点重新检查时先关闭再核对。一次失败就关闭。
 - 进入 `closed` 时调用 `ses.closeAllConnections()`，并向内核 `DELETE /connections`，停掉已经建立的连接。
 - 用户暂停：结束内核进程，再 `closeAllConnections()`。节点选择留在 `profile.json`。恢复时重新拉起内核并进入 `checking`。暂停不是“还在转发，只是界面变红”。
 - 内核进程一旦退出，立刻进入 `closed`，不等下一个 5 分钟。
@@ -243,7 +244,7 @@ open --到点或用户要求复查--> checking
 3. 把 `runtime.yaml` 写进配置目录。
 4. 启动内核：`-d <profile> -f <profile>/runtime.yaml`。工作目录里没有用户原来的订阅文件当配置用。
 5. 轮询控制器的 `GET /proxies/PROXY`，带 `Authorization: Bearer <密钥>`；控制器可能先于配置生效应答，代理组出现才算就绪。超时则闸门保持 `closed`，界面显示拉起失败。
-6. 进程退出后按 1s、2s、4s 退避重启，上限 30s，全程保持 `closed`，直到一次出口核对成功。应用退出时先 SIGTERM，超时再 SIGKILL；应用崩溃或被强制结束时，内核也随之退出（`src/main/proxy/tied.ts`）。
+6. 进程退出后按 1s、2s、4s 退避重启，上限 30s，全程保持 `closed`，直到一次出口核对成功；暂停、换节点、改订阅等操作不排在等待后面，未暂停时会立即重启。应用退出时先 SIGTERM，超时再 SIGKILL；应用崩溃或被强制结束时，内核也随之退出（`src/main/proxy/tied.ts`）。
 7. `app.requestSingleInstanceLock()`，避免两套随机端口和同一份配置目录打架。
 
 控制器只绑定在回环地址上，并且带密钥。页面连不到它：回环流量也进代理，随后被规则拒绝。
@@ -266,7 +267,7 @@ open --到点或用户要求复查--> checking
 
 `geo-auto-update: false`，并且规则里不用 `GEOIP`、`GEOSITE`、`IP-ASN`，避免内核自行下载地理数据库。
 
-健康检查是控制器的 `GET /proxies/<节点名>/delay?timeout=5000&url=<固定健康检查端点>`。这是给用户看延迟和不通的节点，不自动切换。自动切换留给以后，第一版由用户点选。
+健康检查是控制器的 `GET /proxies/<节点名>/delay?timeout=5000&url=<固定健康检查端点>`。这是给用户看延迟和不通的节点，不自动切换。自动切换留给以后，第一版由用户点选。当前节点测速超时（本机端口模式除外）会先关闭闸门并重新做出口核对，能否放行以核对结果为准。
 
 ### 8.3 订阅导入
 
@@ -275,9 +276,9 @@ open --到点或用户要求复查--> checking
 导入有三种：本地文件、粘贴正文（都不发网络请求），以及“拉取订阅”。拉取的路线按来源保存（`origin.via`），设置里叫“更新方式”：
 
 - `direct`（默认）：主进程用 Node 的 `fetch` 经系统网络请求这一个 URL，只在用户点击时发一次，不经过任何浏览器会话。没有节点时只能这样拿到第一份订阅。除此之外，不经内核的请求只有第 13 节的更新检查与下载，浏览器和所有网页流量仍然没有直连。
-- `proxy`：经出口核对用的那个本机入口，也就是当前选中的节点。外网未放行时直接报错，提示改用直连。
+- `proxy`：经出口核对用的那个本机入口，也就是当前选中的节点。外网未放行时直接报错，提示等核对通过后重试，新增订阅也可以改用直连。
 
-两条路线的 User-Agent 都是 `clash.meta`。拉到的正文仍然只抽取代理服务器列表，再重新生成 `runtime.yaml` 并热加载。失败就继续用上一份。
+两条路线的 User-Agent 都是 `clash.meta`。拉到的正文仍然只抽取代理服务器列表，再重新生成 `runtime.yaml` 并热加载。新节点先让内核用 `-t` 校验一遍，内核拒绝的订阅不会保存。失败就继续用上一份。
 
 ## 9. 和宿主机 TUN 共存
 
@@ -310,7 +311,7 @@ open --到点或用户要求复查--> checking
 - 剪贴板：页面可以写，默认不能在后台读。用户的复制和粘贴可用。
 - 媒体播放：引擎默认能力，不改音频上下文。
 - PDF：内置查看器。
-- 通行密钥：保留 WebAuthn。macOS 上调用 Electron 43 加入的 `app.configureWebAuthn()`，启用平台生物识别验证器。Windows 使用 Chromium 自带的平台验证器路径。USB 安全密钥属于 HID，默认拒绝。第一版要在真机上确认平台验证器的界面会弹出并完成；这是已知需要手工验证的平台差异，不把 API 关掉当退路。
+- 通行密钥：保留 WebAuthn。macOS 的平台生物识别验证器需要签名包，并调用 Electron 43 加入的 `app.configureWebAuthn()`，目前尚未启用。Windows 使用 Chromium 自带的平台验证器路径。USB 安全密钥属于 HID，默认拒绝。第一版要在真机上确认平台验证器的界面会弹出并完成；这是已知需要手工验证的平台差异，不把 API 关掉当退路。
 - 网页通知由 `src/notifications.cts` 接收，主进程在 `src/main/notifications.ts` 核对当前顶层文档、来源、环境开关和授权。申请只在选中标签页弹出。授权后可在后台显示。系统通知只用本地应用图标，忽略网页图标、图片、动作和跳转地址。点击时重新核对授权和闸门，只激活原标签页。网页能得知本站授权、通知请求是否获准和点击事件，收不到系统投递结果或其他标签页角标状态。未接入 Service Worker 通知和离线推送。
 - 角标按环境在内存记录有新通知的标签页。Windows 按窗口显示覆盖图标，macOS 使用 Dock 角标，支持的 Linux 桌面以 1 表示有提醒。回到标签页后移除对应记录。关闭闸门清除提醒，后台测试不触发系统通知或角标。
 - SQLite 保存偏好、历史访问、下载记录、书签、会话及站点设置。不做账号同步。
@@ -324,7 +325,7 @@ open --到点或用户要求复查--> checking
 
 自检是设置标签页里的“状态与检查”（壳的本地页面，不盖在网页上）；工具栏的状态图标弹出的卡片显示状态、原因、四个放行条件和其他环境。按闸门状态、关键检查和操作排列，只显示当前软件能验证的事实。
 
-顶部是状态，三态之一：外网已关闭、正在核对、外网已放行。一句说明当前原因（核心没启动、还没有节点、国家码为空、国家不符、核对请求失败、用户暂停）。
+顶部是状态，四态之一：外网已关闭、正在核对、外网已放行、外网已暂停。一句说明当前原因（核心正在启动、核心没启动、还没有节点、国家码为空、国家不符、核对请求失败、用户暂停）。
 
 关键检查由 [`src/main/checks.ts`](../src/main/checks.ts) 逐项判定，项目列表见[贡献指南](../CONTRIBUTING.md#界面状态图标与设置)。判定只用本机能读到的事实；出口国家取自闸门最近一次核对，没有通过核对就是不通过。“代理不可用就会失败”在浏览器固定到本机端口时即视为成立，面板不为了显示这一项去杀掉内核。
 
@@ -341,7 +342,7 @@ open --到点或用户要求复查--> checking
 - 换节点：已经选过节点时，设置页里的确认框（`<dialog>`）写明从哪个节点换到哪个、连接会断开、出口 IP 会变。出口国家取本次运行里经那个节点核对到的值：已知且变化时标警告，和配置不符时说明外网会保持关闭，未知时说明会重新核对。单选框只显示内核当前的选择，点击本身不改变它。
 - 缓存有上限，自动回收：HTTP 缓存每个会话 256 MiB（`disk-cache-size`，旧版本留下的超额部分在启动时缩减）；Code Cache 没有对应开关，启动时和每 6 小时检查一次，超过 128 MiB 就清空；`logs/core.log` 超过 5 MiB 时轮转为 `core.1.log`。这些都能重建，不含登录状态。
 - 设置页的“存储空间”只读扫描磁盘，按缓存、网站数据、下载、其他列出各环境占用，并按源列出当前环境的 IndexedDB 和 CacheStorage。“清理缓存”对当前环境调用 `clearCache()`、`clearCodeCaches({})` 和 `clearSharedDictionaryCache()`；不用 `clearData` 的 `cache` 类型，因为它会连带删除所有网站的 CacheStorage。对未运行的环境直接删除缓存目录：持有注册表锁时先改名，释放锁后再删除；正在运行的环境拒绝。下载的文件从不代删。
-- 网站数据只在用户点击并确认后清除，从不自动。“清除此网站数据”对当前标签页的源，或存储空间列表里选中的源，调用 `session.clearData({ origins })`：存储、缓存、Service Worker 按源清除，Cookie 按可注册域名清除；该源的标签页随后重新加载。“重置整个环境”对浏览会话调用不带过滤的 `clearData()` 和 `clearAuthCache()`，并用一个空白标签页替换所有标签页。`profile.json`、订阅和节点选择不在会话里，不受影响。
+- 网站数据只在用户点击并确认后清除，从不自动。“清除此网站数据”对当前标签页的源，或存储空间列表里选中的源，调用 `session.clearData({ origins })`：存储、缓存、Service Worker 按源清除，Cookie 按可注册域名清除；该源的标签页随后重新加载。“重置整个环境”对浏览会话调用不带过滤的 `clearData()` 和 `clearAuthCache()`，清空数据库里的历史、会话、下载记录、快捷方式和站点设置，取消进行中的下载，并用一个空白标签页替换所有标签页。`profile.json`、订阅、节点选择、书签和已下载的文件不受影响。
 
 ## 12. 代码布局
 
@@ -380,7 +381,7 @@ test/                          第 15 节
 - `proxy/config.ts` 和 `gate.ts` 不引用 Electron，单元测试直接跑。只有 `network.ts` 调用 `setProxy` 和 `configureHostResolver`；只有 `controller.ts` 和 `process.ts` 连接内核，目标必须是 `127.0.0.1`；只有 `fingerprint.ts` 附着调试器并发送 Emulation 命令。
 - `CaveCalls`、`CaveEvents`、`ShellState` 与运行时 `CALLS` / `EVENTS` 同在 `shared/ipc.ts`；preload 按表暴露方法，主进程实现 `Handlers`。IPC 根据发送者定位窗口，调用作用于发送者自己的窗口；应用菜单作用于最近聚焦窗口。没有通用 `fetch`，网页不能调用壳的桥接。
 - `src/main/store/` 使用同步 SQLite、WAL、迁移和损坏库隔离恢复；`index.ts` 在 profile 中打开 `cave.sqlite`，并连接各仓库；失败时使用内存库并提示。配置仍由 profile 管理。`updateProfile` 不接受“当前真实位置”。
-- 本地 chrome、settings、overlay 均由 Preact 渲染；`useCave()` 订阅状态，`Icon`、`Surface` 和 `place()` 提供共享 UI，overlay 使用单一注册表。浮层使用 `Menu`、`Popover` 和 `List`，设置页使用 `Dialog`。
+- 本地 chrome、settings、overlay 均由 Preact 渲染；`useCave()` 订阅状态，`Icon`、`Surface` 和 `place()` 提供共享 UI，overlay 使用单一注册表。浮层使用 `Surface`、`Menu` 和 `List`，设置页使用 `Dialog`。
 - `src/shared/i18n/` 提供类型化中英文词典和 `t()`；界面语言偏好保存在 SQLite，不等于网页 profile 的语言。`Browser` 在系统语言模式下使用 `CAVE_LANG || app.getLocale()`，e2e harness 默认设置 `CAVE_LANG=zh-CN`（环境已有值可覆盖）。
 - 测试用 Node 自带测试运行器；端到端测试使用本地 fixture 和 SOCKS 节点，不接外网。
 
@@ -397,7 +398,8 @@ Anyu 通过 GitHub Releases API 检查更新。开闸时走代理，关闸时仅
 只有客户端内置 `UPDATE_SIGNING_PUBLIC_KEY_PEM` 且 `SHA256SUMS.txt.sig` 通过 Ed25519 验签时，才允许自动覆盖安装；未配置公钥的构建会自动降级为仅下载校验后手动打开安装包（macOS 打开 `.dmg`，Windows 在资源管理器中定位文件），绝不静默执行未签名的二进制。CI 在检测到源码已嵌入公钥时，会强制要求配置与之匹配的 `UPDATE_SIGNING_KEY`，否则中止发布。
 
 - Windows 的 NSIS 自动更新先获取跨进程安装锁并确认没有其他配置实例运行，正常退出 `cave-core` 并关闭 SQLite，再按当前安装范围与目录（`/currentuser` 或 `/allusers` + `/D=...`）静默运行已校验的安装器，安装成功后重新启动。便携版在资源管理器中打开已校验的 `.zip`。
-- macOS 退出前用 `ditto` 将已校验的 `.zip` 解包到同卷独占暂存目录。应用位于可写位置，且未处于 App Translocation 或只读卷（例如直接从 DMG 运行）时，无论装在内置盘还是外置盘，都在退出后替换 `.app`（移动或重启失败时自动从备份回滚），成功后重新启动。无法替换或未启用签名时打开已校验的 `.dmg`。
+- macOS 退出前用 `ditto` 将已校验的 `.zip` 解包到同卷独占暂存目录。应用位于可写位置，且未处于 App Translocation 或只读卷（例如直接从 DMG 运行）时，无论装在内置盘还是外置盘，都在退出后替换 `.app`（移动或重启失败时自动从备份回滚），成功后重新启动。无法替换或未启用签名时打开已校验的 `.dmg`。替换脚本中途放弃时重新打开旧应用并删除暂存。
+- 安装进行中不能打开其他配置；暂存完成、退出之前再确认一次没有其他实例。未完成的安装留下的暂存在下次启动时按安装锁判断后删除。
 
 macOS 的 Developer ID 签名与公证、Windows 的 Authenticode 签名留待后续。崩溃上报保持关闭。
 
@@ -471,7 +473,7 @@ IP 配置嗅探排除（如 `sniffer.skip-dst-address`），不要靠添加 `DIR
 
 闸门仅在内核运行、已选择节点、已配置出口国家、未暂停且当前核对通过时放行。关闭时浏览器入站规则拒绝流量，专用探测入站经所选代理组核对出口。启动、节点或国家变化、暂停、恢复、重检和内核退出都会使旧核对结果失效；放行期间每五分钟复测。操作串行化，异步探测结果以代际校验，过期结果不能改变闸门或节点国家标签。
 
-导入节点、切换节点与重启内核会使核对失效；关闭闸门时重新加载拒绝规则并断开浏览器和内核连接。核对前后清理共享探测会话的连接池，避免复用先前节点的连接；测量前后检查控制器中的节点，接受结果时再次确认当前选择。仅关闭 HTTP 缓存不足以阻止连接复用。内核重启或规则应用失败时保持关闭。
+导入节点、切换节点与重启内核会使核对失效；关闭闸门时重新加载拒绝规则并断开浏览器和内核连接。每次核对独占一个探测会话，前后清空它的连接池，避免复用先前节点的连接，也不会中断同时进行的其他请求；测量前后检查控制器中的节点，接受结果时再次确认当前选择。仅关闭 HTTP 缓存不足以阻止连接复用。内核重启或规则应用失败时保持关闭。
 
 ## 19. 参考
 

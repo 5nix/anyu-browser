@@ -6,7 +6,7 @@
 
 [![LINUX DO](https://img.shields.io/badge/LINUX_DO-Community-1b6ef3?style=flat-square)](https://linux.do/)
 
-Anyu is a desktop browser whose network traffic only goes through a bundled proxy core, with no direct connection under any failure. Unlike a normal browser pointed at a proxy, browsing stays closed until Anyu verifies that the exit country in use right now matches your configuration, and it presents a consistent time zone, language, and optional location matching that exit to websites.
+Anyu is a desktop browser in which every web page request must go through a bundled proxy core, with no direct connection under any failure; the app itself connects directly from your computer only in the three cases listed under [Direct connections](#direct-connections). Unlike a normal browser pointed at a proxy, browsing stays closed until Anyu verifies that the exit country in use right now matches your configuration, and it presents a consistent time zone, language, and optional location matching that exit to websites.
 
 ## Download and install
 
@@ -60,10 +60,18 @@ You can switch between the three connection modes in **Settings → Proxy → Co
 | Mode (Settings label) | Traffic path | When to choose it |
 | --- | --- | --- |
 | Default mode (`system`) | Built-in core dials the selected node following the system network route | When importing a Clash subscription or YAML directly, or alongside host TUN software that does not rewrite destinations (such as Loon) |
-| Alternative mode (`independent`, Windows only) | Built-in core binds outbound sockets to the OS-selected physical uplink adapter, bypassing host TUN | On Windows when another proxy client's TUN with destination-overriding TLS sniffing (such as FlClash) breaks Reality or similar nodes in default mode; stays closed if no usable uplink is found |
+| Alternative mode (`independent`, Windows only) | Built-in core binds outbound sockets to the OS-selected physical uplink adapter, bypassing host TUN | On Windows when another proxy client's TUN with destination-overriding TLS sniffing (such as FlClash) breaks Reality or similar nodes in default mode; stays closed if no usable uplink is found and never falls back to the system route |
 | Advanced mode (`external`) | Built-in core forwards all traffic to an HTTP/SOCKS5 port on this computer (`127.0.0.1` / `localhost` / `::1`) | When you want your own local proxy software to manage nodes and protocols |
 
 An honest caveat for **Advanced mode** (`external`): Anyu hands traffic to your own proxy software, so routing rules in that software decide where traffic actually goes. Anyu cannot inspect those rules; it verifies the exit via its built-in trace endpoint and up to 10 HTTPS URLs you add to the **Monitor URL list**, closing if any fails or mismatches, but domains routed directly outside that list are not visible to Anyu.
+
+## Direct connections
+
+Web page requests have no exceptions. The Anyu app itself bypasses the proxy and connects directly from this computer in only these three cases, where the other end can see your real IP address:
+
+- **Update check**: while browsing is closed (including after a core failure or a pause), the update check goes directly to the GitHub Releases API. The automatic check at startup is on by default and can be turned off under **Settings → About**; a manual check behaves the same way.
+- **Update download**: only when no proxy is configured at all and you click download, the release files are fetched directly from GitHub and its download hosts. A configured proxy that is merely closed never falls back to a direct download.
+- **Subscription fetch**: when the update route is direct (the default when adding a subscription, and always in the setup guide), adding or updating a subscription visits its URL directly.
 
 ## Known limitations
 

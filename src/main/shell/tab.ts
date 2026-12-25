@@ -1,7 +1,7 @@
 import { observeFrameGestures } from '../fingerprint.ts';
 import { certificateFailure, failureKind } from './recovery.ts';
 import { t } from '../../shared/i18n/index.ts';
-import { isAllowedPdfViewerFrame, NavigationFailures } from '../../shared/navigation-safety.ts';
+import { isAllowedPdfViewerFrame, NavigationFailures, recordInPageVisit } from '../../shared/navigation-safety.ts';
 import { GestureGate, isUntrustedNavigationInitiator, originOf, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } from '../../shared/content-blocker.ts';
 // One tab: a page in its own view, and what the chrome shows about it. A tab does not know
 // which window it is in; the window that holds it is its host and hears what happens to it.
@@ -26,7 +26,7 @@ export interface TabHost {
   favicon(url: string): string | null;
   fetchFavicon(tab: Tab, url: string, icons: string[], active: () => boolean, cache: boolean): Promise<string | null>;
   hasCertificateException(url: string): boolean;
-  historyVisit(url: string, title: string): void;
+  historyVisit(url: string, title: string, typed: boolean): void;
   historyTitle(url: string, title: string): void;
   changed(tab: Tab): void;
   closed(tab: Tab): void;
@@ -39,7 +39,10 @@ export interface TabHost {
   found(tab: Tab, result: Electron.Result): void;
   /** A page asked for a new window: it becomes a tab, and the page keeps its opener. */
   opened(wc: WebContents, foreground: boolean): WebContents;
-  navigated(tab: Tab): void;
+  navigated(tab: Tab, sameDocument: boolean): void;
+  /** A new document, or an error page, took the old one's place. */
+  replaced(tab: Tab): void;
+  loadStopped(tab: Tab): void;
   findNavigation(tab: Tab): void;
   committed(tab: Tab, url: string): void;
   contextMenu(tab: Tab, params: Electron.ContextMenuParams): void;
@@ -62,6 +65,8 @@ export class Tab {
   private target = '';
   /** A main-frame load not committed yet, shown in the address bar meanwhile. Only when the browser started it or no web page is on screen, so a page cannot put another site's address over its own content. */
   private pendingUrl = '';
+  /** What the address bar last asked for; the visit that comes of it counts as typed. */
+  typedTarget = '';
   retryPending = false;
   private challenge: { generation: number; url: string; host: string; fingerprint: string } | null = null;
 
@@ -206,8 +211,25 @@ export class Tab {
     // traffic on the already attached debugger and never creates a request.
     let mainFrame = '';
     let pending: { frameId: string; url: string; details: CertificateDetails | null } | null = null;
+    let faviconGeneration = -1;
+    let faviconRequest = 0;
+    let cacheFavicon = true;
+    let faviconPage: string | null = null;
+    let documentPending = false;
+    // What a load that never commits leaves on screen.
+    let standing = { error: this.error, crashed: this.crashed, target: this.target };
+    /** The document on screen; wc.getURL() already names a typed address before it commits. */
+    let pageUrl = '';
+    let visitedUrl = '';
+    let visitTimer: ReturnType<typeof setTimeout> | undefined;
+    let typed = false;
+    const visit = (url: string, typed: boolean) => {
+      visitedUrl = url;
+      if (/^https?:/i.test(url)) this.host?.historyVisit(url, wc.getTitle(), typed);
+    };
+    // Only a committed document's certificate: a load may end in a download or a 204 and leave the page as it was.
     const accept = () => {
-      if (pending && pending.frameId === mainFrame && pending.url === this.target) this.certificate = pending.details ? { url: pending.url, details: pending.details } : null;
+      if (!documentPending && pending && pending.frameId === mainFrame && pending.url === wc.getURL()) this.certificate = pending.details ? { url: pending.url, details: pending.details } : null;
     };
     wc.debugger.on('message', (_event, method, params: any, sessionId) => {
       if (sessionId) return;
@@ -219,12 +241,7 @@ export class Tab {
     });
     void wc.debugger.sendCommand('Page.enable').catch(() => undefined);
     void wc.debugger.sendCommand('Network.enable').catch(() => undefined);
-    for (const e of ['page-title-updated', 'did-start-loading', 'did-stop-loading', 'did-navigate', 'audio-state-changed'] as const) wc.on(e as any, changed);
-    let faviconGeneration = -1;
-    let faviconRequest = 0;
-    let cacheFavicon = true;
-    let faviconPage: string | null = null;
-    let documentPending = false;
+    for (const e of ['page-title-updated', 'did-start-loading', 'did-stop-loading', 'audio-state-changed'] as const) wc.on(e as any, changed);
     const loadFavicon = (icons: string[]) => {
       const url = wc.getURL(), generation = this.generation;
       faviconGeneration = generation;
@@ -247,6 +264,12 @@ export class Tab {
       if (!documentPending && faviconGeneration !== this.generation) loadFavicon([]);
     });
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) {
+        pageUrl = url;
+        clearTimeout(visitTimer);
+        // Maps and search boxes rewrite the address many times a second: only one that stays is a visit.
+        if (recordInPageVisit(visitedUrl, url)) visitTimer = setTimeout(() => visit(url, false), 1000);
+      }
       const page = faviconPageKey(url);
       if (isMainFrame && !documentPending && page !== faviconPage) {
         faviconPage = page;
@@ -254,38 +277,56 @@ export class Tab {
       }
       changed();
     });
-    wc.on('did-stop-loading', () => { this.pendingUrl = ''; });
+    wc.on('did-stop-loading', () => {
+      this.pendingUrl = '';
+      this.host?.loadStopped(this);
+      if (!documentPending || this.error) return;
+      // The load ended in a download or a 204, or was stopped: the page before it is still there, error page or not.
+      documentPending = false;
+      this.error = standing.error;
+      this.crashed ||= standing.crashed;
+      this.target = standing.target;
+      changed();
+    });
     // A gesture ends with the page it was made on. Not at navigation start: will-navigate runs after did-start-navigation and still needs it.
     wc.on('did-navigate', (_event, url) => {
       documentPending = false;
+      pageUrl = url;
+      clearTimeout(visitTimer);
       faviconPage = faviconPageKey(url);
+      this.favicon = this.host?.favicon(url) ?? null;
+      this.certificate = null;
+      accept();
       this.gesture.reset();
+      this.host?.replaced(this);
       this.pendingUrl = '';
       this.insecure = this.certificateAccepted || (this.host?.hasCertificateException(url) ?? false);
+      changed();
       this.host?.committed(this, url);
-      if (/^https?:/i.test(url)) this.host?.historyVisit(url, wc.getTitle());
+      visit(url, typed);
     });
-    wc.on('page-title-updated', (_event, title) => { const url = wc.getURL(); if (/^https?:/i.test(url)) this.host?.historyTitle(url, title); });
+    wc.on('page-title-updated', (_event, title) => { if (/^https?:/i.test(pageUrl)) this.host?.historyTitle(pageUrl, title); });
     wc.on('did-start-navigation', (e) => {
       if (e.isMainFrame) {
         diagnosticLog.record('did-start-navigation', { tabId: this.id, url: diagnosticUrl(e.url), isSameDocument: e.isSameDocument });
-        this.host?.navigated(this);
+        this.host?.navigated(this, e.isSameDocument);
       }
       // Chromium's own error document is the failure being shown, not a new attempt.
       if (!e.isMainFrame || e.isSameDocument || e.url.startsWith('chrome-error:')) return;
       this.host?.findNavigation(this);
       this.retryPending = false;
       failures.start(e.url);
+      // Only a match is consumed: a new tab's about:blank may start after the address was set.
+      typed = !e.initiator && e.url === URL.parse(this.typedTarget)?.href;
+      if (typed) this.typedTarget = '';
       cacheFavicon = true;
+      if (!documentPending || this.error || this.crashed) standing = { error: this.error, crashed: this.crashed, target: this.target };
       documentPending = true;
       if (/^https?:/i.test(e.url)) this.saved = null;
-      this.favicon = this.host?.favicon(e.url) ?? null;
       this.target = e.url;
       this.pendingUrl = !e.initiator || !/^https?:/i.test(wc.getURL()) ? e.url : '';
-      this.certificate = null;
       pending = null;
       this.certificateAccepted = false;
-      this.insecure = false;
       this.challenge = null;
       this.generation++;
       this.error = null;
@@ -294,11 +335,10 @@ export class Tab {
     });
     wc.on('did-redirect-navigation', (e) => {
       if (!e.isMainFrame) return;
-      this.host?.navigated(this);
+      this.host?.navigated(this, e.isSameDocument);
       if (e.isSameDocument) return;
       failures.redirect(e.url);
       cacheFavicon &&= mayAttributeRedirect(this.target, e.url);
-      this.favicon = this.host?.favicon(e.url) ?? null;
       this.target = e.url;
       if (this.pendingUrl) this.pendingUrl = e.url;
       this.certificateAccepted = false;
@@ -309,7 +349,12 @@ export class Tab {
       if (isMainFrame) diagnosticLog.record('did-fail-load', { tabId: this.id, url: diagnosticUrl(url), code, description });
       if (!isMainFrame || code === -3 || !failures.accepts(url)) return; // -3: aborted, by the user or by another navigation
       this.retryPending = false;
+      pageUrl = visitedUrl = '';
+      clearTimeout(visitTimer);
+      this.favicon = this.certificate = null;
+      this.insecure = false;
       this.error = { code, url, kind: certificateFailure(code) ? 'certificate' : failureKind(this.host?.gateState() ?? 'closed'), generation: this.generation };
+      this.host?.replaced(this);
       changed();
     });
     wc.on('render-process-gone', (_e, details) => {
@@ -365,6 +410,6 @@ export class Tab {
         diagnosticLog.record('will-frame-navigate', { tabId: this.id, url: diagnosticUrl(e.url), isMainFrame: e.isMainFrame, blocked: true });
       }
     });
-    wc.on('destroyed', () => this.host?.closed(this));
+    wc.on('destroyed', () => { clearTimeout(visitTimer); this.host?.closed(this); });
   }
 }

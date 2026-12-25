@@ -176,13 +176,17 @@ export function validateProfile(input: unknown, fallback: Profile): Profile {
   const setup = pick('setup');
   if (!setup || typeof setup !== 'object' || Array.isArray(setup) || !SETUP_KEYS.every(k => typeof setup[k] === 'boolean')) fail('setup', 'profileInvalid');
 
+  // All three or none: a partial location is refused rather than saved as "not set" over the stored one.
+  const location = pick('geolocation');
+  if (location !== null && !geolocation(location)) fail('geolocation', 'profileGeolocation');
+
   return {
     version: 1,
     setup: { started: setup.started, identityHandled: setup.identityHandled, personaliseHandled: setup.personaliseHandled, dismissed: setup.dismissed, finished: setup.finished },
     locale,
     acceptLanguages,
     timezone: safeTimezone(pick('timezone')) ?? fail('timezone', 'profileTimezone'),
-    geolocation: geolocation(pick('geolocation')),
+    geolocation: geolocation(location),
     egressCountry: country,
     platform,
     allowPrivateNetwork: pick('allowPrivateNetwork') === true,

@@ -20,6 +20,7 @@ import {
 } from '../shared/updates.ts';
 import {
   acquireInstallLock,
+  isProcessAlive,
   releaseInstallLock,
   UPDATE_SIGNING_PUBLIC_KEY_PEM,
   verifyChecksumsSignature,
@@ -107,7 +108,6 @@ interface CachedUpdateFile {
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_STARTUP_GRACE_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 12_000;
-const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const DOWNLOAD_STALL_TIMEOUT_MS = 60_000;
 const DOWNLOAD_PROGRESS_INTERVAL_MS = 150;
 const MAX_CHECKSUM_FILE_BYTES = 1024 * 1024;
@@ -297,12 +297,19 @@ export class UpdateChecker {
 
   private async pruneUpdates(shouldRemove: (tag: string) => boolean): Promise<void> {
     const entries = await readdir(this.updatesDir, { withFileTypes: true }).catch(() => []);
-    await Promise.all(entries.filter(entry => entry.isDirectory() && parseVersion(entry.name) && shouldRemove(entry.name))
+    await Promise.all(entries.filter(entry => entry.isDirectory() && parseVersion(entry.name))
       .map(async entry => {
         const dirPath = join(this.updatesDir, entry.name);
         const files = await readdir(dirPath).catch(() => null);
-        if (!files || files.some(name => name.includes('.part.'))) return;
-        await rm(dirPath, { recursive: true, force: true }).catch(() => {});
+        if (!files) return;
+        let downloading = false;
+        for (const name of files) {
+          const pid = /\.part\.(\d+)/.exec(name)?.[1];
+          if (!pid) continue;
+          if (isProcessAlive(Number(pid))) downloading = true;
+          else await rm(join(dirPath, name), { force: true }).catch(() => {});
+        }
+        if (!downloading && shouldRemove(entry.name)) await rm(dirPath, { recursive: true, force: true }).catch(() => {});
       }));
   }
 
@@ -420,6 +427,7 @@ export class UpdateChecker {
         return this.emit({ status: 'error', error });
       }
       const payload: unknown = await response.json().catch(() => null);
+      controller.signal.throwIfAborted();
       if (!Array.isArray(payload)) return this.emit({ status: 'error', error: { kind: 'invalid' } });
 
       const available = pickLatestRelease(payload, this.opts.currentVersion);
@@ -534,9 +542,8 @@ export class UpdateChecker {
     const destDir = join(this.updatesDir, safeTag);
     const filePath = join(destDir, asset.name);
     const partPath = `${filePath}.part.${process.pid}.${randomUUID()}`;
-    const publicKeyPem = this.opts.publicKeyPem === undefined ? UPDATE_SIGNING_PUBLIC_KEY_PEM : this.opts.publicKeyPem;
+    const publicKeyPem = this.effectivePublicKeyPem;
     const timeOut = () => controller.abort(DOWNLOAD_TIMEOUT);
-    const timer = setTimeout(timeOut, DOWNLOAD_TIMEOUT_MS);
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const networkActivity = () => {
       clearTimeout(stallTimer);
@@ -612,7 +619,6 @@ export class UpdateChecker {
       this.opts.onError?.('download', error, err);
       return this.emit({ status: 'error', progress: null, ready: null, error });
     } finally {
-      clearTimeout(timer);
       clearTimeout(stallTimer);
     }
   }
@@ -667,40 +673,44 @@ export class UpdateChecker {
       || !ready || (status !== 'ready' && status !== 'error')) return this.currentState;
     this.installInFlight = true;
     let lockPath: string | null = null;
+    const fail = (error: UpdateError, cause?: unknown, next?: Partial<UpdateState>): UpdateState => {
+      this.opts.onError?.('install', error, cause);
+      return this.emit({ ...next, status: 'error', error });
+    };
     try {
+      // From here on the app opens no other profile: the update would replace it underneath.
+      this.emit({ status: 'installing', error: null });
       if (!await isRegularFile(ready.filePath)) {
-        return this.emit({ status: 'error', ready: null, error: { kind: 'install', detail: 'missing' } });
+        return fail({ kind: 'install', detail: 'missing' }, 'the downloaded package is gone', { ready: null });
       }
       if (ready.installMode === 'mac-app' || ready.installMode === 'win-nsis') {
-        if (!ready.verifiedSignature) {
-          return this.emit({ status: 'error', error: { kind: 'signature' } });
-        }
+        if (!ready.verifiedSignature) return fail({ kind: 'signature' });
         lockPath = await acquireInstallLock(this.updatesDir);
-        if (!lockPath) return this.emit({ status: 'error', error: { kind: 'otherProfilesRunning', count: 1 } });
+        if (!lockPath) return fail({ kind: 'otherProfilesRunning', count: 1 }, 'the install lock is held');
         const count = await this.opts.otherRunningProfiles?.() ?? 0;
-        if (count > 0) return this.emit({ status: 'error', error: { kind: 'otherProfilesRunning', count } });
+        if (count > 0) return fail({ kind: 'otherProfilesRunning', count });
       }
       if (this.disposed) return this.currentState;
-      if (!this.opts.prepareInstall) return this.emit({ status: 'error', error: { kind: 'install' } });
-      this.emit({ status: 'installing', error: null });
+      if (!this.opts.prepareInstall) return fail({ kind: 'install' });
 
       let prepared: PreparedUpdateInstall;
       try {
         prepared = await this.opts.prepareInstall(ready, lockPath ?? undefined);
       } catch (err) {
         const code = (err as { code?: string } | null)?.code;
-        if (code === 'UPDATE_SIGNATURE_REQUIRED') {
-          return this.emit({ status: 'error', error: { kind: 'signature' } });
-        }
-        if (code === 'UPDATE_CHECKSUM_MISMATCH') {
-          return this.emit({ status: 'error', ready: null, error: { kind: 'checksum' } });
-        }
-        if (code === 'UPDATE_EXTRACT_FAILED') return this.emit({ status: 'error', error: { kind: 'extract' } });
+        if (code === 'UPDATE_SIGNATURE_REQUIRED') return fail({ kind: 'signature' }, err);
+        if (code === 'UPDATE_CHECKSUM_MISMATCH') return fail({ kind: 'checksum' }, err, { ready: null });
+        if (code === 'UPDATE_EXTRACT_FAILED') return fail({ kind: 'extract' }, (err as Error).cause);
         throw err;
       }
-      if (this.disposed) return this.currentState;
+      // Another profile can have been started from outside the app while the package was staged.
+      const others = prepared.requiresQuit ? await this.opts.otherRunningProfiles?.() ?? 0 : 0;
+      if (this.disposed || others > 0) {
+        await prepared.discard?.();
+        return this.disposed ? this.currentState : fail({ kind: 'otherProfilesRunning', count: others });
+      }
       if (prepared.requiresQuit) {
-        if (!this.opts.requestQuitForInstall) return this.emit({ status: 'error', error: { kind: 'install' } });
+        if (!this.opts.requestQuitForInstall) return fail({ kind: 'install' });
         this.opts.requestQuitForInstall(prepared.launch);
         lockPath = null;
         return this.currentState;
@@ -708,7 +718,7 @@ export class UpdateChecker {
       await prepared.launch();
       return this.emit({ status: 'ready' });
     } catch (err) {
-      return this.emit({ status: 'error', error: { kind: 'install', detail: err instanceof Error ? err.message : undefined } });
+      return fail({ kind: 'install', detail: err instanceof Error ? err.message : undefined }, err);
     } finally {
       if (lockPath) await releaseInstallLock(lockPath).catch(() => {});
       this.installInFlight = false;

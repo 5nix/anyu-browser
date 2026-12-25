@@ -1,4 +1,4 @@
-export function pinOrder<T extends { pinned: boolean }>(tabs: readonly T[], tab: T, pinned: boolean): T[] {
+export function pinOrder<T extends { pinned: boolean }>(tabs: readonly T[], tab: T): T[] {
   const rest = tabs.filter(t => t !== tab);
   const boundary = rest.findIndex(t => !t.pinned);
   rest.splice(boundary < 0 ? rest.length : boundary, 0, tab);

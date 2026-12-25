@@ -1,5 +1,6 @@
 import { describe, it, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -132,7 +133,8 @@ describe('UpdateChecker routing & auto-check', () => {
     assert.deepEqual(directCalls, []);
   });
 
-  it('falls back to direct auto-check after startup grace when gate does not open', async (t) => {
+  it('falls back to direct auto-check after startup grace when gate does not open', { timeout: 3_000 }, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const calls: string[] = [];
     const { checker, proxyCalls } = downloadFixture(t, { checker: {
       autoCheck: true,
@@ -145,13 +147,15 @@ describe('UpdateChecker routing & auto-check', () => {
     } });
 
     await checker.scheduleAutoCheck();
-    await new Promise((r) => setTimeout(r, 60));
+    t.mock.timers.tick(19);
+    assert.deepEqual(calls, []);
+    t.mock.timers.tick(1);
+    while (checker.state.status !== 'latest') await new Promise(setImmediate);
     assert.deepEqual(calls, ['direct']);
     assert.deepEqual(proxyCalls, []);
-    assert.equal(checker.state.status, 'latest');
   });
 
-  it('uses fresh cache during startup auto-check and skips stale or disabled checks', async (t) => {
+  it('uses a fresh cache for the startup auto-check instead of requesting', async (t) => {
     const now = 1_700_000_000_000;
     const { checker, cacheFile, proxyCalls, directCalls } = downloadFixture(t, { checker: {
       autoCheck: true, now: () => now, isGateOpen: () => false,
@@ -176,6 +180,20 @@ describe('UpdateChecker routing & auto-check', () => {
     assert.deepEqual([...proxyCalls, ...directCalls], []);
     assert.equal(checker.state.status, 'available');
     assert.equal(checker.state.available?.tag, 'v0.5.1');
+  });
+
+  it('reports a timeout when the answer stalls after its headers', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { checker } = downloadFixture(t, { checker: {
+      proxyFetch: async (_url, init) => new Response(new ReadableStream({
+        pull(controller) {
+          t.mock.timers.tick(60_000);
+          controller.error(init?.signal?.reason);
+        },
+      }, { highWaterMark: 0 })),
+    } });
+
+    assert.deepEqual((await checker.checkNow()).error, { kind: 'timeout' });
   });
 
   it('handles HTTP rate limit and network errors cleanly', async (t) => {
@@ -377,7 +395,9 @@ describe('UpdateChecker downloads and installation', () => {
     for (const dir of [obsoleteDir, activePartialDir, currentVersionDir, otherUpdateDir]) {
       mkdirSync(dir, { recursive: true });
     }
-    writeFileSync(join(activePartialDir, `${packageName}.part.123`), 'partial');
+    writeFileSync(join(activePartialDir, `${packageName}.part.${process.pid}.a`), 'partial');
+    const exited = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 }).pid;
+    for (const dir of [obsoleteDir, otherUpdateDir]) writeFileSync(join(dir, `${packageName}.part.${exited}.a`), 'partial');
 
     const state = await checker.downloadUpdate();
     assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, packageUrl]);
@@ -397,7 +417,7 @@ describe('UpdateChecker downloads and installation', () => {
     assert.equal(existsSync(obsoleteDir), false);
     assert.ok(existsSync(activePartialDir));
     assert.ok(existsSync(currentVersionDir));
-    assert.ok(existsSync(otherUpdateDir));
+    assert.deepEqual(readdirSync(otherUpdateDir), []);
 
     const refreshed = await checker.checkNow();
     assert.equal(refreshed.status, 'ready');
@@ -549,6 +569,22 @@ describe('UpdateChecker downloads and installation', () => {
     assert.deepEqual(readdirSync(destDir), []);
   });
 
+  it('lets a slow download finish as long as data keeps arriving', { timeout: 3_000 }, async (t) => {
+    let sent = 0;
+    const { checker } = downloadFixture(t, {
+      packageResponse: () => new Response(new ReadableStream({
+        pull(controller) {
+          if (sent === packageBytes.length) return controller.close();
+          t.mock.timers.tick(59_000);
+          controller.enqueue(packageBytes.subarray(sent, ++sent));
+        },
+      }, { highWaterMark: 0 })),
+    });
+    await checker.checkNow();
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    assert.equal((await checker.downloadUpdate()).status, 'ready');
+  });
+
   it('cancels the active stream, removes its partial file and restores availability', { timeout: 3_000 }, async (t) => {
     let packageSignal: AbortSignal | null | undefined;
     let streamCancelled = false;
@@ -619,11 +655,39 @@ describe('UpdateChecker downloads and installation', () => {
     assert.equal(launch.mock.callCount(), 0);
   });
 
+  it('drops the staged update if another profile appeared while it was prepared', async (t) => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
+    const signature = sign(null, Buffer.from(checksums), privateKey).toString('base64');
+    let otherProfiles = 0;
+    const discard = t.mock.fn(async () => {});
+    const requestQuitForInstall = t.mock.fn();
+    const { checker, states } = downloadFixture(t, {
+      signature,
+      checker: {
+        publicKeyPem, requestQuitForInstall, otherRunningProfiles: () => otherProfiles,
+        prepareInstall: async () => {
+          assert.equal(states.at(-1)?.status, 'installing');
+          otherProfiles = 1;
+          return { requiresQuit: true, launch: () => {}, discard };
+        },
+      },
+    });
+    await checker.checkNow();
+    await checker.downloadUpdate();
+
+    assert.deepEqual((await checker.installUpdate()).error, { kind: 'otherProfilesRunning', count: 1 });
+    assert.equal(discard.mock.callCount(), 1);
+    assert.equal(requestQuitForInstall.mock.callCount(), 0);
+  });
+
   it('reports a non-quit launch rejection and retains the verified package for retry', async (t) => {
     const launch = t.mock.fn(async () => { throw new Error('Could not open installer'); });
+    const onError = t.mock.fn();
     const { checker } = downloadFixture(t, {
       packageName: 'Anyu-0.5.1-mac-arm64.dmg',
       checker: {
+        onError,
         getTarget: () => ({ platform: 'darwin', arch: 'arm64' }),
         prepareInstall: async () => ({ requiresQuit: false, launch }),
       },
@@ -636,6 +700,7 @@ describe('UpdateChecker downloads and installation', () => {
     assert.equal(launch.mock.callCount(), 1);
     assert.equal(state.status, 'error');
     assert.deepEqual(state.error, { kind: 'install', detail: 'Could not open installer' });
+    assert.equal(onError.mock.calls[0]?.arguments[0], 'install');
     assert.deepEqual(state.ready, ready);
   });
 });

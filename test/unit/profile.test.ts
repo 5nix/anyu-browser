@@ -29,6 +29,7 @@ test('normalize: geolocation counts only when complete and in range', () => {
   assert.equal(normalizeProfile({ geolocation: { latitude: 1, longitude: 2 } }, base).geolocation, null);
   assert.equal(normalizeProfile({ geolocation: { latitude: 91, longitude: 0, accuracy: 10 } }, base).geolocation, null);
   assert.equal(normalizeProfile({ geolocation: 'here' }, base).geolocation, null);
+  assert.throws(() => validateProfile({ geolocation: { latitude: 1, longitude: 2 } }, { ...base, geolocation: ok }));
 });
 
 test('normalize: rejects invalid values with a field-specific error', () => {

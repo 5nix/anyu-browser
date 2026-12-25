@@ -129,13 +129,14 @@ export class Downloads {
   }
 
   clearRange(from: number, to: number): void {
-    const removed = this.list.filter(d => d.started >= from && d.started <= to);
-    for (const d of removed) { this.items.delete(d.id); this.repo.remove(d.id); }
-    this.list = this.list.filter(d => d.started < from || d.started > to);
+    const removed = new Set(this.list.filter(d => d.started >= from && d.started <= to && !this.items.has(d.id)));
+    for (const d of removed) this.repo.remove(d.id);
+    this.list = this.list.filter(d => !removed.has(d));
     this.changed();
   }
 
   clear(): void {
+    for (const item of this.items.values()) item.cancel();
     this.list = [];
     this.items.clear();
     this.changed();

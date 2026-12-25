@@ -24,15 +24,18 @@ export function applyUaHeaders(headers: Record<string, string>, id: Identity): R
   return next;
 }
 
+function documentUaMode(url: string, overrideOf: (origin: string) => UaMode | null): UaMode {
+  const origin = normalizeSiteOrigin(url);
+  return origin ? effectiveUa(origin, overrideOf(origin)) : 'chromium';
+}
+
 export function resolveRequestUaMode(
   details: { url: string; resourceType: string; webContentsId?: number },
   overrideOf: (origin: string) => UaMode | null,
   tabModeOf: (wcId: number) => UaMode | undefined,
 ): UaMode {
+  if (details.resourceType === 'mainFrame') return documentUaMode(details.url, overrideOf);
   const origin = normalizeSiteOrigin(details.url);
-  if (details.resourceType === 'mainFrame') {
-    return origin ? effectiveUa(origin, overrideOf(origin)) : 'chromium';
-  }
   if (origin && (overrideOf(origin) !== null || builtinUa(origin) !== null)) {
     return effectiveUa(origin, overrideOf(origin));
   }
@@ -65,16 +68,12 @@ export function createSiteUaController(options: {
     }
   };
 
-  const syncUrl = (wcId: number, url: string) => {
-    const origin = normalizeSiteOrigin(url);
-    syncMode(wcId, origin ? effectiveUa(origin, overrideOf(origin)) : 'chromium');
-  };
+  const syncUrl = (wcId: number, url: string) => syncMode(wcId, documentUaMode(url, overrideOf));
 
   return {
     prepareTab(wc) {
       const wcId = wc.id;
-      const initialOrigin = normalizeSiteOrigin(wc.getURL());
-      const initialMode = initialOrigin ? effectiveUa(initialOrigin, overrideOf(initialOrigin)) : 'chromium';
+      const initialMode = documentUaMode(wc.getURL(), overrideOf);
       const handle = applyFingerprint(wc, commandsFor(initialMode));
       tabs.set(wcId, { mode: initialMode, handle });
       wc.on('did-start-navigation', (e) => {

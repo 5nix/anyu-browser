@@ -16,11 +16,10 @@ test('sources can be added, renamed and removed without losing selection or open
     await withTarget(port, settingsTarget, (send) => send('Input.insertText', { text }));
   };
   const addText = async (text) => {
-    await click('#add-source');
-    await click('#toggle-paste');
+    await click('.new-source button:nth-of-type(3)');
     await input('#paste-text', text);
     await click('#paste-import');
-    await waitFor(() => settings("!document.querySelector('#source-editor')"));
+    await waitFor(() => settings("!document.querySelector('#paste')"));
   };
   await shell("cave.openSettings('nodes')");
   await waitFor(() => settings("document.querySelector('[data-section=nodes]:not([hidden]) .source-card')"));
@@ -34,7 +33,7 @@ test('sources can be added, renamed and removed without losing selection or open
   await withTarget(port, settingsTarget, (send) => send('Input.insertText', { text: 'Fixture offline' }));
   await click(`${card(sources[1])} .source-save`);
   await waitFor(() => settings(`document.querySelector(${JSON.stringify(card(sources[1]) + ' .label b')})?.textContent === 'Fixture offline'`));
-  await click('#delays');
+  for (const id of sources) await click(`${card(id)} .source-delay`);
   await waitFor(async () => {
     const statuses = await settings('cave.panelData().then(d => d.nodes.nodes.map(n => n.delay.status))');
     return statuses.includes('measured') && statuses.includes('timeout');

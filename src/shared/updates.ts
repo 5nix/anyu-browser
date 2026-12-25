@@ -110,13 +110,12 @@ export function isAllowedGithubReleaseUrl(raw: unknown): raw is string {
   return url.pathname === '/5nix/anyu-browser' || url.pathname.startsWith('/5nix/anyu-browser/');
 }
 
-export function isAllowedGithubAssetUrl(raw: unknown, expectedTag?: string, expectedName?: string): raw is string {
+export function isAllowedGithubAssetUrl(raw: unknown, expectedTag: string, expectedName: string): raw is string {
   if (typeof raw !== 'string' || !URL.canParse(raw)) return false;
   const url = new URL(raw);
   const prefix = '/5nix/anyu-browser/releases/download/';
   if (url.protocol !== 'https:' || url.host !== 'github.com' || url.username || url.password
     || !url.pathname.startsWith(prefix)) return false;
-  if (expectedTag === undefined || expectedName === undefined) return true;
   if (![expectedTag, expectedName].every(isAssetPathSegment)) return false;
 
   // The URL parser normalizes dot segments. Check the original path as well.

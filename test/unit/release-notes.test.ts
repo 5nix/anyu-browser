@@ -3,7 +3,7 @@ import { it } from 'node:test';
 // @ts-expect-error The standalone release script has no TypeScript declarations.
 import { composeReleaseNotes, renderDownloadSection } from '../../scripts/release-notes.mjs';
 
-it('renders direct download links, sizes, and checksum metadata in order', () => {
+it('renders direct download links and checksum metadata in order', () => {
   const section = renderDownloadSection({
     repo: '5nix/anyu-browser',
     tag: 'v0.8.0',
@@ -35,10 +35,10 @@ it('replaces an existing download section or inserts before unsigned notice', ()
   });
 
   const replaced = composeReleaseNotes({
-    existingNotes: 'Intro\n\n## 下载\n\n旧表格\n\n## 许可\n\nMPL-2.0\n',
+    existingNotes: 'Intro\n\n## 下载\n\n| 平台 |\n| --- |\n| 旧表格 |\n\n## 许可\n\nMPL-2.0\n',
     downloadSection,
   });
-  assert.ok(!replaced.includes('旧表格'));
+  assert.ok(!replaced.includes('旧表格') && !replaced.includes('| 平台 |\n| --- |\n|'));
   assert.ok(replaced.includes('Anyu-0.8.0-mac-arm64.dmg'));
   assert.ok(replaced.includes('## 许可\n\nMPL-2.0'));
 

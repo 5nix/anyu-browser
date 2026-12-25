@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test, type TestContext } from 'node:test';
 import { ProfileManager, type ProfileManagerOptions } from '../../src/main/profiles.ts';
 import { defaultProfile } from '../../src/shared/profile.ts';
@@ -133,6 +134,30 @@ test('lock ownership and PID liveness protect current, running and default profi
   await assert.rejects(readFile(join(active.dir, 'profile.json')), { code: 'ENOENT' });
 });
 
+test('instances see each other, also one started on a folder that is in no list', async t => {
+  const alive = new Set([1, 2]);
+  const { dir, open } = await fixture(t, { isPidAlive: pid => alive.has(pid) });
+  const listed = await open({ pid: 1 });
+  const unlisted = await open({ pid: 2, explicitProfileDir: join(dir, 'elsewhere') });
+  listed.markCurrentRunning();
+  unlisted.markCurrentRunning();
+  assert.equal(await listed.otherInstanceCount(), 1);
+  assert.equal(await unlisted.otherInstanceCount(), 1);
+  // Left behind by a crash.
+  alive.delete(2);
+  assert.equal(await listed.otherInstanceCount(), 0);
+  alive.add(2);
+  assert.equal(await listed.otherInstanceCount(), 1);
+  unlisted.releaseCurrentLock();
+  assert.equal(await listed.otherInstanceCount(), 0);
+  // 0.9.1 leaves only this lock. After a restart its PID can belong to any other process.
+  const lock = join((await listed.create({ name: 'Older version' })).dir, '.cave-lock.json');
+  await writeFile(lock, JSON.stringify({ pid: 2 }));
+  assert.equal(await listed.otherInstanceCount(), 1);
+  await utimes(lock, 0, 0);
+  assert.equal(await listed.otherInstanceCount(), 0);
+});
+
 test('clearCache removes only the caches of an idle environment, including earlier leftovers', async t => {
   const { open } = await fixture(t, { isPidAlive: pid => pid === 42 });
   const manager = await open();
@@ -186,7 +211,11 @@ test('directory import normalizes profile settings and copies selected data file
   await writeFile(join(source, 'profile.json'), '[]');
   await assert.rejects(manager.importDirectory(source), /Invalid profile.json/);
   await writeFile(join(source, 'profile.json'), JSON.stringify({ egressCountry: 'jp', locale: 'ja', unknown: true }));
-  await writeFile(join(source, 'cave.sqlite'), 'database');
+  // Left open, so the row is still only in the WAL.
+  const database = new DatabaseSync(join(source, 'cave.sqlite'));
+  t.after(() => database.close());
+  database.exec("PRAGMA journal_mode = WAL; CREATE TABLE kept (url TEXT); INSERT INTO kept VALUES ('https://example.com/')");
+  database.exec(`CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); INSERT INTO prefs VALUES ('accent', '"blue"')`);
   await writeFile(join(source, 'runtime.yaml'), 'runtime');
   await writeFile(join(source, '.cave-lock.json'), JSON.stringify({ pid: process.pid }));
   await writeFile(join(source, 'browser', 'SingletonLock'), 'browser lock');
@@ -195,7 +224,10 @@ test('directory import normalizes profile settings and copies selected data file
   assert.equal(imported.egressCountry, 'JP');
   assert.equal(imported.running, false);
   assert.equal((await json(join(imported.dir, 'profile.json'))).unknown, undefined);
-  assert.equal(await readFile(join(imported.dir, 'cave.sqlite'), 'utf8'), 'database');
+  const copy = new DatabaseSync(join(imported.dir, 'cave.sqlite'));
+  assert.equal(copy.prepare('SELECT url FROM kept').get()?.url, 'https://example.com/');
+  assert.equal(copy.prepare("SELECT 1 FROM prefs WHERE key = 'accent'").get(), undefined);
+  copy.close();
   for (const file of ['runtime.yaml', '.cave-lock.json', 'browser/SingletonLock']) {
     await assert.rejects(readFile(join(imported.dir, file)), { code: 'ENOENT' });
   }

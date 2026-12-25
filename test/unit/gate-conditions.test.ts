@@ -6,6 +6,7 @@ import { gateConditions } from '../../src/shared/gate-conditions.ts';
 test('conditions reflect gate states and exposed facts without inventing a report', () => {
   let f = initialGate('QM');
   assert.deepEqual(gateConditions(viewGate(f)), { switch: 'ok', core: 'unknown', node: 'unknown', exit: 'unknown' });
+  assert.equal(gateConditions(viewGate(f), { coreUp: false }).core, 'unknown');
   f = reduceGate(f, { type: 'core-down' });
   assert.equal(gateConditions(viewGate(f), { coreUp: false }).core, 'failed');
   f = reduceGate(f, { type: 'core-up', hasNode: false });

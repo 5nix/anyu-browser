@@ -11,10 +11,13 @@ import { builtinUa, uaModeLabel, UA_MODES, type UaPreference } from '../../share
 import { switchText } from '../../shared/switch.ts';
 import { cave } from '../bridge.ts';
 import { DownloadActions, DownloadFileStatus, DownloadTime, useDownloadDateFormat } from '../download-row.tsx';
-import { ConditionList, GateSummary, gateStatus, regionName } from '../gate-status.tsx';
+import { ConditionList, GateSummary, gateStatus } from '../gate-status.tsx';
 import { Icon, Mark, useCave } from '../ui/index.tsx';
 import { ExternalCredentials, ExternalEndpoint, NodeList, ThemePicker, protocol, type ExternalDraft } from '../proxy-controls.tsx';
 import { Dialog, type DialogRequest } from '../ui/dialog.tsx';
+import { formatBytes } from '../ui/logic.ts';
+
+const errorText = (err: any) => String(err.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 type Props = { active: boolean; state: ShellState; data: PanelData; act: (fn: () => Promise<unknown>, key?: string) => Promise<void>; busy: Set<string>; confirm: (title: string, body: string, ok: string, danger?: boolean) => Promise<boolean>; checks: CheckItem[]; runChecks: () => Promise<void> };
 function OverviewSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
@@ -32,7 +35,7 @@ function OverviewSection({ active, state, data, act, confirm, checks, runChecks,
     { name: t('set.conditions.leaks'), ids: [3, 7, 8, 9], icon: 'shield' },
     { name: t('set.conditions.identity'), ids: [4, 5, 12, 13], icon: 'fingerprint' },
   ];
-  // Option B's fix for a wrong exit: nodes already seen exiting in the right country, or changing the profile to the country observed.
+  // The fix for a wrong exit: nodes already seen exiting in the right country, or changing the profile to the country observed.
   const exitFix = () => {
     const wanted = data.profile.egressCountry, verified = data.nodes.nodes.filter(n => !(n.name === data.nodes.selected?.node && n.source === data.nodes.selected?.source) && n.country === wanted && n.delay.status !== 'timeout');
     const switchTo = async (n: typeof verified[number]) => { const current = data.nodes.nodes.find(x => x.name === data.nodes.selected?.node && x.source === data.nodes.selected?.source); if (current && !await confirm(t('set.nodes.switchTitle'), switchText(current, n, wanted), t('set.nodes.switch'))) return; await act(() => cave.selectNode(n.source, n.name)); };
@@ -129,6 +132,15 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
   </div>;
 }
 
+// Only what the user changed is held: it survives state broadcasts, and everything else follows the saved values.
+function useDraft<T extends Record<string, string>>(saved: T) {
+  const [edits, setEdits] = useState<Partial<T>>({});
+  const without = (from: Partial<T>, same: Partial<T>) => Object.fromEntries(Object.entries(from).filter(([key, value]) => value !== same[key])) as Partial<T>;
+  const set = (key: keyof T, value: string) => setEdits(prev => without({ ...prev, [key]: value }, saved));
+  const drop = (sent: T) => setEdits(prev => without(prev, sent));
+  return [{ ...saved, ...edits } as T, set, drop] as const;
+}
+
 function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const [editor, setEditor] = useState(false), [subUrl, setSubUrl] = useState(''), [subVia, setSubVia] = useState<SubscriptionVia>('direct');
   const [pasteOpen, setPasteOpen] = useState(false), [pasteText, setPasteText] = useState('');
@@ -136,8 +148,8 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const [editingSource, setEditingSource] = useState<string | null>(null), [replacement, setReplacement] = useState('');
   const nodes = data.nodes.nodes, selected = data.nodes.selected;
   const mode = data.profile.connectionMode;
-  const [ext, setExt] = useState<ExternalDraft>(() => ({ ...data.profile.externalProxy, port: data.profile.externalProxy.port ? String(data.profile.externalProxy.port) : '' }));
-  const setExtField = (key: keyof ExternalDraft, value: string) => setExt(prev => ({ ...prev, [key]: value }));
+  const proxy = data.profile.externalProxy;
+  const [ext, setExtField, dropExt] = useDraft<ExternalDraft>({ ...proxy, port: proxy.port ? String(proxy.port) : '' });
   const [collapsedDraft, setCollapsedDraft] = useState<string[] | null>(null);
   const collapsedSources = collapsedDraft ?? data.collapsedSources;
   const toggleSource = (id: string) => {
@@ -146,15 +158,13 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     void act(() => cave.setCollapsedSources(next)).finally(() => setCollapsedDraft(current => current === next ? null : current));
   };
   const infoTip = (detail: string) => <span class="info-tip" tabIndex={0} aria-label={t('set.nodes.details')} onClick={e => { e.preventDefault(); e.stopPropagation(); }}><Icon name="info" /><span class="info-pop">{detail}</span></span>;
-  const connRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (connRef.current?.contains(document.activeElement)) return;
-    const p = data.profile.externalProxy;
-    setExt({ ...p, port: p.port ? String(p.port) : '' });
-  }, [data.profile]);
-  const saveConnection = () => act(() => cave.updateProfile({
-    externalProxy: { ...ext, protocol: ext.protocol as 'socks5' | 'http', host: ext.host.trim(), port: Number(ext.port) || 0 },
-  }), 'connection');
+  const saveConnection = () => {
+    let stored = false;
+    void act(async () => {
+      await cave.updateProfile({ externalProxy: { ...ext, protocol: ext.protocol as 'socks5' | 'http', host: ext.host.trim(), port: Number(ext.port) || 0 } });
+      stored = true;
+    }, 'connection').then(() => { if (stored) dropExt(ext); });
+  };
   const isSelected = (n: typeof nodes[number]) => n.source === selected?.source && n.name === selected?.node;
   const select = async (n: typeof nodes[number]) => {
     if (isSelected(n) && n.delay.status !== 'timeout') return;
@@ -208,7 +218,7 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     {showHero && pasteOpen && pasteEditor}
     <h2>{t('set.nodes.title')}</h2>
     <div class="group"><h3>{t('set.nodes.connection')}</h3>
-    <div class="card" ref={connRef}>
+    <div class="card">
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeSystem')}</b><small>{t('set.nodes.modeSystemHint')} {infoTip(t('set.nodes.modeSystemDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'system'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'system' }), 'connection')} /></label>
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeIndependent')}</b><small>{t('set.nodes.modeIndependentHint')} {infoTip(t('set.nodes.modeIndependentDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'independent'} disabled={busy.has('connection') || cave.platform !== 'win32'} onChange={() => act(() => cave.updateProfile({ connectionMode: 'independent' }), 'connection')} /></label>
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeExternal')}</b><small>{t('set.nodes.modeExternalHint')} {infoTip(t('set.nodes.modeExternalDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'external'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'external' }), 'connection')} /></label>
@@ -372,38 +382,36 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
   </div>;
 }
 
-function EnvSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function EnvSection({ active, data, act, confirm, busy }: Props) {
   const values = (p: Profile) => ({ egressCountry:p.egressCountry, timezone:p.timezone, locale:p.locale, acceptLanguages:p.acceptLanguages.join(', '), platform:p.platform as string, latitude:p.geolocation ? String(p.geolocation.latitude) : '', longitude:p.geolocation ? String(p.geolocation.longitude) : '', accuracy:p.geolocation ? String(p.geolocation.accuracy) : '' });
-  const [fields, setFields] = useState(() => values(data.profile));
-  const [saved, setSaved] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (!formRef.current?.contains(document.activeElement)) setFields(values(data.profile)); }, [data.profile]);
-  const saveProfile = (e: Event) => { e.preventDefault(); const num = (s: string) => s.trim() === '' ? NaN : Number(s); const lat = num(fields.latitude), lon = num(fields.longitude), acc = num(fields.accuracy); void act(async () => { await cave.updateProfile({egressCountry:fields.egressCountry.trim(), timezone:fields.timezone.trim(), locale:fields.locale.trim(), acceptLanguages:fields.acceptLanguages.split(',').map(s => s.trim()).filter(Boolean), platform: fields.platform as Profile['platform'], geolocation:[lat,lon,acc].every(Number.isFinite) ? {latitude:lat,longitude:lon,accuracy:acc} : null}); (document.activeElement as HTMLElement)?.blur(); setSaved(true); setTimeout(() => setSaved(false), 1500); }, 'save'); };
+  const [fields, setField, dropFields] = useDraft(values(data.profile));
+  const [saved, setSaved] = useState(false), [refused, setRefused] = useState('');
+  const saveProfile = (e: Event) => { e.preventDefault(); const sent = fields; let stored = false; setRefused(''); const num = (s: string) => s.trim() === '' ? NaN : Number(s); const lat = num(fields.latitude), lon = num(fields.longitude), acc = num(fields.accuracy); const location = [sent.latitude, sent.longitude, sent.accuracy].every(s => !s.trim()) ? null : {latitude:lat,longitude:lon,accuracy:acc}; void act(async () => { try { await cave.updateProfile({egressCountry:fields.egressCountry.trim(), timezone:fields.timezone.trim(), locale:fields.locale.trim(), acceptLanguages:fields.acceptLanguages.split(',').map(s => s.trim()).filter(Boolean), platform: fields.platform as Profile['platform'], geolocation: location}); stored = true; } catch (err) { setRefused(errorText(err)); } }, 'save').then(() => { if (!stored) return; dropFields(sent); setSaved(true); setTimeout(() => setSaved(false), 1500); }); };
   return <section data-section="env" class="entering" hidden={!active}>
     <h2>{t('set.env.title')}</h2>
     <p class="intro">{t('set.env.intro')}</p>
     <ProfilesGroup active={active} data={data} act={act} confirm={confirm} busy={busy} />
-    <form ref={formRef} id="profile" onSubmit={saveProfile}>
+    <form id="profile" onSubmit={saveProfile}>
       <h2 class="subheading">{t('set.env.current')}</h2>
       <div class="group">
         <h3>{t('set.env.region')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.overview.country')}</b><small>{t('set.env.countryHint')}</small></div><input name="egressCountry" value={fields.egressCountry} onInput={e => setFields({...fields, egressCountry: e.currentTarget.value})} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></label>
-          <label class="row"><div class="label"><b>{t('set.env.timezone')}</b><small>{t('set.env.timezoneHint')}</small></div><input name="timezone" value={fields.timezone} onInput={e => setFields({...fields, timezone: e.currentTarget.value})} list="zones" spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.overview.country')}</b><small>{t('set.env.countryHint')}</small></div><input name="egressCountry" value={fields.egressCountry} onInput={e => setField('egressCountry', e.currentTarget.value)} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></label>
+          <label class="row"><div class="label"><b>{t('set.env.timezone')}</b><small>{t('set.env.timezoneHint')}</small></div><input name="timezone" value={fields.timezone} onInput={e => setField('timezone', e.currentTarget.value)} list="zones" spellcheck={false} /></label>
           <div class="row"><div class="label"><b>{t('set.env.location')}</b><small>{t('set.env.locationHint')}</small></div>
-            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setFields({...fields, latitude: e.currentTarget.value})} placeholder={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setFields({...fields, longitude: e.currentTarget.value})} placeholder={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setFields({...fields, accuracy: e.currentTarget.value})} placeholder={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></div>
+            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setField('latitude', e.currentTarget.value)} placeholder={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setField('longitude', e.currentTarget.value)} placeholder={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setField('accuracy', e.currentTarget.value)} placeholder={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></div>
         </div>
       </div>
       <div class="group">
         <h3>{t('set.env.languagePlatform')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.env.language')}</b><small>{t('set.env.languageHint')}</small></div><input name="locale" value={fields.locale} onInput={e => setFields({...fields, locale: e.currentTarget.value})} spellcheck={false} /></label>
-          <label class="row"><div class="label"><b>{t('set.env.acceptLabel')}</b><small>{t('set.env.acceptHint')}</small></div><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setFields({...fields, acceptLanguages: e.currentTarget.value})} spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.env.language')}</b><small>{t('set.env.languageHint')}</small></div><input name="locale" value={fields.locale} onInput={e => setField('locale', e.currentTarget.value)} spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.env.acceptLabel')}</b><small>{t('set.env.acceptHint')}</small></div><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setField('acceptLanguages', e.currentTarget.value)} spellcheck={false} /></label>
           <label class="row"><div class="label"><b>{t('set.env.platform')}</b><small id="platform-hint">{t('set.env.platformHint', {platform: data.hostPlatform})}</small></div>
-            <select name="platform" value={fields.platform} onInput={e => setFields({...fields, platform: e.currentTarget.value})}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
+            <select name="platform" value={fields.platform} onInput={e => setField('platform', e.currentTarget.value)}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
         </div>
       </div>
-      <div class="savebar"><span id="profile-msg">{saved ? t('set.env.saved') : ''}</span><button class="btn primary" type="submit" disabled={busy.has('save')}>{t('set.env.save')}</button></div>
+      <div class="savebar"><span id="profile-msg" role="status" class={refused ? 'refused' : undefined}>{refused || (saved ? t('set.env.saved') : '')}</span><button class="btn primary" type="submit" disabled={busy.has('save')}>{t('set.env.save')}</button></div>
     </form>
     <datalist id="zones">{Intl.supportedValuesOf('timeZone').map(z => <option value={z} />)}</datalist>
   </section>;
@@ -481,7 +489,7 @@ function StorageGroup({ active, state, data, act, confirm, busy, cleared, onClea
   </div>;
 }
 
-function PrivacySection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function PrivacySection({ active, state, data, act, confirm, busy }: Props) {
   const host = (() => { try { return new URL(state.site).host; } catch { return ''; } })();
   const [range, setRange] = useState('all');
   const [history, setHistory] = useState(true);
@@ -563,7 +571,7 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
   </section>;
 }
 
-function DownloadsSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function DownloadsSection({ active, state, act, busy }: Props) {
   const dateFormat = useDownloadDateFormat(state);
   const isDefault = state.downloadsDir === state.defaultDownloadsDir;
   return <section data-section="downloads" class="entering" hidden={!active}>
@@ -610,7 +618,7 @@ function DownloadsSection({ active, state, data, act, confirm, checks, runChecks
   </section>;
 }
 
-function AppearanceSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function AppearanceSection({ active, state }: Props) {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   useEffect(() => { const media = matchMedia('(prefers-color-scheme: dark)'); const change = () => setDark(media.matches); media.addEventListener('change', change); return () => media.removeEventListener('change', change); }, []);
   const [kind, setKind] = useState<SearchEngine['kind']>(state.searchEngine.kind);
@@ -703,16 +711,6 @@ function formatUpdateError(err: UpdateError, hasRelease: boolean): string {
     case 'otherProfilesRunning': return t('set.about.errOtherProfilesRunning', { count: err.count });
   }
   return err satisfies never;
-}
-
-function formatBytes(bytes: number): string {
-  const kb = 1024;
-  const mb = kb * 1024;
-  if (bytes < kb) return `${bytes} B`;
-  const gb = mb * 1024;
-  if (bytes < mb) return `${(bytes / kb).toFixed(1)} KB`;
-  if (bytes < gb) return `${(bytes / mb).toFixed(1)} MB`;
-  return `${(bytes / gb).toFixed(2)} GB`;
 }
 
 function AboutProgress({ progress }: { progress: ShellState['update']['progress'] }) {
@@ -846,7 +844,7 @@ export function SettingsView() {
   const contentRef = useRef<HTMLElement>(null);
   const refresh = async () => { const next = await cave.panelData(); if (next) setData(next); };
   const runChecks = async () => { const next = await cave.runChecks(); if (Array.isArray(next)) setChecks(next); };
-  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice(String(err.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
+  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice(errorText(err)); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
   const confirm = (title: string, body: string, ok: string, danger = false) => new Promise<boolean>(resolve => setDialog({title, body, ok, danger, resolve}));
   useEffect(() => { cave.on('section', setSection); void refresh(); void runChecks(); }, []);
   useEffect(() => { if (state) void refresh(); }, [state]);

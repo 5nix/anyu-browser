@@ -78,7 +78,7 @@ export function composeReleaseNotes({ existingNotes, downloadSection }) {
   if (!existingNotes || !existingNotes.trim()) return `${section}\n`;
 
   const normalized = existingNotes.replace(/\r\n/g, '\n');
-  const existingDownload = /^## 下载\s*\n[\s\S]*?(?=\n## |\s*$)/m;
+  const existingDownload = /(?<=^|\n)## 下载[ \t]*(?=\n|$)[\s\S]*?(?=\n+## |\n*$)/;
   if (existingDownload.test(normalized)) {
     return `${normalized.replace(existingDownload, section).trimEnd()}\n`;
   }

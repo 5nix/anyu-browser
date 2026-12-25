@@ -1,5 +1,5 @@
-// What floats above the page. Every surface is an element of the window's overlay page: one
-// Modal surfaces cover the window; non-modal suggestions occupy only their measured bounds.
+// What floats above the page. Every surface is an element of the window's overlay page. A card
+// with a measured size bounds the view to itself; the prompt cards cover the window.
 import type { View, WebContents, WebContentsView } from 'electron';
 import type { Rect, ShellState, SurfaceName } from '../../shared/ipc.ts';
 
@@ -120,7 +120,7 @@ export class Surfaces {
     this.overlay.setBounds({ x: 0, y: 0, width, height });
   }
 
-  setBounds(r: Rect, name: SurfaceName = 'suggestions', generation: number): boolean {
+  setBounds(r: Rect, name: SurfaceName, generation: number): boolean {
     if (this.disposed || this.open_ !== name || this.generation !== generation || !r || ![r.x, r.y, r.width, r.height].every(Number.isFinite)) return false;
     const { width, height } = this.windowSize();
     const anchor = name === 'suggestions' ? this.anchors.suggestions : undefined;

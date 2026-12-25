@@ -1454,8 +1454,8 @@ export class ShellWindow implements TabHost {
       if (mouse.type === 'mouseLeave') this.peek.leave();
       return;
     }
-    const { edge, rail, sideTop } = METRICS, side = this.host.tabLayout() === 'side';
-    const over = mouse.type !== 'mouseLeave' && (this.fullscreen ? (side ? mouse.x : mouse.y) < edge : side && mouse.x < rail && mouse.y >= sideTop);
+    const { edge, rail, bar } = METRICS, side = this.host.tabLayout() === 'side';
+    const over = mouse.type !== 'mouseLeave' && (this.fullscreen ? (side ? mouse.x : mouse.y) < edge : side && mouse.x < rail && mouse.y >= bar);
     // A press on the rail already does what it was for; the sidebar need not follow it.
     if (mouse.type === 'mouseDown') this.pressedOnRail = over && !this.fullscreen;
     else if (!over) this.pressedOnRail = false;

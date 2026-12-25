@@ -1,11 +1,12 @@
 /* The window chrome. Top layout: tab strip over toolbar, like Chrome. Side layout: a sidebar
    with the toolbar on top and tabs listed below. The page itself is a separate view
    laid over the rest of this document by the main process; the sizes both sides share
-   (--strip, --toolbar, --side, --gap, --rail) come from shared/layout.ts, set by shell.tsx.
+   (--strip, --toolbar, --side, --gap, --bar) come from shared/layout.ts, set by shell.tsx.
 
    Dragging the window: only the two .drag elements are drag regions, and they only ever lie
    where the chrome is what you see: #drag-bar is the top band (the tab strip, or the caption
-   band on Windows/Linux; with the sidebar, the strip above the page), #drag-side the sidebar. A drag region takes the mouse from whatever
+   band on Windows/Linux; on macOS with the sidebar, the strip above the page), #drag-side the sidebar;
+   #band is the title band that stands in for them while the chrome is hidden. A drag region takes the mouse from whatever
    is drawn above it, another view included, so none may reach under the page, and while the
    overlay covers the window (body.covered) there is none at all. */
 html, body { height: 100%; overflow: hidden; }
@@ -13,33 +14,74 @@ html, body { height: 100%; overflow: hidden; }
 body { background: var(--frame); user-select: none; display: grid; }
 body:is([data-material], .collapsed) { background: transparent; }
 .drag { -webkit-app-region: drag; }
+#app-mark { position: absolute; left: 14px; top: calc((var(--caption) - 20px) / 2); width: 20px; height: 20px; color: var(--text-2); pointer-events: none; }
+#app-mark svg { display: block; width: 100%; height: 100%; }
 #drag-bar { grid-area: 1 / 1 / 2 / -1; }
-#drag-side { grid-area: 1 / 1 / -1 / 2; }
+#drag-side { grid-area: 1 / 1 / -1 / 4; }
 button, input, form, .tab, #find { -webkit-app-region: no-drag; }
-body:is(.covered, .fullscreen) .drag, body.collapsed #drag-side { -webkit-app-region: no-drag; }
+body:is(.covered, .fullscreen) .drag, body.collapsed :is(#drag-bar, #drag-side), body:not(.collapsed) #band, body.peek #band { -webkit-app-region: no-drag; }
 /* A drag region is taken by the OS before the page sees the press. While the address has the keyboard there are none,
    so a press anywhere outside the field reaches the document and ends the edit. */
 body:has(#address:focus) .drag { -webkit-app-region: no-drag; }
 
-/* ---- showing and hiding ----
-   One number drives it: --open, 1 for the whole chrome and 0 for what stays of it (the sidebar's icons, or the tab strip).
-   Everything that stays keeps its place in both; the rest fades with --labels while the page card, moved by the same
-   number, closes over it. --room is where the page card stands: a peeking chrome is open while the page leaves it no room. */
+/* ---- hidden chrome ----
+   One number drives it, stepped frame by frame in shell.tsx: --open is how much of the chrome is there, --room how much of
+   its place the page card leaves to it. Hiding, the chrome stands still and fades with --labels while the page card closes
+   over it, and what takes its place (the band above, the icons beside the page) appears. Peeking, it slides in over the page:
+   --open runs ahead of --room (.floating). main/shell/window.ts gives this page the size of the peeking chrome meanwhile,
+   so nothing here may be laid out by the window's width. */
 :root { --open: 1; --room: 1; }
-body { --field-h: var(--h-lg); --labels: clamp(0, (var(--open) - .4) / .6, 1); }
-body > :not(#ground, #sheet, .drag) { z-index: 2; }
-#ground { position: fixed; z-index: 1; pointer-events: none; }
-:is(#chrome-toggle, #corner .icon-btn, body.side #nav .icon-btn) { width: var(--h-md); height: var(--h-md); border-radius: 50%; }
-#chrome-toggle { position: fixed; }
-#corner { position: fixed; right: var(--gap); display: flex; align-items: center; gap: var(--s-1); opacity: calc(1 - var(--open)); }
-body:not(.collapsed):not(.sliding) #corner { visibility: hidden; }
-body.win #corner { right: calc(var(--gap) + max(0px, 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); }
-/* Fullscreen hides all of it: the chrome comes in from the edge as one piece. */
-body.collapsed.fullscreen > :not(#sheet, #handle, .drag) { translate: var(--away); }
-body.collapsed.fullscreen.folded > :not(#sheet, #handle, .drag) { visibility: hidden; }
-body.fullscreen.side { --away: calc((var(--open) - 1) * var(--side)) 0; }
-body.fullscreen.top { --away: 0 calc((var(--open) - 1) * (var(--strip) + var(--toolbar))); }
-/* A grip on the edge, which is also all there is to tell the gate's state in fullscreen. */
+body { --labels: clamp(0, (var(--open) - .35) / .65, 1); --away: 0 0; }
+body.collapsed.side:is(.floating, .fullscreen) { --away: calc((var(--open) - 1) * var(--side)) 0; }
+body.collapsed.top:is(.floating, .fullscreen) { --away: 0 calc((var(--open) - 1) * (var(--strip) + var(--toolbar))); }
+body > :is(#app-mark, #side-resize, #nav, #address-form, #find, #tools, #tabs) { translate: var(--away); opacity: var(--labels); }
+body.collapsed:is(.floating, .fullscreen) > :is(#app-mark, #side-resize, #nav, #address-form, #find, #tools, #tabs) { z-index: 2; opacity: 1; }
+body.folded > :is(#app-mark, #side-resize, #nav, #address-form, #find, #tools, #tabs) { visibility: hidden; }
+/* The floating chrome's own ground: it lies over a page, so it is opaque. */
+#ground { position: fixed; z-index: 1; left: 0; top: 0; translate: var(--away); visibility: hidden; pointer-events: none; }
+body.floating #ground { visibility: visible; }
+body.side #ground { width: var(--side); height: 100%; background: var(--panel); box-shadow: inset -1px 0 var(--line-strong); }
+body.top #ground { width: 100%; height: calc(var(--strip) + var(--toolbar)); background: linear-gradient(var(--panel) var(--strip), var(--band) 0); box-shadow: inset 0 -1px var(--line-strong); }
+
+/* The button for it stands beside the window buttons in every state, above all else. */
+#chrome-toggle { position: fixed; z-index: 3; left: var(--toggle-x); width: var(--h-md); height: var(--h-md); border-radius: 50%; }
+body { --toggle-x: calc(var(--gap) + env(titlebar-area-x, 0px)); }
+body.mac.side:not(.fullscreen) { --toggle-x: calc(var(--traffic-light-x) + var(--lights) + var(--s-3)); }
+body.mac.top:not(.fullscreen) { --toggle-x: calc(var(--traffic-light-x) + var(--lights) + 10px); }
+body.side #chrome-toggle { top: calc((var(--side-top) - var(--h-md)) / 2); }
+body.win.side:not(.fullscreen) #chrome-toggle { top: calc((var(--caption) - var(--h-md)) / 2); }
+body.top #chrome-toggle { top: calc(var(--strip) - var(--tab) / 2 - var(--h-md) / 2); }
+body.collapsed.fullscreen #chrome-toggle { translate: var(--away); }
+body.collapsed.fullscreen.folded #chrome-toggle { visibility: hidden; }
+
+#band { position: fixed; inset: 0 0 auto; height: var(--bar); display: flex; align-items: center; gap: var(--s-1); padding-left: calc(var(--toggle-x) + var(--h-md) + var(--s-3)); padding-right: var(--gap); opacity: clamp(0, 1 - var(--open) / .35, 1); }
+body.win #band { padding-right: max(var(--gap), 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--gap)); }
+body.win.side #band { height: var(--caption); }
+body.top #band { height: var(--strip); padding-top: calc(var(--strip) - var(--tab)); }
+#band-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-2); font-size: var(--fs-sm); mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); pointer-events: none; }
+#band .icon-btn { width: var(--h-md); height: var(--h-md); border-radius: 50%; }
+body:not(.collapsed):not(.sliding) :is(#band, #rail) { visibility: hidden; }
+body.floating.peek #band { opacity: 0; }
+
+/* The icons keep the sidebar's column and its spacing; they come up to the top, as there is no address above them. */
+#rail { position: fixed; left: 0; top: var(--bar); bottom: var(--gap); width: var(--rail); display: flex; flex-direction: column; align-items: center; gap: var(--s-1); }
+/* One set of icons at a time. On the way they start exactly on the sidebar's own (--rise, measured in shell.tsx), which are
+   out of sight until they are back; so an icon travels, and never shows twice. */
+body.sliding:not(.floating) #rail { translate: 0 calc(var(--open) * var(--rise, 0px)); }
+body.side.sliding:not(.floating) :is(#tabs .fav, #new-tab > svg) { visibility: hidden; }
+/* The titles go along with their icons; the address, which they pass over, makes way first. */
+body.side.sliding:not(.floating) #tabs { translate: 0 calc((var(--open) - 1) * var(--rise, 0px)); }
+body.side.sliding:not(.floating) :is(#address-form, #find) { opacity: clamp(0, (var(--open) - .75) / .25, 1); }
+body.win #rail { top: var(--caption); }
+#rail-list { flex: 0 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: var(--s-1); padding-top: var(--s-1); overflow-y: auto; scrollbar-width: none; }
+.rail-tab { position: relative; flex: none; width: var(--h-lg); height: var(--h-lg); display: grid; place-items: center; border-radius: var(--r-card); color: var(--text-2); -webkit-app-region: no-drag; }
+.rail-tab:hover { background: var(--hover); color: var(--text); }
+.rail-tab:active { background: var(--press); }
+.rail-tab.active { background: var(--frame-raised); color: var(--text); box-shadow: var(--shadow-raised); }
+.rail-audio { position: absolute; right: 1px; bottom: 1px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); }
+.rail-audio svg.icon { --i: 10; }
+
+/* A grip on the edge in fullscreen, which is also all there is to tell the gate's state there. */
 #handle { position: fixed; border-radius: var(--r-pill); background: color-mix(in srgb, var(--text-2) 45%, transparent); pointer-events: none; opacity: calc(1 - var(--open)); }
 body.side #handle { left: 3px; top: calc(50% - 19px); width: 3px; height: 38px; }
 body.top #handle { top: 3px; left: calc(50% - 19px); width: 38px; height: 3px; }
@@ -48,28 +90,20 @@ body[data-gate=closed] #handle { background: var(--danger); }
 body.side[data-gate=closed] #handle { top: var(--s-5); height: calc(100% - 2 * var(--s-5)); }
 body.top[data-gate=closed] #handle { left: var(--s-5); width: calc(100% - 2 * var(--s-5)); }
 
-/* ---- top layout ---- Hidden, the toolbar goes and the tab strip stays. */
-body.top { --foot: 8px; --toggle-x: calc(var(--traffic-light-x) + var(--lights) + 10px); grid-template: var(--strip) var(--toolbar) 1fr / auto 1fr auto auto; grid-template-areas: "tabs tabs tabs tabs" "nav address find tools" ". . . ."; }
-body:is(.win, .fullscreen).top { --toggle-x: calc(var(--gap) + env(titlebar-area-x, 0px)); }
-/* The toolbar band and, below it, the gutters around the page card. */
-body.top #ground { inset: var(--strip) 0 0; background: var(--band); opacity: var(--open); }
-body.top.floating #ground { bottom: auto; height: calc(var(--toolbar) * var(--open)); opacity: 1; box-shadow: inset 0 -1px var(--line-strong); }
-body.top.fullscreen.collapsed #ground { inset: 0 0 auto; height: calc(var(--strip) + var(--toolbar)); background: linear-gradient(var(--panel) var(--strip), var(--band) 0); }
+/* ---- top layout ---- */
+body.top { --foot: 8px; grid-template: var(--strip) var(--toolbar) 1fr / auto 1fr auto auto; grid-template-areas: "tabs tabs tabs tabs" "nav address find tools" ". . . ."; }
+/* The toolbar band, and below it the gutters around the page card. It goes with the toolbar. */
+body.top::before { content: ''; position: fixed; z-index: -1; inset: var(--strip) 0 0; background: var(--band); opacity: var(--room); }
 body.top #drag-side { display: none; }
-body.top #chrome-toggle { left: var(--toggle-x); top: calc(var(--strip) - var(--tab) / 2 - var(--h-md) / 2); }
-body.top #corner { top: calc(var(--strip) - var(--tab)); height: var(--tab); }
-body.top #tabs { padding: calc(var(--strip) - var(--tab)) calc(var(--gap) + (1 - var(--open)) * 64px) 0 calc(var(--toggle-x) + var(--h-md) + var(--s-2) - var(--foot)); align-items: center; }
-body.win.top #tabs { padding-right: calc(40px + (1 - var(--open)) * 64px + max(8px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))); }
-body.top :is(#nav, #address-form, #find, #tools) { opacity: var(--labels); }
-/* Unrolling over a page, the toolbar shows no more of its controls than there is of it. */
-body.top.floating:not(.fullscreen) :is(#nav, #tools, #find) { clip-path: inset(0 0 calc((1 - var(--open)) * var(--toolbar))); }
-body.top.floating:not(.fullscreen) #address-form { clip-path: inset(0 0 max(0px, (1 - var(--open)) * var(--toolbar) - 6px) round var(--field-r)); }
-body.top.folded :is(#nav, #address-form, #find, #tools) { visibility: hidden; }
+body.top #tabs { padding: calc(var(--strip) - var(--tab)) var(--gap) 0 0; align-items: center; }
+body.top #tabs { padding-left: calc(var(--toggle-x) + var(--h-md) + var(--s-2) - var(--foot)); }
+body.win.top #tabs { padding-right: calc(40px + max(8px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))); }
+body.fullscreen.top #tabs { padding-right: var(--gap); }
 body.top #nav, body.top #find, body.top #tools { display: flex; align-items: center; }
 body.top #nav { padding: 0 8px 0 var(--gap); gap: 2px; }
 body.top #tools { padding: 0 var(--gap) 0 8px; gap: 2px; }
 /* The toolbar band: a pill address field and round buttons, all centred in the band. */
-body.top #address-form { --field-r: calc(var(--field-h) / 2); align-self: center; background: var(--band-field); box-shadow: inset 0 0 0 1px var(--sep); }
+body.top #address-form { --field-r: calc(var(--h-lg) / 2); align-self: center; background: var(--band-field); box-shadow: inset 0 0 0 1px var(--sep); }
 body.top :is(#nav, #find, #tools) .icon-btn { width: var(--button); height: var(--button); border-radius: 50%; }
 body.top #tablist { display: flex; gap: 2px; min-width: 0; flex: 0 1 auto; align-self: stretch; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 0 var(--foot); scroll-padding-inline: var(--foot); --edge: to right; animation-timeline: scroll(self x); }
 body.top .tab { flex: 0 1 auto; width: 220px; max-width: 240px; min-width: 40px; height: var(--tab); padding: 0 var(--s-2) 0 var(--s-3); gap: var(--s-3); overflow: visible; container-type: inline-size; isolation: isolate; border-radius: var(--r-card) var(--r-card) 0 0; }
@@ -88,10 +122,8 @@ body.top .tab:not(.active):hover::after { background: var(--hover); }
 body.top .tab:not(.active):active::after { background: var(--press); }
 /* The active tab is cut from the toolbar band: same colour, square bottom, concave feet. The feet
    stand outside the tab's box and take no pointer events, so the tab's hit area is its own box. */
-/* As the toolbar goes, it lets go of it and becomes a pill of its own. */
-body.top .tab.active { --joined: color-mix(in srgb, var(--band) calc(var(--open) * 100%), var(--frame-raised)); background: var(--joined); border-radius: var(--r-card) var(--r-card) calc((1 - var(--open)) * var(--r-card)) calc((1 - var(--open)) * var(--r-card)); box-shadow: none; z-index: 1; }
-body.top.folded .tab.active { box-shadow: var(--shadow-raised); }
-body.top .tab.active::before, body.top .tab.active::after { content: ''; display: block; position: absolute; top: auto; bottom: 0; width: var(--foot); height: var(--foot); pointer-events: none; opacity: var(--open); }
+body.top .tab.active { background: var(--band); box-shadow: none; z-index: 1; }
+body.top .tab.active::before, body.top .tab.active::after { content: ''; display: block; position: absolute; top: auto; bottom: 0; width: var(--foot); height: var(--foot); pointer-events: none; }
 body.top .tab.active::before { left: calc(-1 * var(--foot)); background: radial-gradient(circle at 0 0, transparent calc(var(--foot) - .4px), var(--band) calc(var(--foot) + .2px)); }
 body.top .tab.active::after { right: calc(-1 * var(--foot)); background: radial-gradient(circle at 100% 0, transparent calc(var(--foot) - .4px), var(--band) calc(var(--foot) + .2px)); }
 body.top #tablist.reordering .tab.dragging { box-shadow: none; }
@@ -108,40 +140,28 @@ body.top .tab.pinned.leaving { animation-name: pin-out-x; }
 @keyframes pin-in-x { from { flex-basis: 0; min-width: 0; margin-right: -2px; opacity: 0; } }
 @keyframes pin-out-x { to { flex-basis: 0; min-width: 0; margin-right: -2px; opacity: 0; } }
 
-/* ---- side layout ----
-   One column: icons centred 24px from the window's edge, which is also the middle of the rail that stays of the sidebar.
-   The navigation row belongs to neither: it is beside the window buttons whether the sidebar is there or not. */
-body.side { --field-h: var(--row); --w: calc(var(--rail) + (var(--side) - var(--rail)) * var(--open)); --toggle-x: calc(var(--traffic-light-x) + var(--lights) + var(--s-3));
-  grid-template: var(--side-top) auto auto minmax(0, 1fr) 48px / var(--w) 1fr; grid-template-areas: "nav ." "address ." "find ." "tabs ." "tools ."; }
-body.side.fullscreen { --w: var(--side); }
-body:is(.win, .fullscreen).side { --toggle-x: calc(var(--gap) + env(titlebar-area-x, 0px)); }
-body.side #drag-bar { position: fixed; left: calc(var(--side) + 4px); top: 0; right: 0; height: var(--gap); }
-body.win.side #drag-bar, body.side.collapsed #drag-bar { left: 0; height: var(--side-top); }
-/* The ground of a sidebar that floats over the page. */
-body.side #ground { left: 0; top: var(--side-top); bottom: 0; width: var(--w); background: var(--panel); border-top-right-radius: var(--r-card); box-shadow: inset -1px 1px var(--line-strong); visibility: hidden; }
-body.side.fullscreen #ground { top: 0; border-radius: 0; box-shadow: inset -1px 0 var(--line-strong); }
-body.side.floating #ground { visibility: visible; }
-body.side #chrome-toggle { left: var(--toggle-x); top: calc((var(--side-top) - var(--h-md)) / 2); }
-body.side #corner { top: 0; height: var(--side-top); }
-/* The sidebar is about to slide over the band the corner stands in. */
-body.side.collapsed:has(:is(#tabs, #address-form, #tools):hover) #corner { opacity: 0; transition: opacity var(--dur-1) var(--ease-out) var(--dur-1); }
-body.side #nav { justify-self: start; display: flex; align-items: center; gap: var(--s-1); padding-left: calc(var(--toggle-x) + var(--h-md) + var(--s-1)); }
-body.side #address-form { --field-r: calc(var(--field-h) / 2); margin: var(--s-2) 6px var(--s-3); background: var(--field); box-shadow: inset 0 0 0 1px var(--sep); overflow: clip; }
-body.side #find { margin: 0 6px var(--s-3); }
-body.side #find-input { flex: 1; min-width: 0; }
-body.side #tabs { flex-direction: column; align-items: stretch; gap: var(--s-1); padding: 0 6px var(--s-2); }
+/* ---- side layout ---- */
+body.side { grid-template-columns: 8px 1fr auto calc(max(100%, var(--side)) - var(--side)); grid-template-rows: var(--side-top) auto auto 1fr 52px; grid-template-areas: ". nav nav ." "address address address ." "find find find ." "tabs tabs tabs ." "tools tools tools ."; }
+body.win.side { grid-template-rows: var(--caption) var(--side-top) auto auto 1fr 52px; grid-template-areas: ". . . ." "nav nav nav ." "address address address ." "find find find ." "tabs tabs tabs ." "tools tools tools ."; }
+body.win.side #nav { padding-left: 8px; }
+body.mac.side { grid-template-columns: calc(var(--traffic-light-x) + var(--lights) + var(--s-3)) 1fr auto calc(max(100%, var(--side)) - var(--side)); }
+body.mac.fullscreen.side { grid-template-columns: 0 1fr auto calc(max(100%, var(--side)) - var(--side)); }
+body.win.fullscreen.side { --caption: 0px; }
+body.fullscreen.side #nav { padding-left: var(--gap); }
+/* No band here, but the strip of frame above the page is still chrome, so it drags the window. */
+body.mac.side:not(.collapsed) #drag-bar { position: fixed; left: calc(var(--side) + 3px); top: 0; right: 0; height: var(--gap); }
+body.side #nav, body.side #tools { display: flex; align-items: center; gap: 2px; }
+body.side #nav { justify-content: flex-end; padding-right: 10px; }
+body.side #tools { box-shadow: inset 0 1px var(--sep); margin: 0 var(--gap); }
+body.side #status { order: -1; margin-right: auto; }
+body.side #address-form { --field-r: calc(var(--h-lg) / 2); margin: var(--s-2) var(--gap) var(--s-3); background: var(--field); box-shadow: inset 0 0 0 1px var(--sep); }
+body.side #find { margin: 0 var(--gap) var(--s-3); }
+body.side #find-input { flex: 1; }
+body.side #tabs { flex-direction: column; align-items: stretch; gap: var(--s-1); margin: 0 var(--s-2); padding: 0 var(--s-2) var(--s-2); overflow: visible; }
 body.side #tablist { display: flex; flex-direction: column; gap: 2px; flex: 0 1 auto; min-height: 0; padding: 4px; margin: -4px; overflow-y: auto; scrollbar-width: none; --edge: to bottom; animation-timeline: scroll(self y); }
-body.side :is(.tab, #new-tab) { flex: none; height: var(--row); padding: 0 6px 0 10px; gap: 10px; }
-body.side #new-tab { width: auto; display: flex; align-items: center; justify-content: flex-start; overflow: hidden; border-radius: var(--r-card); background: color-mix(in srgb, var(--selected) calc((1 - var(--open)) * 100%), transparent); }
-body.side #new-tab:hover { background: var(--hover); }
-body.side #new-tab:active { background: var(--press); }
-body.side #tools { display: flex; align-items: center; gap: var(--s-1); margin: 0 6px; box-shadow: inset 0 1px var(--sep); overflow: hidden; }
-body.side #tools .always { display: flex; margin-right: auto; order: -1; }
-body.side :is(#address, #address-view, #bookmark, #zoom-reset, #zoom-error, #find, .tab .title, .tab .audio, #new-tab .label, .status-time, #downloads, #menu-button) { opacity: var(--labels); }
-body.side.folded:not(.fullscreen) :is(#address, #address-view, #bookmark, #zoom-reset, #zoom-error, #find, .tab .title, .tab .close, .tab .unpin, #new-tab .label, #downloads, #menu-button) { visibility: hidden; }
-body.side.folded:not(.fullscreen) .status-time { display: none; }
-/* Sound is worth knowing about in the rail too: on the icon's corner, as on a pinned tab. */
-body.side.folded:not(.fullscreen) .tab .audio { position: absolute; right: 2px; bottom: 2px; width: 14px; height: 14px; opacity: 1; background: var(--panel); }
+/* One column: icons centred 24px from the window's edge, text from 40px, the last control 24px from the sidebar's edge. */
+body.side .tab { flex: none; height: var(--h-lg); padding: 0 var(--s-2) 0 var(--s-3); }
+body.side #new-tab { position: relative; flex: none; width: auto; height: var(--h-lg); justify-content: flex-start; gap: var(--s-3); padding: 0 var(--s-2) 0 var(--s-3); display: flex; align-items: center; border-radius: var(--r-card); }
 body.side .tab.entering { animation: tab-in-y var(--dur-2) var(--ease-out); }
 body.side .tab.leaving { animation: tab-out-y var(--dur-2) var(--ease-out) forwards; pointer-events: none; }
 @keyframes tab-in-y { from { height: 0; margin-bottom: -2px; opacity: 0; } }
@@ -151,11 +171,13 @@ body.side .tab.last-pinned { overflow: visible; }
 body.side #tablist:not(.reordering, .settling) .tab.last-pinned::after { content: ''; position: absolute; left: var(--s-3); right: var(--s-3); bottom: -1.5px; height: 1px; background: var(--sep); pointer-events: none; }
 
 /* ---- shared parts ---- */
-#tablist { position: relative; animation: list-edges linear both; mask-image: linear-gradient(var(--edge), transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); }
+#tablist, #rail-list { animation: list-edges linear both; mask-image: linear-gradient(var(--edge), transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent); }
+#rail-list { --edge: to bottom; animation-timeline: scroll(self y); }
 /* Fades where the list goes on. Tied to the scroll position itself: a list that does not scroll has no timeline, and so no fade. */
 @property --fade-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --fade-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @keyframes list-edges { 0% { --fade-start: 0px; --fade-end: 20px; } 10%, 90% { --fade-start: 20px; --fade-end: 20px; } 100% { --fade-start: 20px; --fade-end: 0px; } }
+#tablist { position: relative; }
 #tablist:is(.reordering, .settling) { overflow-anchor: none; }
 #tablist.reordering .tab { transition: transform var(--dur-1) var(--ease-out); }
 #tablist.settling .tab { transition: transform var(--dur-2) var(--ease-out); }
@@ -178,16 +200,15 @@ body.side #tablist:not(.reordering, .settling) .tab.last-pinned::after { content
 .tab:active { background: var(--press); }
 .tab.active { background: var(--frame-raised); color: var(--text); font-weight: var(--fw-label); box-shadow: var(--shadow-raised); }
 /* The loading icon takes the page icon's place once loading has lasted a moment; a quick page shows no change at all. */
-.tab .fav { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
-.tab .fav > * { grid-area: 1 / 1; transition: opacity var(--dur-1) var(--ease-out); }
-.tab .fav:has(.spin) > :first-child { opacity: 0; transition-delay: 150ms; }
-.tab .fav .spin { color: var(--accent); transition-delay: 150ms; }
-@starting-style { .tab .fav .spin { opacity: 0; } }
+.fav { display: grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.fav > * { grid-area: 1 / 1; transition: opacity var(--dur-1) var(--ease-out); }
+.fav:has(.spin) > :first-child { opacity: 0; transition-delay: 150ms; }
+.fav .spin { color: var(--accent); transition-delay: 150ms; }
+@starting-style { .fav .spin { opacity: 0; } }
 .tab .title { flex: 1; min-width: 0; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }
 .tab :is(.close, .unpin) { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; opacity: 0; flex: none; }
 .tab :is(.close, .unpin, .audio) svg.icon { --i: 14; }
 .tab.active .close, .tab:hover .close, .tab .unpin { opacity: 1; }
-body.side :is(.tab.active .close, .tab:hover .close, .tab .unpin) { opacity: var(--labels); }
 .tab :is(.close, .unpin):hover { background: var(--press); }
 /* A pinned tab shows its pin where others show the cross. */
 .tab .unpin { color: var(--text-3); }
@@ -199,9 +220,9 @@ body.side :is(.tab.active .close, .tab:hover .close, .tab .unpin) { opacity: var
    both the same inset, equal to the vertical one, so their corners are concentric with the
    field's. The URL text (the input and the view laid over it share one grid cell) starts and ends
    --text-gap inside the cell between them; the zoom chip takes its own column before the star. */
-#address-form { --end: 28px; --inset: calc((var(--field-h) - var(--end)) / 2); --text-gap: 2px; --field-r: var(--r-card);
+#address-form { --end: 28px; --inset: calc((var(--h-lg) - var(--end)) / 2); --text-gap: 2px; --field-r: var(--r-card);
   position: relative; flex: 1; display: grid; grid-template-columns: var(--end) minmax(0, 1fr) auto auto var(--end); align-items: center;
-  height: var(--field-h); min-width: 0; padding: 0 var(--inset); border-radius: var(--field-r); }
+  height: var(--h-lg); min-width: 0; padding: 0 var(--inset); border-radius: var(--field-r); }
 #address-form:not(:has(#bookmark)) { grid-template-columns: var(--end) minmax(0, 1fr) auto auto auto; }
 #site-icon, #bookmark { display: grid; place-items: center; width: var(--end); height: var(--end); border-radius: calc(var(--field-r) - var(--inset)); color: var(--text-2); }
 #site-icon:hover, #bookmark:hover { background: var(--hover); }
@@ -245,10 +266,8 @@ body.side :is(.tab.active .close, .tab:hover .close, .tab .unpin) { opacity: var
    the mark, so whatever is behind the button shows in the gap, in every state and on every ground. */
 .status-mark { position: relative; display: grid; }
 .status .avatar { mask: radial-gradient(circle at calc(100% - 3.5px) calc(100% - 3.5px), transparent 7px, #000 7.5px); }
-body #tools #status:has(.status-time) { display: flex; align-items: center; width: auto; gap: 6px; padding: 0 var(--s-3) 0 var(--s-2); border-radius: var(--r-pill); }
-body.side #tools #status { height: var(--row); padding: 0 6px; }
-body.side.folded:not(.fullscreen) #tools #status { padding: 0 6px; }
-#status .status-time { color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
+body :is(#tools, #band) .status:has(.status-time) { display: flex; align-items: center; width: auto; gap: var(--s-2); padding: 0 var(--s-3) 0 var(--s-2); border-radius: var(--r-pill); }
+.status .status-time { color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-title); white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Turning worse shows at once; only the way back to normal fades. */
 .status .dot { position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px; display: grid; place-items: center; color: var(--surface); }
 .status.open .dot { transition: background var(--dur-2) var(--ease-out); }
@@ -256,6 +275,8 @@ body.side.folded:not(.fullscreen) #tools #status { padding: 0 6px; }
 .status.paused .dot svg.icon { fill: currentColor; stroke-width: 0; }
 .status.unchecked .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--idle); }
 .status.on { color: var(--text); }
+#band .avatar { width: 20px; height: 20px; }
+#band .status:has(.status-time) { height: var(--h-md); padding: 0 var(--s-3) 0 var(--s-2); gap: 6px; }
 
 #zoom-reset, #zoom-error { position: relative; z-index: 1; flex: none; font-size: var(--fs-sm); }
 #zoom-reset { margin-right: 4px; height: var(--h-sm); padding: 0 var(--s-3); border-radius: var(--r-pill); font-variant-numeric: tabular-nums; }
@@ -275,16 +296,19 @@ body.top .tab.pinned .audio { position: absolute; right: 0; bottom: 0; width: 14
 @keyframes star-in { from { scale: .8; } }
 
 /* Only the shadow around the page card. It has no ground: raised for a peek, this page would show it over the web page. */
-#sheet { position: fixed; right: var(--gap); bottom: var(--gap); border-radius: var(--r-card); box-shadow: var(--shadow-card); pointer-events: none; -webkit-app-region: no-drag; }
-body.side #sheet { left: calc(var(--rail) + (var(--side) - var(--rail)) * var(--room)); top: calc(var(--side-top) + (var(--gap) - var(--side-top)) * var(--room)); }
+#sheet { position: fixed; right: var(--gap); bottom: var(--gap); border-radius: var(--r-card); box-shadow: var(--shadow-card); pointer-events: none; }
+body.side #sheet { left: calc(var(--rail) + (var(--side) - var(--rail)) * var(--room)); top: calc(var(--bar) + (var(--gap) - var(--bar)) * var(--room)); }
 body.win.side #sheet { top: var(--caption); }
-body.top #sheet { left: var(--gap); top: calc(var(--strip) + var(--s-2) + (var(--toolbar) - var(--s-2)) * var(--room)); }
+body.top #sheet { left: var(--gap); top: calc(var(--strip) + var(--toolbar) * var(--room)); }
 body.collapsed.fullscreen #sheet { visibility: hidden; }
 
-#side-resize { position: fixed; left: calc(var(--w) - 4px); top: var(--side-top); bottom: 0; width: 8px; cursor: col-resize; z-index: 10; -webkit-app-region: no-drag; touch-action: none; }
+#side-resize { position: fixed; left: calc(var(--side) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 10; -webkit-app-region: no-drag; touch-action: none; }
 #side-resize::after { content: ''; position: absolute; inset: 0 3px; border-radius: var(--r-pill); background: var(--line-strong); opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 #side-resize:is(:hover, :active)::after { opacity: 1; }
-.tab .fav img, #site-icon img { width: 16px; height: 16px; object-fit: contain; }
+/* Let go now, the sidebar hides. */
+body.letting-go :is(#nav, #address-form, #find, #tabs, #tools) { opacity: .4; }
+
+.fav img, #site-icon img { width: 16px; height: 16px; object-fit: contain; }
 
 
 /* Less motion: tabs take their place at once. */
@@ -293,5 +317,5 @@ body.collapsed.fullscreen #sheet { visibility: hidden; }
 }
 
 /* A window that is not in use steps back, like the system's title bars. */
-body.inactive :is(.tab, #new-tab, .icon-btn, #address-domain, #address-sub, .status-time) { color: var(--text-3); }
+body.inactive :is(.tab, #new-tab, #band-title, .rail-tab, .icon-btn, #address-domain, #address-sub, .status-time) { color: var(--text-3); }
 body.inactive .tab.active { color: var(--text-2); }

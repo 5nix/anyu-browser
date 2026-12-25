@@ -24,6 +24,8 @@ export class Peek {
   }
 
   enter(delay = 0): void {
+    // Asked for by name, it stays at least until what asked has had time to take hold of it (the address takes the keyboard by way of the page).
+    if (!delay) this.until = Math.max(this.until, Date.now() + 500);
     if (this.shown || (delay && this.entering)) return;
     this.cancelEnter();
     if (delay) this.entering = setTimeout(() => { this.entering = null; this.set(true); }, delay);

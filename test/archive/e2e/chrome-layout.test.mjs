@@ -57,7 +57,7 @@ test('chrome layout: sidebar width and address dismissal persist across views', 
   await waitFor(() => evaluate(port2, home, `innerWidth === ${width2 - 328}`));
 });
 
-test('Windows side chrome places navigation in the caption band', async (t) => {
+test('Windows side chrome places navigation below the caption band', async (t) => {
   process.env.CAVE_TEST_WINDOWS_CHROME = '1';
   const w = await startWorld({ blank: true, extra: ['--remote-debugging-port=0'] });
   delete process.env.CAVE_TEST_WINDOWS_CHROME;
@@ -67,10 +67,10 @@ test('Windows side chrome places navigation in the caption band', async (t) => {
   await shell("cave.setTabLayout('side')");
   await waitFor(() => shell("document.body.classList.contains('side')"));
   const rects = await shell(`(() => { const r = id => { const b = document.querySelector(id).getBoundingClientRect(); return { x: b.x, y: b.y, bottom: b.bottom }; }; return { nav: r('#nav'), sheet: r('#sheet'), band: r('#drag-bar') }; })()`);
-  assert.equal(rects.nav.y, 0);
+  assert.equal(rects.nav.y, 44);
   assert.equal(rects.nav.x, 0);
-  assert.equal(rects.sheet.y, 36);
-  assert.equal(rects.band.bottom, 36);
+  assert.equal(rects.sheet.y, 44);
+  assert.equal(rects.band.bottom, 44);
   // Top layout: the caption band is the 40px tab strip; tabs stand on its bottom edge and the
   // + shares their centre line; the page card starts below the 44px toolbar band.
   await shell("cave.setTabLayout('top')");

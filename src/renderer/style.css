@@ -49,8 +49,7 @@ body.win { --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft Y
 @media (prefers-color-scheme: dark) {
   :root {
     /* The toolbar band is lighter than the page: the frame's material can lift the tab strip up to the page's own grey. */
-    --panel: #19191b;
-    --frame: #121214; --sunken: #1a1b1d; --surface: #222325; --band: #2b2c2f; --pop: #303134;
+    --panel: #19191b; --frame: #121214; --sunken: #1a1b1d; --surface: #222325; --band: #2b2c2f; --pop: #303134;
     --frame-raised: #343538; --field: #1d1e20; --band-field: #1a1b1d; --field-focus: #1a1b1d; --control: rgb(255 255 255 / .06);
     --text: #ebeced; --text-2: #b0b1b4; --text-3: #9c9da0;
     --hover: rgb(255 255 255 / .065); --selected: rgb(255 255 255 / .09); --press: rgb(255 255 255 / .11);

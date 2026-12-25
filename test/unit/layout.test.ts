@@ -22,23 +22,23 @@ test('the page fills what the chrome leaves free and clamps at tiny sizes', () =
 });
 
 test('hiding the chrome leaves the icons or the tab strip, and in fullscreen only an edge', () => {
-  const { gap, rail, sideTop, strip, toolbar, edge } = METRICS;
+  const { gap, rail, bar, caption, strip, toolbar, edge } = METRICS;
   const side = 300;
   for (const mac of [true, false]) {
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), { x: side, y: gap, width: 1280 - side - gap, height: 860 - 2 * gap });
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), { x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap });
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'collapsed'), { x: 0, y: edge, width: 1280, height: 860 - edge });
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'collapsed'), { x: edge, y: 0, width: 1280 - edge, height: 860 });
-    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, false, 'collapsed'), { x: rail, y: sideTop, width: 1280 - rail - gap, height: 860 - sideTop - gap });
-    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: strip + 4, width: 1280 - 2 * gap, height: 860 - strip - 4 - gap });
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, false, 'collapsed'), { x: rail, y: mac ? bar : caption, width: 1280 - rail - gap, height: 860 - (mac ? bar : caption) - gap });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: strip, width: 1280 - 2 * gap, height: 860 - strip - gap });
     for (const layout of ['top', 'side'] as const) {
       const tiny = pageBounds(layout, 0, 4, mac, side, false, 'collapsed');
       assert.deepEqual([tiny.width, tiny.height], [0, 0], 'never negative');
       assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, 'hidden'), { x: 0, y: 0, width: 1280, height: 860 });
     }
   }
-  // On Windows the navigation row lies in the caption band, so the page's top does not move for the sidebar.
-  assert.equal(METRICS.caption, sideTop);
+  // The window buttons do not move when the sidebar goes.
+  assert.equal(bar, METRICS.sideTop);
   assert.deepEqual([captionHeight('top'), captionHeight('side')], [strip, METRICS.caption]);
   assert.deepEqual(peekBounds('side', 1280, 860, 300), { x: 0, y: 0, width: 300, height: 860 });
   assert.deepEqual(peekBounds('top', 1280, 860, 300), { x: 0, y: 0, width: 1280, height: strip + toolbar });

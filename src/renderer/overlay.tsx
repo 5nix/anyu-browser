@@ -82,7 +82,7 @@ function App() {
     return () => { document.removeEventListener('click', pointer); document.removeEventListener('keydown', key); };
   }, []);
   if (!state) return null;
-  document.body.className = `${platformClass} ${status(state.gate)} ${state.tabLayout}`;
+  document.body.className = `${platformClass} ${status(state.gate)}`;
   const viewport = (state.surface ?? last.current?.surface)?.viewport;
   setSurfaceViewport(viewport, (state.surface ?? last.current?.surface)?.generation);
   if (viewport) { document.documentElement.style.setProperty('--window-width', `${viewport.width}px`); document.documentElement.style.setProperty('--window-height', `${viewport.height}px`); }

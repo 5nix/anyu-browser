@@ -1,12 +1,16 @@
 // The window's geometry and frame colours, in one place. The main process places the page view
 // with pageBounds() and the window buttons with trafficLights(); the chrome page turns METRICS
-// into CSS variables (--strip, --rail, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
+// into CSS variables (--strip, --bar, --rail, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
 // and draws around the same hole, so the two cannot drift apart.
 import type { Rect, TabLayout } from './ipc.ts';
 
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
+  /** Title band above the page card while the sidebar is hidden. */
+  bar: 36,
+  /** Beside the page card while the sidebar is hidden: one icon for each tab, in the column where the sidebar has them. */
+  rail: 48,
   /** Setup: the band across the top of the welcome page; dragging the window, window buttons inside it. */
   setupBand: 52,
   /** Tab height (top layout); tabs sit on the strip's bottom edge and join the toolbar below. */
@@ -15,14 +19,10 @@ export const METRICS = {
   toolbar: 44,
   /** Round toolbar button (top layout). */
   button: 32,
-  /** Windows/Linux caption-button band above the page card (side layout); the navigation row lies in it. */
-  caption: 36,
-  /** Navigation row height (side layout): the window buttons, the sidebar button and the navigation buttons. It is there whether the sidebar is or not. */
+  /** Windows/Linux caption-button band above the page card (side layout). */
+  caption: 44,
+  /** Navigation row height (side layout). The same as `bar`, so the window buttons do not move when the sidebar goes. */
   sideTop: 36,
-  /** Height of a tab and of the address field in the sidebar. */
-  row: 36,
-  /** What stays of the sidebar when it is hidden: one column of icons, exactly where they are in the sidebar. */
-  rail: 48,
   /** Sidebar width (side layout). */
   side: 256,
   /** Gap around the page card. */
@@ -44,8 +44,8 @@ export const captionHeight = (layout: TabLayout): number => layout === 'top' ? M
 
 /**
  * Top-left of the macOS close button. Top layout: the red light's centre is the back button's
- * centre (x) and the tab's centre (y). Side layout: centred in the navigation row. The chrome being
- * shown or hidden makes no difference, so the buttons never move for that.
+ * centre (x) and the tab's centre (y). Side layout: centred in the navigation row. Hiding the chrome
+ * makes no difference: the title band is as high as what it stands in for.
  */
 export function trafficLights(layout: TabLayout): { x: number; y: number } {
   const { gap, button, strip, tab, light, sideTop } = METRICS;
@@ -80,10 +80,10 @@ export type ChromeMode = 'shown' | 'collapsed' | 'hidden';
 export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: ChromeMode = 'shown'): Rect {
   if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
   if (chromeMode === 'collapsed') {
-    const { edge, gap, rail, sideTop, strip } = METRICS, side = layout === 'side';
+    const { edge, gap, bar, rail, strip, caption } = METRICS, side = layout === 'side';
     const box = fullscreen
       ? { left: side ? edge : 0, top: side ? 0 : edge, inset: 0 }
-      : { left: side ? rail : gap, top: side ? sideTop : strip + gap / 2, inset: gap };
+      : { left: side ? rail : gap, top: side ? (mac ? bar : caption) : strip, inset: gap };
     return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
   }
   const { strip, toolbar, gap, caption } = METRICS;

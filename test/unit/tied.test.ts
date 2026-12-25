@@ -33,7 +33,8 @@ test('a tied child dies with its parent, even when the parent is killed outright
   } finally { if (alive(core)) process.kill(core, 'SIGKILL'); }
 });
 
-test('when the child exits first, its watcher leaves too and kills nothing', { skip: process.platform === 'win32' }, async () => {
+const noPgrep = process.platform !== 'win32' && !!spawnSync('pgrep', ['-V']).error && 'pgrep is not installed';
+test('when the child exits first, its watcher leaves too and kills nothing', { skip: process.platform === 'win32' || noPgrep }, async () => {
   const { spawnTied } = await import('../../src/main/proxy/tied.ts');
   const marker = `tied-${process.pid}-${Date.now()}`;
   const child = spawnTied(process.execPath, ['-e', '', marker]);

@@ -213,13 +213,13 @@ test('directory import normalizes profile settings and copies selected data file
   await writeFile(join(source, 'profile.json'), JSON.stringify({ egressCountry: 'jp', locale: 'ja', unknown: true }));
   // Left open, so the row is still only in the WAL.
   const database = new DatabaseSync(join(source, 'cave.sqlite'));
-  t.after(() => database.close());
   database.exec("PRAGMA journal_mode = WAL; CREATE TABLE kept (url TEXT); INSERT INTO kept VALUES ('https://example.com/')");
   database.exec(`CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT); INSERT INTO prefs VALUES ('accent', '"blue"')`);
   await writeFile(join(source, 'runtime.yaml'), 'runtime');
   await writeFile(join(source, '.cave-lock.json'), JSON.stringify({ pid: process.pid }));
   await writeFile(join(source, 'browser', 'SingletonLock'), 'browser lock');
   const imported = await manager.importDirectory(source);
+  database.close(); // Windows cannot delete the folder while it is open.
   assert.equal(imported.name, 'Existing');
   assert.equal(imported.egressCountry, 'JP');
   assert.equal(imported.running, false);

@@ -43,6 +43,7 @@ body.closed .status-heading.unchecked .dot { background: transparent; box-shadow
 #status .condition-row { min-height: var(--h-lg); padding: 0; gap: var(--s-3); border-bottom: 0; }
 #status .condition-row .label { flex-direction: row; align-items: center; gap: var(--s-3); }
 #status .condition-row .label b { flex: none; width: 64px; font-size: var(--fs-sm); }
+#status .condition-row .label b:lang(en) { width: 88px; }
 #status .condition-row .label small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #status .condition-row[data-condition="switch"] .condition-icon, #status .condition-row[data-condition="switch"] .label small { color: var(--text-2); }
 #status .condition-mark { min-width: 16px; justify-items: end; }
@@ -61,7 +62,7 @@ body.closed .status-heading.unchecked .dot { background: transparent; box-shadow
 .profile-item-actions { display: flex; align-items: center; gap: var(--s-2); flex: none; }
 .profile-item-actions .icon-btn { width: var(--h-md); height: var(--h-md); }
 #notice { margin: 0 0 var(--s-3); color: var(--text-2); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); margin: 0 calc(-1 * var(--s-5)); padding: var(--s-4) var(--s-5) var(--s-5); box-shadow: inset 0 1px var(--sep); }
+.status-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); padding: var(--s-4) 0 var(--s-5); box-shadow: inset 0 1px var(--sep); }
 .status-actions .btn { justify-content: center; height: var(--h-lg); padding: 0 var(--s-3); }
 .status-actions .icon { color: var(--text-2); }
 
@@ -86,6 +87,7 @@ body.closed .status-heading.unchecked .dot { background: transparent; box-shadow
 #permission p, #httpAuth p { margin: 0 0 var(--s-5); color: var(--text-2); }
 /* Focus starts on the refusal: show it however the prompt was reached. */
 #permission .actions button:focus { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+#httpAuth p:has(+ p) { margin-bottom: var(--s-3); }
 #httpAuth form { display: grid; gap: var(--s-5); }
 #httpAuth label, #bookmarkEdit label { display: grid; gap: var(--s-3); color: var(--text-2); }
 #httpAuth input, #bookmarkEdit input { width: 100%; color: var(--text); }
@@ -107,7 +109,7 @@ body.closed .status-heading.unchecked .dot { background: transparent; box-shadow
 .download-actions { display: flex; flex: none; }
 .download-actions .download-delete-file:hover:not(:disabled) { color: var(--danger); }
 .download-progress { height: 2px; margin-top: var(--s-2); background: var(--sep); border-radius: var(--r-pill); overflow: hidden; }
-/* Linear and as long as the gap between two reports: the bar follows a measurement, it does not animate. */
+/* Linear: the bar follows a measurement and only bridges the steps between two reports. */
 .download-progress { --report: 200ms linear; }
 .download-progress div { height: 100%; background: var(--accent); transform-origin: left; transition: transform var(--report); }
 @media (prefers-reduced-motion: reduce) { .download-progress div { transition: none; } }

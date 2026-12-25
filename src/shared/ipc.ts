@@ -87,8 +87,8 @@ export type Bookmark = { id: number; parent: number | null; position: number; ki
 export interface ShellState {
   fullscreen: boolean;
   chromeHidden: boolean;
-  /** The hidden chrome is floating over the page. */
-  peek: boolean;
+  /** The hidden chrome is unfolded over the page. */
+  unfolded: boolean;
   windowFocused: boolean;
   /** The frame shows the system's window material, so the pages leave it unpainted. */
   material: boolean;
@@ -220,12 +220,10 @@ export interface CaveCalls {
   setClock24Hour(enabled: boolean): void;
   /** Without `commit` the window only follows a drag; nothing is saved or announced. */
   setSidebarWidth(width: number, commit: boolean): void;
-  /** The pointer rests in (or leaves) the free space below the icons that stay of a hidden sidebar. */
-  peekChrome(on: boolean): void;
+  /** Folds the unfolded chrome up again, for a press beside it. */
+  foldChrome(): void;
   /** One frame of the chrome being shown or hidden, both from 0 to 1: how much room the page leaves for it, and how much of it is there. */
   slidePage(room: number, open: number): void;
-  /** The peeking chrome has slid away. */
-  chromeAway(): void;
   setAccent(accent: Accent): void;
   setTheme(theme: Theme): void;
   setLocale(locale: LocalePreference): void;
@@ -310,7 +308,7 @@ export const CALLS: Record<keyof CaveCalls, true> = {
   testSuggestionBounds: true, beginAddress: true, suggestAddress: true, selectAddress: true, chooseAddress: true, submitAddress: true, cancelAddress: true,
   importBookmarks: true, bookmarkChildren: true, bookmarkMove: true, bookmarkAdd: true, bookmarkUpdate: true, bookmarkRemove: true,
   clearData: true, historyDelete: true, historyList: true, shortcuts: true, saveShortcut: true, removeShortcut: true, getState: true, newTab: true, closeTab: true, pinTab: true, moveTab: true, duplicateTab: true, setTabMuted: true, activate: true, navigate: true, run: true, find: true, stopFind: true, focusPage: true, closeFind: true,
-  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, peekChrome: true, slidePage: true, chromeAway: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
+  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, foldChrome: true, slidePage: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
 
   siteInfo: true, removePermission: true, setSiteUa: true, panelData: true, updateProfile: true, importSubscriptionFile: true, importSubscriptionText: true, addSubscription: true, updateSource: true, updateSourceFile: true, updateSourceText: true, renameSource: true, removeSource: true,
   selectNode: true, testDelays: true, testMonitorUrl: true, setCollapsedSources: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,

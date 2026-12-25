@@ -119,7 +119,7 @@ export class Browser extends EventEmitter {
     });
     this.navigator = new Navigator(o.canBrowse, (wc, url) => {
       this.setNotice(() => t('navigationNotice', { host: new URL(url).host }));
-      this.windows.find((w) => w.hasTab(wc))?.openAnchored('status');
+      this.windows.find((w) => w.hasTab(wc))?.surfaces.open('status');
     });
     this.commands = bindCommands(() => this.newWindow().focusNewTab());
     this.host = {

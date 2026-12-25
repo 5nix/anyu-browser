@@ -33,7 +33,6 @@ export interface TabHost {
   focused(tab: Tab): void;
   outsidePress(): void;
   escapeSurface(): void;
-  pagePointer(): void;
   enterHtmlFullscreen(tab: Tab): void;
   leaveHtmlFullscreen(tab: Tab): void;
   found(tab: Tab, result: Electron.Result): void;
@@ -116,7 +115,6 @@ export class Tab {
     view.webContents.on('focus', () => this.host?.focused(this));
     view.webContents.on('context-menu', (_e, p) => this.host?.contextMenu(this, p));
     view.webContents.on('before-mouse-event', (_event, mouse) => {
-      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.host?.pagePointer();
       if (mouse.type !== 'mouseDown') return;
       this.gesture.mark();
       if (this.kind === 'web') diagnosticLog.record('before-mouse-event', { tabId: this.id, type: mouse.type, url: diagnosticUrl(this.wc.getURL()) });

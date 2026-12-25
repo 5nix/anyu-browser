@@ -17,64 +17,58 @@ import { useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
 import { internalPage } from './internal-pages.ts';
 
-for (const [name, px] of Object.entries({ strip: METRICS.strip, bar: METRICS.bar, rail: METRICS.rail, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
+for (const [name, px] of Object.entries({ strip: METRICS.strip, bar: METRICS.bar, rail: METRICS.rail, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
   document.documentElement.style.setProperty(`--${name}`, `${px}px`);
 
 const STATUS_MARK: Record<string, string | undefined> = { open: 'check', closed: 'x', paused: 'pause' };
 /**
- * Showing and hiding the chrome. `open` is how much of the chrome is unfolded, `room` how much of its place the page
- * leaves to it; peeking opens the one without the other. Both are springs stepped in one frame callback: this page draws
- * itself from --open while the main process puts the page card where `room` says, so the two edges cannot drift apart.
+ * Showing, hiding and unfolding the chrome. `open` is how much of the chrome is there, `room` how much of its place the page
+ * leaves to it; unfolded over the page, the one is without the other. Both are springs stepped in one frame callback: this
+ * page draws itself from them while the main process puts the page card where `room` says, so the two cannot drift apart.
  */
 const slide = {
   open: new Spring(1), room: new Spring(1), frame: 0, last: 0,
-  start() { if (!slide.frame) { slide.last = 0; slide.frame = requestAnimationFrame(slide.step); } },
-  step(now: number) {
-    slide.frame = 0;
-    // The first frame moves too: waiting for a second time stamp would look like hesitation. A late frame is not made up for in one leap.
-    const seconds = slide.last ? Math.min(.034, (now - slide.last) / 1000) : 1 / 120, { open, room } = slide;
-    slide.last = now;
-    const wasOpen = open.moving;
-    open.step(seconds); room.step(seconds);
-    void cave.slidePage(room.value, open.value);
+  get moving() { return slide.open.moving || slide.room.moving; },
+  to(open: number, room: number, atOnce: boolean) {
+    if (slide.open.target === open && slide.room.target === room) return;
+    if (!slide.moving) slide.measure();
+    slide.open.target = open; slide.room.target = room;
+    if (atOnce) { slide.open.jump(open); slide.room.jump(room); void cave.slidePage(room, open); }
     slide.draw();
-    if (open.moving || room.moving) { slide.frame = requestAnimationFrame(slide.step); return; }
-    if (wasOpen && open.value === 0) void cave.chromeAway();
-    fitAddress(); reportAnchors();
+    if (slide.moving && !slide.frame) { slide.last = 0; slide.frame = requestAnimationFrame(slide.step); }
+    reportAnchors();
+  },
+  step(now: number) {
+    // The first frame moves too: waiting for a second time stamp would look like hesitation. A late frame is not made up for in one leap.
+    const seconds = slide.last ? Math.min(.034, (now - slide.last) / 1000) : 1 / 120;
+    slide.last = now;
+    slide.open.step(seconds); slide.room.step(seconds);
+    void cave.slidePage(slide.room.value, slide.open.value);
+    slide.frame = slide.moving ? requestAnimationFrame(slide.step) : 0;
+    slide.draw();
+    if (!slide.moving) fitAddress();
   },
   draw() {
-    const { style } = document.documentElement, { classList } = document.body, { value } = slide.open;
-    style.setProperty('--open', value.toFixed(4)); style.setProperty('--room', slide.room.value.toFixed(4));
-    // Open further than the page has made room for: it lies over the page.
-    classList.toggle('floating', value - slide.room.value > .001);
+    const { style } = document.documentElement, { classList } = document.body, { open, room } = slide;
+    style.setProperty('--open', open.value.toFixed(4)); style.setProperty('--room', room.value.toFixed(4));
+    classList.toggle('sliding', slide.moving);
+    classList.toggle('over', open.value > room.value || open.target > room.target);
     // Over as soon as it starts to unfold, not a frame later: the address may be asked to take the keyboard at once.
-    classList.toggle('folded', value === 0 && !slide.open.moving);
-    classList.toggle('sliding', slide.open.moving || slide.room.moving);
+    classList.toggle('folded', open.value === 0 && !open.moving);
   },
   /** How far the icons beside the page are from where the sidebar has them. */
   measure() {
     const tabs = document.getElementById('tablist'), icons = document.getElementById('rail-list');
-    if (!tabs || !icons || document.body.classList.contains('sliding')) return;
+    if (!tabs || !icons) return;
     icons.scrollTop = tabs.scrollTop;
     const from = tabs.querySelector<HTMLElement>('.tab'), to = icons.querySelector<HTMLElement>('.rail-tab');
     if (from && to) document.documentElement.style.setProperty('--rise', `${from.getBoundingClientRect().top - to.getBoundingClientRect().top}px`);
-  },
-  to(open: number, room: number, atOnce: boolean) {
-    if (slide.open.target === open && slide.room.target === room && !atOnce) return;
-    if (atOnce) {
-      slide.open.jump(open); slide.room.jump(room); slide.draw();
-      void cave.slidePage(room, open);
-      if (open === 0) void cave.chromeAway();
-      return;
-    }
-    slide.open.target = open; slide.room.target = room;
-    slide.measure(); slide.draw(); slide.start();
   },
 };
 
 /** Marks the parts of the address that do not fit, so that only those fade out at the cut. */
 function fitAddress() {
-  if (slide.open.value === 0) return; // Hidden, it has no room at all; what counts is how it fits when it is back.
+  if (slide.open.target === 0) return;
   for (const id of ['address-sub', 'address-rest']) {
     const el = document.getElementById(id);
     el?.classList.toggle('cut', el.scrollWidth > el.clientWidth || (el.firstElementChild?.getBoundingClientRect().width ?? 0) > el.clientWidth + .5);
@@ -83,13 +77,18 @@ function fitAddress() {
 
 let reported = '';
 function reportAnchors() {
-  // Buttons on the move are reported when they have arrived, and hidden ones not at all.
-  if (slide.open.moving) return;
-  const anchors: Partial<Record<SurfaceName, Rect>> = {}, hidden = slide.open.value === 0;
+  // Each button is reported where it is going to be: unfolding, the chrome is still on its way in from the window's edge.
+  const { classList } = document.body, away = 1 - slide.open.value, hidden = slide.open.target === 0;
+  const dx = classList.contains('over') && classList.contains('side') ? away * document.getElementById('ground')!.offsetWidth : 0;
+  const dy = classList.contains('over') && classList.contains('top') ? away * document.getElementById('ground')!.offsetHeight : 0;
+  const anchors: Partial<Record<SurfaceName, Rect>> = {};
   for (const el of document.querySelectorAll<HTMLElement>('[data-anchor]')) {
-    if ((el.closest('[data-when]')?.getAttribute('data-when') ?? 'shown') === (hidden ? 'shown' : 'hidden')) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width && r.height) anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+    // What stands in for hidden buttons (data-when) counts only while they are, except where it stays for the unfolded sidebar.
+    const when = el.closest('[data-when]')?.getAttribute('data-when');
+    if (when === 'hidden' ? !hidden : when === 'collapsed' ? !classList.contains('collapsed') : hidden) continue;
+    if (!when && el.closest('#tools') && classList.contains('collapsed') && classList.contains('side')) continue;
+    const r = el.getBoundingClientRect(), moved = when ? [0, 0] : [dx, dy];
+    if (r.width && r.height) anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x + moved[0]), y: Math.round(r.y + moved[1]), width: Math.round(r.width), height: Math.round(r.height) };
   }
   const report = JSON.stringify(anchors);
   if (report === reported) return;
@@ -402,17 +401,15 @@ function Tab({ tab, active, lastPinned, leaving, dragging, settling, canScroll, 
     <span class="title">{tab.title}</span>{(tab.audible || tab.muted) && <button class="audio" tabIndex={-1} title={t(tab.muted ? 'tab_unmute' : 'tab_mute')} aria-label={t(tab.muted ? 'tab_unmute' : 'tab_mute')} onClick={(e) => { e.stopPropagation(); void cave.setTabMuted(tab.id, !tab.muted); }}><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></button>}{tab.pinned && <button class="unpin" tabIndex={-1} title={t('tab_unpin')} aria-label={t('tab_unpin')} onClick={(e) => { e.stopPropagation(); void cave.pinTab(tab.id, false); }}><Icon name="pin" /></button>}<button class="close" tabIndex={-1} title={t('command_tab_close')} aria-label={t('command_tab_close')} onClick={(e) => { e.stopPropagation(); cave.closeTab(tab.id); }}><Icon name="x" /></button>
   </div>;
 }
-/** What stays of a hidden sidebar: each tab's icon in the column the sidebar has it in, and a plus. */
+/** What stays of a hidden sidebar: each tab's icon in the column the sidebar has it in, and a plus. The icon of the tab in front unfolds the sidebar. */
 function Rail({ state, inert }: { state: ShellState; inert: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { list.current?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }); }, [state.active, inert]);
   return <div id="rail" inert={inert}>
     <div id="rail-list" ref={list} role="tablist" aria-label={t('tabs')} aria-orientation="vertical">{state.tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === state.active} title={tab.title} aria-label={tab.title}
-      class={`rail-tab${tab.id === state.active ? ' active' : ''}`} onClick={() => cave.activate(tab.id)} onAuxClick={(e) => { if (e.button === 1) void cave.closeTab(tab.id); }}
+      class={`rail-tab${tab.id === state.active ? ' active' : ''}`} onClick={() => { if (tab.id === state.active) void cave.run('address.focus'); else void cave.activate(tab.id); }} onAuxClick={(e) => { if (e.button === 1) void cave.closeTab(tab.id); }}
       onContextMenu={(e) => { e.preventDefault(); void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}><Favicon tab={tab} />{(tab.audible || tab.muted) && <span class="rail-audio"><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></span>}</button>)}</div>
     <button type="button" class="rail-tab" title={t('newTabTooltip', { shortcut: platformClass === 'mac' ? '⌘T' : 'Ctrl+T' })} aria-label={t('newTab')} onClick={() => cave.run('tab.new')}><Icon name="plus" /></button>
-    {/* The icons are there to be pressed. Only here, where there is nothing to press, does resting bring the sidebar. */}
-    <div id="rail-rest" onPointerEnter={() => cave.peekChrome(true)} onPointerLeave={() => cave.peekChrome(false)} />
   </div>;
 }
 /** The sidebar's edge. The drag follows the pointer exactly and is saved once, at its end; let go far to the left it hides the sidebar. */
@@ -487,13 +484,11 @@ function App() {
       const body = document.body.classList, before = previous.current;
       const collapsed = s.chromeHidden && s.setup.step === 'normal';
       body.toggle('collapsed', collapsed);
-      body.toggle('peek', s.peek);
-      document.body.dataset.gate = status(s.gate);
       body.toggle('inactive', !s.windowFocused);
       if (s.material) document.body.dataset.material = ''; else delete document.body.dataset.material;
       // Only the user's own showing and hiding travels; a new window, another layout and fullscreen are simply there.
       const still = !before || before.tabLayout !== s.tabLayout || before.fullscreen !== s.fullscreen || matchMedia('(prefers-reduced-motion: reduce)').matches;
-      slide.to(collapsed && !s.peek ? 0 : 1, collapsed ? 0 : 1, still && (!before || before.tabLayout !== s.tabLayout || before.fullscreen !== s.fullscreen || before.chromeHidden !== s.chromeHidden || before.peek !== s.peek));
+      slide.to(collapsed && !s.unfolded ? 0 : 1, collapsed ? 0 : 1, still);
       previous.current = s;
       setState(s);
     };
@@ -514,9 +509,15 @@ function App() {
     void cave.getState().then(receive);
     const pointer = (e: PointerEvent) => { if (editing.current && !(e.target as Element).closest('#address-form')) address.current?.blur(); };
     document.addEventListener('pointerdown', pointer, true);
-    const observer = new ResizeObserver(() => { if (slide.open.moving || slide.room.moving) return; fitAddress(); reportAnchors(); }); observer.observe(document.body); observer.observe(document.getElementById('address-form')!);
+    // Unfolded, the chrome lies over the whole page. A press or a turn of the wheel beside it is meant for the page and folds it up.
+    const beside = (e: MouseEvent) => {
+      const ground = document.getElementById('ground')!.getBoundingClientRect();
+      if (previous.current?.unfolded && !(e.target as Element).closest('button') && (e.clientX >= ground.right || e.clientY >= ground.bottom)) void cave.foldChrome();
+    };
+    document.addEventListener('pointerdown', beside); document.addEventListener('wheel', beside, { passive: true });
+    const observer = new ResizeObserver(() => { if (slide.moving) return; fitAddress(); reportAnchors(); }); observer.observe(document.body); observer.observe(document.getElementById('address-form')!);
     addEventListener('resize', reportAnchors);
-    return () => { document.removeEventListener('pointerdown', pointer, true); observer.disconnect(); removeEventListener('resize', reportAnchors); };
+    return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('pointerdown', beside); document.removeEventListener('wheel', beside); observer.disconnect(); removeEventListener('resize', reportAnchors); };
   }, []);
   const now = useMinute();
   const active = state?.tabs.find((t) => t.id === state.active);
@@ -552,14 +553,19 @@ function App() {
   const st = state && status(state.gate);
   const unchecked = st === 'closed' && !['checkFailed', 'mismatch'].includes(gateReason(state!.gate));
   const label = state && st ? [state.currentProfile.name, STATUS_TITLE[st], state.gate.egress?.node].filter(Boolean).join(' · ') : undefined;
-  const statusButton = (id: string) => <button id={id} class={`icon-btn status${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} aria-expanded={state?.surface?.name === 'status'} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
-    <span class="status-mark"><Avatar name={state?.currentProfile.name ?? ''} accent={state?.currentProfile.accent} /><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></span>
-    {state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
-  </button>;
-  const menuButton = (id: string) => <button id={id} class="icon-btn menu-button" title={t('menu')} aria-label={t('menu')} aria-haspopup="menu" aria-expanded={state?.surface?.name === 'menu'} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>;
   const running = state?.downloads.filter((d) => d.state === 'progressing').length ?? 0;
+  /** Downloads, environment and menu: in the toolbar or the sidebar's foot, and in the title band while those are hidden. */
+  const tools = (band: boolean) => <>
+    <button id={band ? undefined : 'downloads'} class="icon-btn downloads" title={t('downloads')} aria-label={t('downloads')} aria-expanded={state?.surface?.name === 'downloads'} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span class="download-count">{running || ''}</span></button>
+    <button id={band ? 'band-status' : 'status'} class={`icon-btn status${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} aria-expanded={state?.surface?.name === 'status'} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
+      <span class="status-mark"><Avatar name={state?.currentProfile.name ?? ''} accent={state?.currentProfile.accent} /><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></span>
+      {band && st === 'closed' && <span class="status-word">{STATUS_TITLE.closed}</span>}
+      {state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
+    </button>
+    <button id={band ? 'band-menu' : 'menu-button'} class="icon-btn menu-button" title={t('menu')} aria-label={t('menu')} aria-haspopup="menu" aria-expanded={state?.surface?.name === 'menu'} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
+  </>;
   return <>
-    <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" /><div id="ground" />{collapsed && state?.fullscreen && <div id="handle" aria-hidden="true" />}
+    <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" /><div id="ground" />
     {cave.platform === 'win32' && state?.tabLayout === 'side' && !state.fullscreen && <div id="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5C9.3 8 7.5 10.8 3.6 10.6C2.5 10.5 2.4 11.9 3.5 12C7 12.4 9.8 10.5 12 8.8C14.2 10.5 17 12.4 20.5 12C21.6 11.9 21.5 10.5 20.4 10.6C16.5 10.8 14.7 8 12 3.5Z" /><circle cx="12" cy="16" r="2.2" /></svg></div>}
     {state?.tabLayout === 'side' && <SideResize width={state.sidebarWidth} preview={setDragWidth} />}
     <nav id="nav">
@@ -597,23 +603,19 @@ function App() {
       {canBookmarkTab(active) && <button id="bookmark" type="button" class={`icon-btn${state?.bookmarked ? ' bookmarked' : ''}${added ? ' added' : ''}`} title={t('command_bookmark_toggle')} aria-label={t('command_bookmark_toggle')} data-anchor="bookmarkEdit" onClick={() => cave.run('bookmark.toggle')}><Icon name="star" /></button>}
       {(state?.addressTooLong || state?.zoomError) && <span id="zoom-error" role="status">{t(state.addressTooLong ? 'addressTooLong' : 'zoomSaveFailed')}</span>}
     </form>
+    <div id="tools">{tools(false)}</div>
+    {state && <Tabs state={state} />}
+    {state && <div id="band" class="drag" data-when={state.tabLayout === 'side' ? 'collapsed' : 'hidden'} inert={!collapsed || (state.unfolded && state.tabLayout === 'top')} onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
+      <div id="band-free"><button id="band-title" type="button" title={t('command_address_focus')} data-when="hidden" data-anchor="bookmarkEdit" onClick={() => cave.run('address.focus')}>{bandTitle}</button></div>{tools(true)}
+    </div>}
+    {/* After the band, by which it is placed while the chrome is hidden. */}
     <div id="find" ref={findBox} hidden onKeyDown={e => { if (e.key === 'Escape') void cave.closeFind(); }}><input id="find-input" ref={findInput} placeholder={t('findPlaceholder')} spellcheck={false}
       onKeyDown={(e) => { if (e.key === 'Enter') stepFind(!e.shiftKey); }}
       maxLength={4096} onInput={(e) => { setFindText(e.currentTarget.value); if (findCount.current) findCount.current.textContent = ''; if (e.currentTarget.value) cave.find(e.currentTarget.value, true); else cave.stopFind(); }} /><span id="find-count" ref={findCount} />
       <button id="find-previous" class="icon-btn" title={t('findPrevious')} aria-label={t('findPrevious')} disabled={!findText} onClick={() => stepFind(false)}><Icon name="chevron-up" /></button>
       <button id="find-next" class="icon-btn" title={t('findNext')} aria-label={t('findNext')} disabled={!findText} onClick={() => stepFind(true)}><Icon name="chevron-down" /></button>
       <button id="find-close" class="icon-btn" title={t('closeFind')} onClick={() => cave.closeFind()}><Icon name="x" /></button></div>
-    <div id="tools">
-      <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} aria-expanded={state?.surface?.name === 'downloads'} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
-      {statusButton('status')}
-      {menuButton('menu-button')}
-    </div>
-    {state && <Tabs state={state} />}
-    {state && !state.fullscreen && <div id="band" class="drag" data-when="hidden" inert={!collapsed || state.peek} onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-      <button id="band-title" type="button" title={t('command_address_focus')} onClick={() => cave.run('address.focus')}>{bandTitle}</button><span class="grow" />
-      {statusButton('band-status')}{menuButton('band-menu')}
-    </div>}
-    {state?.tabLayout === 'side' && !state.fullscreen && <Rail state={state} inert={!collapsed || state.peek} />}
+    {state?.tabLayout === 'side' && <Rail state={state} inert={!collapsed || state.unfolded} />}
     {/* Last, and so above everything: it is in the same place whatever is shown. */}
     {state && <button id="chrome-toggle" type="button" class="icon-btn" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed}
       onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>}

@@ -301,9 +301,11 @@ open --换节点、改国家码或用户要求复查--> checking
 
 壳的 chrome、设置和 overlay 是本地页面，各自是沙箱化的 `WebContentsView`；preload 只挂第 12 节的类型化接口。网页标签不能导航到这些文件。每个窗口有一个始终在最上层的透明 overlay：没有浮层时停在窗口外，打开时范围就是卡片本身，只有权限、登录和恢复会话这几种模态浮层覆盖整个窗口。`Surfaces` 记录锚点和原焦点，关闭后恢复焦点。
 
-侧栏或工具栏可以收起（`window.hideChrome`，状态存入偏好，新窗口沿用）。窗口顶部留下一条带子：收起按钮、标题，右端是环境状态、时间和菜单；侧边布局另在网页左侧留一列标签图标和新建按钮。全屏时全部隐藏，只留边缘 8px。`ChromeMode` 只有 `shown`、`collapsed`、`hidden`。
+侧栏或工具栏可以收起（`window.hideChrome`，状态存入偏好，新窗口沿用）。窗口顶部留下一行：收起按钮、标题，右端是下载、环境状态、时间和菜单；侧边布局另在网页左侧留一列标签图标和新建按钮。全屏时相同。`ChromeMode` 只有 `shown`、`collapsed`、`hidden`，后者只用于网页自己的全屏。
 
-收起和展开由 chrome 页逐帧驱动：它用弹簧算出 0 到 1 的展开程度，自己按它绘制，并用 `slidePage()` 把网页让出的空间告诉主进程，主进程用 `between()` 得到这一帧的网页位置。页面被遮住或锁屏时没有帧，`awaitArrival()` 会直接落到终点。指针停在图标下方的空白处（全屏时为边缘），或点标题、按聚焦地址栏的快捷键，chrome 视图缩到自身大小并抬到网页上方展开，网页不改变尺寸；`peek.ts` 决定何时出现，出现后每 300ms 检查一次能否离开，不依赖可能丢失的鼠标事件。放行后又意外关闸时会自动出现 2.5 秒，不取焦点。
+收起后需要地址栏时（点标题或当前标签页的图标、聚焦地址栏的快捷键），界面在网页上方展开，状态是 `ShellState.unfolded`。chrome 视图此时抬到网页之上，大小不变，除自身外透明，所以旁边的按下和滚轮先到它这里，用来收回。`focusPage()` 是唯一的收回点。
+
+滑动由 chrome 页逐帧驱动：它用弹簧算出展开程度和网页让出的空间，自己按它们绘制，并用 `slidePage()` 告诉主进程，主进程用 `between()` 得到这一帧的网页位置。窗口被遮住或锁屏时没有帧，`awaitArrival()` 会直接落到终点。
 
 `layout()` 只把变化的值告诉原生视图。重复调用 `addChildView` 或 `setWindowButtonPosition` 会闪烁，收起状态下进入全屏时还会让整页不显示。
 
@@ -366,7 +368,6 @@ src/main/permissions.ts        网站权限
 src/main/platform.ts            原生标题栏与平台判断
 src/main/shell/browser.ts      多窗口、共享状态和命令分发
 src/main/shell/window.ts       单窗口、视图、焦点和 TabHost
-src/main/shell/peek.ts         收起的侧栏何时浮出和离开
 src/main/shell/tab.ts          标签及状态
 src/main/shell/navigation.ts   闸门前的导航与待放行请求
 src/main/shell/downloads.ts    下载生命周期

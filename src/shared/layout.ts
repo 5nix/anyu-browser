@@ -7,7 +7,7 @@ import type { Rect, TabLayout } from './ipc.ts';
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
-  /** Title band above the page card while the chrome is hidden (macOS; elsewhere it is as high as the caption buttons). */
+  /** The sidebar's navigation row, and the title band that takes its place while the chrome is hidden (on Windows/Linux windows the band is as high as the caption buttons). One height, so the window buttons beside it never move. */
   bar: 36,
   /** Beside the page card while the sidebar is hidden: one icon for each tab, in the column where the sidebar has them. */
   rail: 48,
@@ -21,16 +21,12 @@ export const METRICS = {
   button: 32,
   /** Windows/Linux caption-button band above the page card (side layout). */
   caption: 44,
-  /** Navigation row height (side layout). The same as `bar`, so the window buttons do not move when the sidebar goes. */
-  sideTop: 36,
   /** Sidebar width (side layout). */
   side: 256,
   /** Gap around the page card. */
   gap: 8,
   /** Corner radius of the page card. */
   radius: 10,
-  /** Fullscreen with the chrome hidden: the strip along the edge that brings it back. */
-  edge: 8,
   /** macOS window buttons: 14px circles at a 23px pitch (measured on macOS 27). */
   light: 14,
   lightPitch: 23,
@@ -72,18 +68,16 @@ export const FRAME = {
   dark: { frame: '#121214', symbol: '#ebeced', surface: '#222325', tint: '#c7121214', rim: '#12ffffff' },
 } as const;
 
-/** Whether the page leaves room for the chrome. Peeking is not a mode: the chrome then floats, and the page cannot change size. */
+/** Whether the page leaves room for the chrome. Unfolding the hidden chrome over the page is not a mode: the page cannot change size for that. */
 export type ChromeMode = 'shown' | 'collapsed' | 'hidden';
 
 /** Where the page (the active tab or the settings page) sits in a window of this content size. */
 export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: ChromeMode = 'shown'): Rect {
   if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
   if (chromeMode === 'collapsed') {
-    const { edge, gap, bar, rail, strip, caption } = METRICS, side = layout === 'side';
-    const box = fullscreen
-      ? { left: side ? edge : 0, top: side ? 0 : edge, inset: 0 }
-      : { left: side ? rail : gap, top: mac ? bar : side ? caption : strip, inset: gap };
-    return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
+    const { gap, bar, rail, strip, caption } = METRICS, side = layout === 'side';
+    const left = side ? rail : gap, top = mac || fullscreen ? bar : side ? caption : strip;
+    return { x: left, y: top, width: Math.max(0, width - left - gap), height: Math.max(0, height - top - gap) };
   }
   const { strip, toolbar, gap, caption } = METRICS;
   // Side layout: the page is a rounded card beside the sidebar; on Windows/Linux it starts
@@ -97,13 +91,6 @@ export function between(from: Rect, to: Rect, share: number): Rect {
   const at = (a: number, b: number) => Math.round(a + (b - a) * share);
   const x = at(from.x, to.x), y = at(from.y, to.y);
   return { x, y, width: at(from.x + from.width, to.x + to.width) - x, height: at(from.y + from.height, to.y + to.height) - y };
-}
-
-/** The hidden chrome while it peeks: where it stands when shown, over the page. */
-export function peekBounds(layout: TabLayout, width: number, height: number, sidebar: number): Rect {
-  return layout === 'side'
-    ? { x: 0, y: 0, width: Math.min(width, sidebarWidth(sidebar)), height }
-    : { x: 0, y: 0, width, height: Math.min(height, METRICS.strip + METRICS.toolbar) };
 }
 
 /** Windows/Linux caption-button band during setup; it sits inside the page's own 52px band. */

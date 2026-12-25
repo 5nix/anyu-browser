@@ -10,7 +10,7 @@
   --r-sm: 4px; --r-ctl: 8px; --r-card: 10px; --r-pop: 12px; --r-pill: 999px;
 
   /* Direct manipulation (dragging, scrolling) and frequent actions (menus, switching tabs) take none of these. */
-  --dur-1: 100ms; --dur-2: 160ms; --dur-3: 240ms; --dur-exit: 120ms;
+  --dur-1: 100ms; --dur-2: 160ms; --dur-exit: 120ms;
   --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-move: cubic-bezier(.32, .72, 0, 1); --ease-exit: cubic-bezier(.4, 0, 1, 1);
   --spring: linear(0, .147, .414, .656, .829, .933, .987, 1.01, 1.015, 1.013, 1.009, 1.006, 1); --dur-spring: 320ms;
 
@@ -81,7 +81,7 @@ body.win { --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft Y
 }
 /* Less motion, not less information: nothing travels or grows, but changes still fade. */
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-2: 100ms; --dur-3: 0ms; --dur-exit: 100ms; --dur-spring: 0ms; }
+  :root { --dur-2: 100ms; --dur-exit: 100ms; --dur-spring: 0ms; }
 }
 
 * { box-sizing: border-box; }

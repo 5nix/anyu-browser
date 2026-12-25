@@ -181,5 +181,6 @@ input.switch:checked::after { transform: translateX(14px); }
   input:is([type=checkbox], [type=radio])::after { content: none !important; }
   .tab.active, #nav a.current, .nodes li.selected label, :is(.theme-picker, .seg) input:checked + span, [role=option][aria-selected=true], .ui-menu [data-active] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
   .ui-menu { --hover: Highlight; --press: Highlight; }
+  .ui-menu [data-active] > * { color: inherit; }
   .swatch span, .swatch-dot, .dot { forced-color-adjust: none; }
 }

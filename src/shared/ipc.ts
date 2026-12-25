@@ -219,7 +219,8 @@ export interface CaveCalls {
   setShowTime(enabled: boolean): void;
   setClock24Hour(enabled: boolean): void;
   /** Without `commit` the window only follows a drag; nothing is saved or announced. */
-  setSidebarWidth(width: number, commit: boolean): void;
+  /** While its edge is dragged (`commit` false) only the window it is dragged in follows; null drops that and leaves the saved width as it is. */
+  setSidebarWidth(width: number | null, commit: boolean): void;
   /** Folds the unfolded chrome up again, for a press beside it. */
   foldChrome(): void;
   /** One frame of the chrome being shown or hidden, both from 0 to 1: how much room the page leaves for it, and how much of it is there. */

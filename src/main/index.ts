@@ -571,7 +571,7 @@ async function start(): Promise<void> {
     setShowTime: (enabled) => browser.setShowTime(enabled),
     setClock24Hour: (enabled) => browser.setClock24Hour(enabled),
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
-    setSidebarWidth: (width, commit) => browser.setSidebarWidth(width, commit),
+    setSidebarWidth: (width, commit) => { if (commit && width !== null) browser.setSidebarWidth(width); win.previewSidebar(commit ? null : width); },
     foldChrome: () => win.focusPage(),
     slidePage: (room, open) => win.slidePage(room, open),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),

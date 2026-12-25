@@ -414,7 +414,7 @@ function Rail({ state, inert }: { state: ShellState; inert: boolean }) {
 }
 /** The sidebar's edge. The drag follows the pointer exactly and is saved once, at its end; let go far to the left it hides the sidebar. */
 function SideResize({ width, preview }: { width: number; preview: (width: number | null) => void }) {
-  const drag = useRef<{ from: number; offset: number; x: number; frame: number } | null>(null);
+  const drag = useRef<{ offset: number; x: number; frame: number } | null>(null);
   const end = (e: PointerEvent, commit: boolean) => {
     const d = drag.current;
     if (!d) return;
@@ -422,11 +422,11 @@ function SideResize({ width, preview }: { width: number; preview: (width: number
     cancelAnimationFrame(d.frame);
     document.body.classList.remove('letting-go');
     const to = e.clientX - d.offset, hide = commit && to < COLLAPSE_SIDEBAR;
-    void Promise.resolve(cave.setSidebarWidth(!commit || hide ? d.from : to, true)).then(() => preview(null));
+    void Promise.resolve(cave.setSidebarWidth(!commit || hide ? null : to, commit)).then(() => preview(null));
     if (hide && !document.body.classList.contains('collapsed')) void cave.run('window.hideChrome');
   };
   return <div id="side-resize"
-    onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { from: width, offset: e.clientX - width, x: e.clientX, frame: 0 }; }}
+    onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { offset: e.clientX - width, x: e.clientX, frame: 0 }; }}
     onPointerMove={e => {
       const d = drag.current;
       if (!d) return;

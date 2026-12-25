@@ -427,9 +427,8 @@ export class Browser extends EventEmitter {
     this.broadcast();
   }
 
-  setSidebarWidth(value: number, commit = true): void {
+  setSidebarWidth(value: number): void {
     this.sidebarWidth = sidebarWidth(value);
-    if (!commit) { for (const w of this.windows) w.layout({ visibleOnly: true }); return; }
     this.o.saveSidebarWidth(this.sidebarWidth);
     for (const w of this.windows) w.layout();
     this.broadcast();

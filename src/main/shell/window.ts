@@ -1358,6 +1358,7 @@ export class ShellWindow implements TabHost {
   /** Hides the chrome, or puts it back in place. The chrome page sees the new state and moves the page there with slidePage(). */
   toggleChrome(): void {
     if (this.htmlFullscreenTabId !== null) return;
+    this.closeContextMenu();
     this.chromeHidden = !this.chromeHidden;
     this.host.saveChromeCollapsed(this.chromeHidden);
     this.unfolded = false;
@@ -1372,7 +1373,15 @@ export class ShellWindow implements TabHost {
     const target = this.slideTarget;
     if (room === target.room && open === target.open) { this.arrived(); return; }
     this.awaitArrival();
-    this.layout({ visibleOnly: true });
+    this.layout({ visibleOnly: true, keepMenu: true });
+  }
+
+  /** The width the sidebar has while its edge is dragged in this window; the other windows follow once it is let go. */
+  private draggedWidth: number | null = null;
+  previewSidebar(width: number | null): void {
+    if (width === this.draggedWidth || (width !== null && !Number.isFinite(width))) return;
+    this.draggedWidth = width;
+    this.layout({ visibleOnly: width !== null });
   }
 
   private get slideTarget() { return { room: this.chromeHidden ? 0 : 1, open: this.chromeHidden && !this.unfolded ? 0 : 1 }; }
@@ -1382,7 +1391,7 @@ export class ShellWindow implements TabHost {
     if (this.arrive) clearTimeout(this.arrive);
     this.arrive = null;
     this.slide = this.slideTarget;
-    this.layout();
+    this.layout({ keepMenu: true });
   }
 
   private awaitArrival(): void {
@@ -1491,10 +1500,12 @@ export class ShellWindow implements TabHost {
     act();
   }
 
-  /** Puts every view in its place. `visibleOnly`: tabs out of sight are left for the next full pass. */
-  layout({ visibleOnly = false } = {}): void {
+  private closeContextMenu(): void { if (this.surfaces.state?.name === 'contextMenu') this.surfaces.close(); }
+
+  /** Puts every view in its place. `visibleOnly`: tabs out of sight are left for the next full pass. `keepMenu`: a frame of a slide, which leaves a context menu opened meanwhile alone. */
+  layout({ visibleOnly = false, keepMenu = false } = {}): void {
     if (!this.alive) return;
-    if (this.surfaces.state?.name === 'contextMenu') this.surfaces.close();
+    if (!keepMenu) this.closeContextMenu();
     const { width, height } = this.win.getContentBounds();
     const all = { x: 0, y: 0, width, height };
     const layout = this.host.tabLayout();
@@ -1518,7 +1529,7 @@ export class ShellWindow implements TabHost {
     this.tell('chrome colour', [this.material, this.chromeHidden, raised, nativeTheme.shouldUseDarkColors], () => this.paintChrome());
     this.tell('chrome', all, () => this.chrome.setBounds(all));
     this.surfaces.fullBounds();
-    const place = (mode: ChromeMode) => pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, mode);
+    const place = (mode: ChromeMode) => pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.draggedWidth ?? this.host.sidebarWidth(), this.fullscreen, mode);
     const page = chromeMode === 'hidden' ? place('hidden') : between(place('collapsed'), place('shown'), this.slide.room);
     const card = chromeMode !== 'hidden';
     this.tell('rim shown', card, () => this.rim.setVisible(card));

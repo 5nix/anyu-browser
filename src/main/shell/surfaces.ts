@@ -39,8 +39,6 @@ export class Surfaces {
     return this.open_ && { name: this.open_, generation: this.generation, anchor: this.anchors[this.open_] ?? { x: 0, y: 0, width: 0, height: 0 }, viewport: this.windowSize() };
   }
 
-  hasAnchor(name: SurfaceName): boolean { return !!this.anchors[name]; }
-
   anchor(name: SurfaceName): Rect | undefined { return this.anchors[name]; }
 
   toggle(name: SurfaceName): void {
@@ -56,10 +54,7 @@ export class Surfaces {
     if (anchor) this.anchors[name] = anchor;
     if (name !== 'permission' && name !== 'httpAuth' && name !== 'restoreSession') this.park();
     if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
-    if (!this.open_) {
-      this.focusBefore = this.focusedPage();
-      if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
-    }
+    if (!this.open_) this.focusBefore = this.focusedPage();
     this.generation++;
     this.open_ = name;
     if (name === 'permission' || name === 'httpAuth' || name === 'restoreSession') this.fullBounds();

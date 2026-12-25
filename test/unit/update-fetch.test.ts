@@ -7,7 +7,6 @@ import { createSessionFetch, type SessionRequestOptions } from '../../src/main/u
 class FakeClientRequest extends EventEmitter {
   headers = new Map<string, string>();
   aborted = false;
-  ended = false;
   followRedirectCalled = false;
 
   setHeader(name: string, value: string): void {
@@ -19,20 +18,17 @@ class FakeClientRequest extends EventEmitter {
   followRedirect(): void {
     this.followRedirectCalled = true;
   }
-  end(): void {
-    this.ended = true;
-  }
+  end(): void {}
 }
 
 class FakeIncomingMessage extends EventEmitter {
   statusCode: number;
-  statusMessage: string;
+  statusMessage = 'OK';
   headers: Record<string, string | string[]>;
 
-  constructor(statusCode: number, headers: Record<string, string | string[]> = {}, statusMessage = 'OK') {
+  constructor(statusCode: number, headers: Record<string, string | string[]> = {}) {
     super();
     this.statusCode = statusCode;
-    this.statusMessage = statusMessage;
     this.headers = headers;
   }
 }

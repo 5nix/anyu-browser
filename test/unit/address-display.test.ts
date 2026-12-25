@@ -1,7 +1,20 @@
 import { test } from 'node:test';
 import { deepStrictEqual } from 'node:assert';
-import { addressDisplay } from '../../src/shared/address-display.ts';
+import { addressDisplay, registrableDomain } from '../../src/shared/address-display.ts';
 import { addressSecurity } from '../../src/renderer/address-display.ts';
+
+test('registrable domain handles plain hosts, subdomains, multi-part suffixes, IPs, and localhost', () => {
+  deepStrictEqual(registrableDomain('google.com'), 'google.com');
+  deepStrictEqual(registrableDomain('www.google.com'), 'google.com');
+  deepStrictEqual(registrableDomain('a.b.c.d.example.com'), 'example.com');
+  deepStrictEqual(registrableDomain('accounts.google.com.evil.example'), 'evil.example');
+  deepStrictEqual(registrableDomain('accounts.google.com.-.evil.example'), 'evil.example');
+  deepStrictEqual(registrableDomain('example.co.uk'), 'example.co.uk');
+  deepStrictEqual(registrableDomain('a.b.example.co.uk'), 'example.co.uk');
+  deepStrictEqual(registrableDomain('192.168.1.1'), '192.168.1.1');
+  deepStrictEqual(registrableDomain('[::1]'), '[::1]');
+  deepStrictEqual(registrableDomain('localhost'), 'localhost');
+});
 
 test('address display splits URL into subdomain, registrable domain, and rest', () => {
   deepStrictEqual(addressDisplay('https://example.com/path?a=1'), {
@@ -25,13 +38,6 @@ test('address display splits URL into subdomain, registrable domain, and rest', 
     sub: '',
     domain: 'www.com',
     rest: '/x',
-  });
-  deepStrictEqual(addressDisplay('https://a.b.c.example.com/page'), {
-    full: 'https://a.b.c.example.com/page',
-    host: 'a.b.c.example.com',
-    sub: 'a.b.c.',
-    domain: 'example.com',
-    rest: '/page',
   });
   deepStrictEqual(addressDisplay('https://accounts.google.com.evil.example/login'), {
     full: 'https://accounts.google.com.evil.example/login',

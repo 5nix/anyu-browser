@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function formatBytes(bytes) {
-  if (!Number.isFinite(bytes) || bytes < 0) return '-';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -33,16 +32,6 @@ const ARTIFACT_RULES = [
     match: name => /-win-x64\.zip$/i.test(name),
     platform: '**Windows（便携版）**',
     note: '64 位免安装压缩包，解压即用',
-  },
-  {
-    match: name => /-linux-(?:amd64|x64)\.deb$/i.test(name),
-    platform: '**Linux（.deb）**',
-    note: 'Debian / Ubuntu 64 位',
-  },
-  {
-    match: name => /-linux-arm64\.deb$/i.test(name),
-    platform: '**Linux（ARM64 .deb）**',
-    note: 'Debian / Ubuntu ARM64',
   },
 ];
 

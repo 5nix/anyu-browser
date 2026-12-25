@@ -2,7 +2,7 @@ import { observeFrameGestures } from '../fingerprint.ts';
 import { certificateFailure, failureKind } from './recovery.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { isAllowedPdfViewerFrame, NavigationFailures } from '../../shared/navigation-safety.ts';
-import { GestureGate, isUntrustedNavigationInitiator, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } from '../../shared/content-blocker.ts';
+import { GestureGate, isUntrustedNavigationInitiator, originOf, shouldBlockMainFrameNavigation, shouldBlockPopupTarget } from '../../shared/content-blocker.ts';
 // One tab: a page in its own view, and what the chrome shows about it. A tab does not know
 // which window it is in; the window that holds it is its host and hears what happens to it.
 import { WebContentsView, type BrowserWindowConstructorOptions, type WebContents } from 'electron';
@@ -14,8 +14,6 @@ import type { CertificateDetails, TabState } from '../../shared/ipc.ts';
 
 /** The only schemes a web tab may show; never file:, so no tab can load the shell's own pages. */
 export const WEB = /^(https?|about|blob|data):/i;
-
-export const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '');
 
 /**
  * The main frame of the tab that opened a page. Recorded here because `wc.opener` is gone once
@@ -311,7 +309,7 @@ export class Tab {
       if (isMainFrame) diagnosticLog.record('did-fail-load', { tabId: this.id, url: diagnosticUrl(url), code, description });
       if (!isMainFrame || code === -3 || !failures.accepts(url)) return; // -3: aborted, by the user or by another navigation
       this.retryPending = false;
-      this.error = { code, description, url, kind: certificateFailure(code) ? 'certificate' : failureKind(this.host?.gateState() ?? 'closed'), generation: this.generation };
+      this.error = { code, url, kind: certificateFailure(code) ? 'certificate' : failureKind(this.host?.gateState() ?? 'closed'), generation: this.generation };
       changed();
     });
     wc.on('render-process-gone', (_e, details) => {

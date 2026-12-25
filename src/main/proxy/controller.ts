@@ -1,8 +1,6 @@
 // The core's external controller, reachable only on 127.0.0.1 and only with the per-launch secret.
 import { GROUP } from './config.ts';
 
-export interface NodeInfo { name: string; type: string; delay: number | null }
-
 export class Controller {
   constructor(private port: number, private secret: string) {}
 
@@ -29,12 +27,6 @@ export class Controller {
 
   async selected(): Promise<string> {
     return (await this.call<{ now: string }>('GET', `/proxies/${GROUP}`)).now;
-  }
-
-  /** The given nodes (in the subscription's order) with what the core knows about them. */
-  async nodes(names: string[]): Promise<NodeInfo[]> {
-    const { proxies } = await this.call<{ proxies: Record<string, { type: string; history: { delay: number }[] }> }>('GET', '/proxies');
-    return names.map((name) => ({ name, type: proxies[name]?.type ?? '', delay: proxies[name]?.history.at(-1)?.delay || null }));
   }
 
   /** Latency of every node, measured through each node by the core. */

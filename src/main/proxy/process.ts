@@ -21,10 +21,6 @@ export class CoreProcess extends EventEmitter {
     return this.child !== null;
   }
 
-  get pid(): number | undefined {
-    return this.child?.pid;
-  }
-
   /**
    * Starts the core and resolves once its config is applied (the controller can answer before
    * that, so readiness is the proxy group existing); rejects if it never gets there.

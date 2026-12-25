@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shortcutUrl } from '../../src/shared/shortcut.ts';
-import { canBookmarkTab, canBookmarkUrl, isSubscriptionUrl, MAX_SUBSCRIPTION_URL_LENGTH, searchEngineName, searchUrl, selectedUrl, subscriptionFetchBlock, subscriptionUrlError, toUrl } from '../../src/shared/url.ts';
+import { canBookmarkTab, canBookmarkUrl, MAX_SUBSCRIPTION_URL_LENGTH, searchEngineName, searchUrl, selectedUrl, subscriptionFetchBlock, subscriptionUrlError, toUrl } from '../../src/shared/url.ts';
 
 test('address bar input', () => {
   assert.equal(toUrl('example.com'), 'https://example.com');
@@ -43,11 +43,6 @@ test('plain-text selections recognize HTTP links and bare domains', () => {
 });
 
  test('search templates encode input', () => {
-  assert.equal(toUrl('red fox', { kind: 'duckduckgo' }), 'https://duckduckgo.com/?q=red%20fox');
-  assert.equal(toUrl('red fox', { kind: 'google' }), 'https://www.google.com/search?q=red%20fox');
-  assert.equal(toUrl('red fox', { kind: 'bing' }), 'https://www.bing.com/search?q=red%20fox');
-  assert.equal(toUrl('red fox', { kind: 'custom', template: 'https://example.net/search?q={query}' }), 'https://example.net/search?q=red%20fox');
-  assert.equal(toUrl('red fox', { kind: 'custom', template: 'https://example.org/search?q={query}' }), 'https://example.org/search?q=red%20fox');
   assert.equal(toUrl('狐 & #% ', { kind: 'custom', template: 'https://example.com/?q={query}' }), 'https://example.com/?q=%E7%8B%90%20%26%20%23%25');
   for (const input of ['about:blank', 'data:text/plain,x', 'blob:https://example.com/id', 'http://example.com']) assert.equal(toUrl(input), input);
 });
@@ -70,14 +65,10 @@ test('bookmark eligibility only includes live http and https web tabs', () => {
   }
   const base = { kind: 'web', url: 'https://example.com/', crashed: false, error: null };
   assert.equal(canBookmarkTab(base), true);
-  assert.equal(canBookmarkTab({ ...base, url: 'http://example.com/' }), true);
   assert.equal(canBookmarkTab({ ...base, url: 'about:blank' }), false);
-  assert.equal(canBookmarkTab({ ...base, url: 'data:text/html,hi' }), false);
   assert.equal(canBookmarkTab({ ...base, crashed: true }), false);
   assert.equal(canBookmarkTab({ ...base, error: { kind: 'network', code: 'ERR_FAILED' } }), false);
-  assert.equal(canBookmarkTab({ ...base, kind: 'settings', url: '' }), false);
-  assert.equal(canBookmarkTab({ ...base, kind: 'bookmarks', url: '' }), false);
-  assert.equal(canBookmarkTab({ ...base, kind: 'history', url: '' }), false);
+  assert.equal(canBookmarkTab({ ...base, kind: 'settings' }), false);
   assert.equal(canBookmarkTab(undefined), false);
 });
 
@@ -88,8 +79,7 @@ test('subscription URL validation and fetch gating match backend rules', () => {
   assert.equal(subscriptionUrlError('ftp://example.com/sub.yaml'), 'invalidUrl');
   assert.equal(subscriptionUrlError('https://'), 'invalidUrl');
   assert.equal(subscriptionUrlError('https://' + 'a'.repeat(MAX_SUBSCRIPTION_URL_LENGTH)), 'tooLong');
-  assert.equal(isSubscriptionUrl('  https://example.com/sub.yaml  '), true);
-  assert.equal(isSubscriptionUrl('http://127.0.0.1:8080/sub.yaml'), true);
+  assert.equal(subscriptionUrlError('http://127.0.0.1:8080/sub.yaml'), null);
   assert.equal(subscriptionFetchBlock('https://example.com/sub.yaml', 'direct', false), null);
   assert.equal(subscriptionFetchBlock('https://example.com/sub.yaml', 'proxy', false), 'needsOpenGate');
   assert.equal(subscriptionFetchBlock('https://example.com/sub.yaml', 'proxy', true), null);

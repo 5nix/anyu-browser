@@ -3,14 +3,9 @@ async function collect() {
   const nav = self.navigator;
   const out = {
     userAgent: nav.userAgent,
-    platform: nav.platform,
-    language: nav.language,
     languages: [...nav.languages],
-    hardwareConcurrency: nav.hardwareConcurrency,
-    deviceMemory: nav.deviceMemory,
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     intlLocale: Intl.DateTimeFormat().resolvedOptions().locale,
-    offset: new Date(2026, 0, 1).getTimezoneOffset(),
     webdriver: nav.webdriver,
   };
   if (nav.userAgentData) {

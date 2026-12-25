@@ -10,10 +10,6 @@ export async function devtoolsPort(log, ms = 20000) {
 }
 
 /** Opens a CDP session on the page whose URL matches and hands `fn` a `send(method, params)`. */
-export async function listTargets(port) {
-  return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).map(({ id, type, url }) => ({ id, type, url }));
-}
-
 export async function withTarget(port, match, fn) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = targets.find((t) => t.type === 'page' && (typeof match === 'function' ? match(t.url) : t.id === match.targetId));
@@ -99,8 +95,4 @@ export const rightClick = (port, match, x, y) => withTarget(port, match, async s
   const event = { x, y, button: 'right', clickCount: 1 };
   await send('Input.dispatchMouseEvent', { ...event, type: 'mousePressed' });
   await send('Input.dispatchMouseEvent', { ...event, type: 'mouseReleased' });
-});
-export const key = (port, match, key, modifiers = 0) => withTarget(port, match, async send => {
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key, modifiers });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key, modifiers });
 });

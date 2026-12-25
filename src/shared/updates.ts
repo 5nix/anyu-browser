@@ -21,7 +21,6 @@ export interface UpdateRelease {
   tag: string;
   url: string;
   prerelease: boolean;
-  publishedAt: string | null;
   assets: UpdateAsset[];
   checksumsUrl: string | null;
   checksumsSigUrl: string | null;
@@ -41,7 +40,6 @@ export interface UpdateTarget {
 
 export interface SelectedUpdateAsset {
   asset: UpdateAsset;
-  fallbackAsset: UpdateAsset | null;
   installMode: UpdateInstallMode;
 }
 
@@ -182,7 +180,6 @@ export function pickLatestRelease(releases: unknown, currentVersion: string): Up
       tag,
       url: record.html_url,
       prerelease: Boolean(record.prerelease) || parsed.pre.length > 0,
-      publishedAt: typeof record.published_at === 'string' ? record.published_at : null,
       assets,
       checksumsUrl: assets.find(asset => asset.name === 'SHA256SUMS.txt')?.url ?? null,
       checksumsSigUrl: assets.find(asset => asset.name === 'SHA256SUMS.txt.sig')?.url ?? null,
@@ -209,23 +206,23 @@ export function selectUpdateAsset(release: UpdateRelease, target: UpdateTarget):
   if (platform === 'darwin') {
     const zip = find('zip');
     const dmg = find('dmg');
-    if (allowAutoInstall && target.macCanReplace === true && zip) return { asset: zip, fallbackAsset: dmg, installMode: 'mac-app' };
-    if (dmg) return { asset: dmg, fallbackAsset: zip, installMode: 'mac-dmg' };
-    if (zip) return { asset: zip, fallbackAsset: null, installMode: 'manual' };
+    if (allowAutoInstall && target.macCanReplace === true && zip) return { asset: zip, installMode: 'mac-app' };
+    if (dmg) return { asset: dmg, installMode: 'mac-dmg' };
+    if (zip) return { asset: zip, installMode: 'manual' };
   }
   if (platform === 'win32') {
     const exe = find('exe');
     const zip = find('zip');
     if (target.winInstallKind === 'portable') {
-      if (zip) return { asset: zip, fallbackAsset: exe, installMode: 'win-portable' };
-      return exe ? { asset: exe, fallbackAsset: null, installMode: 'manual' } : null;
+      if (zip) return { asset: zip, installMode: 'win-portable' };
+      return exe ? { asset: exe, installMode: 'manual' } : null;
     }
-    if (exe) return { asset: exe, fallbackAsset: zip, installMode: allowAutoInstall ? 'win-nsis' : 'manual' };
-    if (zip) return { asset: zip, fallbackAsset: null, installMode: 'win-portable' };
+    if (exe) return { asset: exe, installMode: allowAutoInstall ? 'win-nsis' : 'manual' };
+    if (zip) return { asset: zip, installMode: 'win-portable' };
   }
   if (platform === 'linux') {
     const deb = arch === 'x64' ? find('deb', 'amd64') ?? find('deb') : find('deb');
-    if (deb) return { asset: deb, fallbackAsset: null, installMode: 'manual' };
+    if (deb) return { asset: deb, installMode: 'manual' };
   }
   return null;
 }

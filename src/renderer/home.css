@@ -14,9 +14,6 @@ main { display: flex; flex-direction: column; overflow-y: auto; padding: var(--s
 .tile-name { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more { position: absolute; right: 2px; top: 2px; opacity: 0; }
 .tile:hover .more, .tile:focus-within .more { opacity: 1; }
-.menu { position: absolute; z-index: 2; right: 0; top: 30px; min-width: 110px; padding: 4px; background: var(--surface); border-radius: var(--r-tab); box-shadow: var(--shadow-pop); }
-.menu button { display: block; text-align: left; width: 100%; padding: 6px 10px; }
-.menu button:hover { background: var(--pop-hover); }
 dialog { width: min(380px, calc(100% - 40px)); border: 0; border-radius: var(--r-dlg); padding: 24px; color: var(--text); background: var(--surface); box-shadow: var(--shadow-pop); }
 dialog::backdrop { background: rgb(0 0 0 / .35); }
 dialog h2 { margin: 0 0 20px; font-size: var(--fs-title); }

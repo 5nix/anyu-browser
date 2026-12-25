@@ -1,8 +1,7 @@
 import { cave } from '../bridge.ts';
 import type { ShellState } from '../../shared/ipc.ts';
 import { t } from '../../shared/i18n/index.ts';
-import { Popover } from '../ui/popover.tsx';
-import { Icon } from '../ui/index.tsx';
+import { Icon, Surface } from '../ui/index.tsx';
 import { DownloadActions, DownloadFileStatus, DownloadTime, useDownloadDateFormat } from '../download-row.tsx';
 
 const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
@@ -10,7 +9,7 @@ const middle = (name: string) => { const i = name.lastIndexOf('.'); return i > 0
 
 export function Downloads({ state, open }: { state: ShellState; open: boolean }) {
   const dateFormat = useDownloadDateFormat(state);
-  return <Popover name="downloads" anchor={state.surface!.anchor} open={open} prefer={state.tabLayout === 'side' ? 'top' : 'bottom-right'}>
+  return <Surface name="downloads" anchor={state.surface!.anchor} open={open} prefer={state.tabLayout === 'side' ? 'top' : 'bottom-right'}>
     <div class="downloads-heading"><h2 id="title">{t('downloads')}</h2>{state.downloads.some(d => d.state !== 'progressing') && <button onClick={() => state.downloads.filter(d => d.state !== 'progressing').forEach(d => void cave.downloadAction(d.id, 'remove'))}>{t('downloads_clear')}</button>}</div>
     {!state.downloads.length ? <div class="downloads-empty"><Icon name="download" /><span>{t('downloads_empty')}</span></div> :
       <ul class="download-list">{state.downloads.map(d => {
@@ -29,5 +28,5 @@ export function Downloads({ state, open }: { state: ShellState; open: boolean })
           <div class="download-actions"><DownloadActions download={d} /></div>
         </li>;
       })}</ul>}
-  </Popover>;
+  </Surface>;
 }

@@ -31,16 +31,8 @@ function toHeaders(raw: Record<string, string | string[]> | undefined): Headers 
   return headers;
 }
 
-function abortError(signal: AbortSignal): unknown {
-  return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
-}
-
 function attachUrl(response: Response, url: string): Response {
-  try {
-    Object.defineProperty(response, 'url', { value: url, configurable: true });
-  } catch {
-    // Best-effort only; callers treat empty response.url as unchanged.
-  }
+  Object.defineProperty(response, 'url', { value: url, configurable: true });
   return response;
 }
 
@@ -53,7 +45,7 @@ export function createSessionFetch(getSession: () => Session, createRequest: Req
   return (url: string, init?: RequestInit): Promise<Response> => new Promise((resolve, reject) => {
     const signal = init?.signal ?? undefined;
     if (signal?.aborted) {
-      reject(abortError(signal));
+      reject(signal.reason);
       return;
     }
 
@@ -94,8 +86,7 @@ export function createSessionFetch(getSession: () => Session, createRequest: Req
       reject(err);
     };
     const onAbortBeforeResponse = () => {
-      const err = signal ? abortError(signal) : new DOMException('The operation was aborted.', 'AbortError');
-      settleReject(err);
+      settleReject(signal?.reason);
       try { request.abort(); } catch { /* ignore */ }
     };
     if (signal) signal.addEventListener('abort', onAbortBeforeResponse, { once: true });
@@ -140,7 +131,7 @@ export function createSessionFetch(getSession: () => Session, createRequest: Req
       const onAbortDuringStream = () => {
         if (!streamClosed) {
           streamClosed = true;
-          try { streamController?.error(signal ? abortError(signal) : new DOMException('The operation was aborted.', 'AbortError')); } catch { /* ignore */ }
+          try { streamController?.error(signal?.reason); } catch { /* ignore */ }
         }
         try { request.abort(); } catch { /* ignore */ }
       };

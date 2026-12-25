@@ -27,10 +27,7 @@ export interface ProfileSummary {
   running: boolean;
   egressCountry: string;
   timezone: string;
-  locale: string;
-  connectionMode: 'system' | 'independent' | 'external';
   nodeCount: number;
-  setupFinished: boolean;
 }
 
 export interface CreateProfileInput {

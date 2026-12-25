@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { defaultProfile, type Profile } from '../../src/shared/profile.ts';
-import { EXIT_CHECK_TIMEOUT_S, deriveSetupStep, phasesDone, verifyPhase, visibleStep, type SetupChoices } from '../../src/shared/welcome.ts';
+import { defaultProfile, type Profile, type SetupChoices } from '../../src/shared/profile.ts';
+import { deriveSetupStep, phasesDone, verifyPhase, visibleStep } from '../../src/shared/welcome.ts';
 import { gateReason } from '../../src/shared/gate-conditions.ts';
 import { COLO_SITES, coloForCountry } from '../../src/shared/colo.ts';
 import { viewGate, initialGate, reduceGate, type GateView } from '../../src/main/gate.ts';
@@ -31,7 +30,6 @@ test('setup derives each step and returns to verification if the gate closes', (
   assert.equal(deriveSetupStep(p, gate, handled), 'verify');
   assert.equal(deriveSetupStep(p, gate, { ...handled, finished: true }), 'normal');
   assert.equal(deriveSetupStep(p, gate, { ...choices, dismissed: true }), 'normal');
-  assert.equal(deriveSetupStep(p, gate, { ...choices, dismissed: false }), 'verify');
 });
 
 test('external mode requires a usable local port and does not require a selected node', () => {
@@ -84,12 +82,6 @@ test('the check phase follows the gate view in both interface languages', () => 
     assert.equal(gateReason(viewGate(reduceGate(initialGate(''), { type: 'core-up', hasNode: true }))), 'noCountry');
   }
   setLocale('zh');
-});
-
-test('the timeout shown to the user is the exit check’s own', async () => {
-  const source = await readFile(new URL('../../src/main/network.ts', import.meta.url), 'utf8');
-  const fetchText = source.slice(source.indexOf('export async function fetchText'));
-  assert.match(fetchText.slice(0, fetchText.indexOf('\n}')), new RegExp(`AbortSignal\\.timeout\\(${EXIT_CHECK_TIMEOUT_S}_000\\)`));
 });
 
 test('colo sites have valid coordinates and timezones and must match the exit country', () => {

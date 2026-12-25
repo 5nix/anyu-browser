@@ -1,9 +1,8 @@
 import { t } from '../shared/i18n/index.ts';
 // Reads, creates and saves <profile>/profile.json.
-import { mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { parse } from 'yaml';
 import { defaultProfile, normalizeProfile, validateProfile, ProfileError, type Profile, type ProfilePatch } from '../shared/profile.ts';
 
 export class ProfileStore {
@@ -33,14 +32,9 @@ export class ProfileStore {
     }
     try {
       const raw = JSON.parse(await readFile(file, 'utf8'));
-      const legacy = raw && typeof raw === 'object' && raw.proxy && !Array.isArray(raw.proxy.sources);
-      const legacyFile = join(dir, 'subscription.yaml');
-      let legacyNodes: unknown = [];
-      if (legacy && existsSync(legacyFile)) legacyNodes = parse(await readFile(legacyFile, 'utf8'))?.proxies ?? [];
-      const store = new ProfileStore(dir, normalizeProfile(raw, fallback, legacyNodes), true);
-      // Written back when migrated or when the setup choices had to be filled in.
-      if (legacy || JSON.stringify(raw?.setup) !== JSON.stringify(store.current.setup)) await store.write();
-      if (legacy) await rm(legacyFile, { force: true });
+      const store = new ProfileStore(dir, normalizeProfile(raw, fallback), true);
+      // Written back when the setup choices had to be filled in.
+      if (JSON.stringify(raw?.setup) !== JSON.stringify(store.current.setup)) await store.write();
       return store;
     } catch (err: any) {
       const store = new ProfileStore(dir, fallback, false);

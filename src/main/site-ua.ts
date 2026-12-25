@@ -55,11 +55,9 @@ export function createSiteUaController(options: {
   overrideOf: (origin: string) => UaMode | null;
 }): SiteUaController {
   const { identities, commandsFor, overrideOf } = options;
-  const tabModes = new Map<number, UaMode>();
   const tabs = new Map<number, { mode: UaMode; handle: FingerprintHandle }>();
 
   const syncMode = (wcId: number, mode: UaMode) => {
-    tabModes.set(wcId, mode);
     const entry = tabs.get(wcId);
     if (entry && entry.mode !== mode) {
       entry.mode = mode;
@@ -78,7 +76,6 @@ export function createSiteUaController(options: {
       const initialOrigin = normalizeSiteOrigin(wc.getURL());
       const initialMode = initialOrigin ? effectiveUa(initialOrigin, overrideOf(initialOrigin)) : 'chromium';
       const handle = applyFingerprint(wc, commandsFor(initialMode));
-      tabModes.set(wcId, initialMode);
       tabs.set(wcId, { mode: initialMode, handle });
       wc.on('did-start-navigation', (e) => {
         if (!e.isMainFrame || e.isSameDocument || e.url.startsWith('chrome-error:')) return;
@@ -89,7 +86,6 @@ export function createSiteUaController(options: {
         syncUrl(wcId, e.url);
       });
       wc.once('destroyed', () => {
-        tabModes.delete(wcId);
         tabs.delete(wcId);
       });
     },
@@ -97,7 +93,7 @@ export function createSiteUaController(options: {
     locationAvailable(wc) { return tabs.get(wc.id)?.handle.locationAvailable() ?? false; },
     applySession(ses) {
       ses.webRequest.onBeforeSendHeaders((details, callback) => {
-        const mode = resolveRequestUaMode(details, overrideOf, (id) => tabModes.get(id));
+        const mode = resolveRequestUaMode(details, overrideOf, (id) => tabs.get(id)?.mode);
         if (details.resourceType === 'mainFrame' && details.webContentsId !== undefined) {
           syncMode(details.webContentsId, mode);
         }

@@ -50,7 +50,7 @@ test('history FTS handles Unicode, punctuation and updates', () => {
     history.setTitle('https://example.com/', '新标题');
     assert.equal(history.search('中文', 10).length, 0);
     assert.equal(history.search('新标题', 10).length, 1);
-    history.remove('https://example.com/');
+    history.removeMany(['https://example.com/']);
     assert.equal(history.search('新标题', 10).length, 0);
   } finally { store.close(); }
 });

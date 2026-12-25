@@ -10,5 +10,4 @@ export class Downloads {
   interruptUnfinished(): void { this.store.prepare("UPDATE downloads SET state='interrupted', ended=COALESCE(ended, CAST(unixepoch('subsec') * 1000 AS INTEGER)) WHERE state='progressing'").run(); }
   list(limit: number): Download[] { return this.store.prepare('SELECT * FROM downloads ORDER BY started DESC,id DESC LIMIT ?').all(limit) as Download[]; }
   remove(id: number): void { this.store.prepare('DELETE FROM downloads WHERE id=?').run(id); }
-  clear(): void { this.store.prepare('DELETE FROM downloads').run(); }
 }

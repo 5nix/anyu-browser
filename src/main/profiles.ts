@@ -11,6 +11,7 @@ import {
   type CreateProfileInput, type ProfileRegistryEntry, type ProfilesRegistry, type ProfileSummary,
 } from '../shared/profiles.ts';
 import { cacheDirs } from './storage-usage.ts';
+import { isProcessAlive } from './update-installer.ts';
 
 export interface ProfileManagerOptions {
   baseDir: string;
@@ -22,19 +23,10 @@ export interface ProfileManagerOptions {
   spawnProcess?: (profileId: string, profileDir: string) => void;
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 function readLockPid(file: string): number | undefined {
   try {
     const pid = JSON.parse(readFileSync(file, 'utf8'))?.pid;
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    return Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff ? pid : undefined;
   } catch {
     return undefined;
   }
@@ -67,19 +59,14 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
-export function spawnProfileProcess(
-  profileId: string,
-  options: { execPath?: string; argv?: readonly string[]; appEntry?: string; env?: NodeJS.ProcessEnv } = {},
-): void {
-  const env = { ...(options.env ?? process.env) };
+function spawnProfileProcess(profileId: string, argv: readonly string[]): void {
+  const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.CAVE_PROFILE;
 
-  const args = (options.argv ?? process.argv.slice(1))
-    .filter(arg => !arg.startsWith('--profile-id=') && !/^https?:\/\//i.test(arg));
-  if (options.appEntry && args[0] !== options.appEntry) args.unshift(options.appEntry);
+  const args = argv.filter(arg => !arg.startsWith('--profile-id=') && !/^https?:\/\//i.test(arg));
   args.push(`--profile-id=${profileId}`);
-  const child = spawn(options.execPath ?? process.execPath, args, { env, detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, args, { env, detached: true, stdio: 'ignore' });
   child.unref();
 }
 
@@ -94,7 +81,6 @@ export class ProfileManager {
   private registry: ProfilesRegistry;
   private activeId = DEFAULT_PROFILE_ID;
   private customDefaultDir?: string;
-  private lockPid?: number;
 
   private constructor(options: ProfileManagerOptions) {
     this.baseDir = options.baseDir;
@@ -104,8 +90,8 @@ export class ProfileManager {
     const host = Intl.DateTimeFormat().resolvedOptions();
     this.fallback = defaultProfile(host.locale, host.timeZone);
     this.pid = options.pid ?? process.pid;
-    this.probePid = options.isPidAlive ?? isPidAlive;
-    this.spawnProcess = options.spawnProcess ?? (id => spawnProfileProcess(id, { argv: options.argv?.slice(1) }));
+    this.probePid = options.isPidAlive ?? isProcessAlive;
+    this.spawnProcess = options.spawnProcess ?? (id => spawnProfileProcess(id, (options.argv ?? process.argv).slice(1)));
   }
 
   static async open(options: ProfileManagerOptions): Promise<ProfileManager> {
@@ -144,16 +130,13 @@ export class ProfileManager {
       : join(this.baseDir, 'profiles', id);
   }
 
-  markCurrentRunning(pid = this.pid): void {
-    writeFileSync(join(this.currentDir, '.cave-lock.json'), JSON.stringify({ pid, startedAt: Date.now() }));
-    this.lockPid = pid;
+  markCurrentRunning(): void {
+    writeFileSync(join(this.currentDir, '.cave-lock.json'), JSON.stringify({ pid: this.pid, startedAt: Date.now() }));
   }
 
   releaseCurrentLock(): void {
-    if (this.lockPid === undefined) return;
     const file = join(this.currentDir, '.cave-lock.json');
-    if (readLockPid(file) === this.lockPid) rmSync(file, { force: true });
-    this.lockPid = undefined;
+    if (readLockPid(file) === this.pid) rmSync(file, { force: true });
   }
 
   isRunning(id: string): boolean {
@@ -207,19 +190,18 @@ export class ProfileManager {
     });
   }
 
-  async rename(id: string, newName: string): Promise<ProfileSummary[]> {
+  async rename(id: string, newName: string): Promise<void> {
     const name = sanitizeProfileName(newName);
     if (!name) throw new Error('Invalid profile name');
     await this.updateRegistry(async () => {
       this.entryFor(id).name = name;
       await this.saveRegistry();
     });
-    return this.list();
   }
 
   // Deleting gigabytes would outlast the registry lock, which others break after 5 s, so the
   // lock only covers the renames and the slow delete happens afterwards.
-  async remove(id: string): Promise<ProfileSummary[]> {
+  async remove(id: string): Promise<void> {
     await this.updateRegistry(async () => {
       if (id === this.currentId) throw new Error('Cannot delete the current profile');
       if (this.isRunning(id)) throw new Error('Cannot delete a running profile');
@@ -243,7 +225,6 @@ export class ProfileManager {
       }
     });
     await this.sweepTrash();
-    return this.list();
   }
 
   /** Finishes deletes, including ones a quit interrupted. What is still locked waits for the next sweep. */
@@ -280,11 +261,11 @@ export class ProfileManager {
     if (failure) throw failure;
   }
 
-  async importDirectory(sourceDir: string, customName?: string): Promise<ProfileSummary> {
+  async importDirectory(sourceDir: string): Promise<ProfileSummary> {
     const raw = await readJson(join(sourceDir, 'profile.json'));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid profile.json');
     const profile = normalizeProfile(raw, this.fallback);
-    const name = sanitizeProfileName(customName) ?? sanitizeProfileName(basename(sourceDir)) ?? 'Imported';
+    const name = sanitizeProfileName(basename(sourceDir)) ?? 'Imported';
     return this.updateRegistry(async () => {
       this.checkCapacity();
       return this.addProfile(name, pickNextAccent(this.registry.entries), profile, sourceDir);
@@ -319,10 +300,7 @@ export class ProfileManager {
       running: this.isRunning(entry.id),
       egressCountry: profile.egressCountry,
       timezone: profile.timezone,
-      locale: profile.locale,
-      connectionMode: profile.connectionMode,
       nodeCount: profile.proxy.sources.reduce((count, source) => count + source.nodes.length, 0),
-      setupFinished: profile.setup.finished,
     };
   }
 
@@ -337,14 +315,11 @@ export class ProfileManager {
     await mkdir(dir);
     try {
       await writeFile(join(dir, 'profile.json'), JSON.stringify(profile, null, 2) + '\n', { mode: 0o600 });
-      await writeFile(join(dir, 'ui.json'), JSON.stringify({ accent }));
       if (sourceDir) {
-        for (const file of ['cave.sqlite', 'ui.json']) {
-          try {
-            await cp(join(sourceDir, file), join(dir, file), { dereference: true });
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          }
+        try {
+          await cp(join(sourceDir, 'cave.sqlite'), join(dir, 'cave.sqlite'), { dereference: true });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         }
       }
       this.registry.entries.push(entry);

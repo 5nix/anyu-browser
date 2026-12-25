@@ -56,19 +56,15 @@ test('create seeds distinct accents and optionally clones only proxy settings', 
     selected: { source: 'first', node: 'A' },
   };
   await writeFile(join(manager.currentDir, 'cave.sqlite'), 'browsing data');
-  await mkdir(join(manager.currentDir, 'browser'));
   const blank = await manager.create({ name: '  Clean   profile ', cloneProxyFromCurrent: false }, current);
   const cloned = await manager.create({ name: 'Clone', cloneProxyFromCurrent: true }, current);
 
   assert.equal(blank.name, 'Clean profile');
   assert.equal(blank.nodeCount, 0);
-  assert.equal(blank.connectionMode, 'system');
   assert.equal(cloned.nodeCount, 2);
-  assert.equal(cloned.connectionMode, 'external');
   assert.equal(new Set([manager.currentEntry.accent, blank.accent, cloned.accent]).size, 3);
-  assert.deepEqual(await json(join(blank.dir, 'ui.json')), { accent: blank.accent });
-  assert.deepEqual(await json(join(cloned.dir, 'ui.json')), { accent: cloned.accent });
   const profile = await json(join(cloned.dir, 'profile.json'));
+  assert.equal(profile.connectionMode, 'external');
   assert.deepEqual(profile.proxy, current.proxy);
   assert.deepEqual(profile.externalProxy, current.externalProxy);
   assert.deepEqual(profile.monitorUrls, current.monitorUrls);
@@ -76,11 +72,9 @@ test('create seeds distinct accents and optionally clones only proxy settings', 
   assert.equal(profile.geolocation, null);
   assert.deepEqual(profile.setup, { ...defaultProfile('en', 'UTC').setup, started: true });
   await assert.rejects(readFile(join(cloned.dir, 'cave.sqlite')), { code: 'ENOENT' });
-  await assert.rejects(readFile(join(cloned.dir, 'browser', 'SingletonLock')), { code: 'ENOENT' });
   const [live] = await manager.list(current);
   assert.equal(live.nodeCount, 2);
   assert.equal(live.egressCountry, 'JP');
-  assert.equal(live.setupFinished, true);
 });
 
 test('CLI and registered explicit paths update the active ID, while an external path preserves the registry', async t => {
@@ -131,10 +125,11 @@ test('lock ownership and PID liveness protect current, running and default profi
   assert.equal(manager.isRunning(active.id), false);
   await writeFile(file, JSON.stringify({ pid: '42' }));
   assert.equal(manager.isRunning(active.id), false);
-  other.markCurrentRunning(42);
+  other.markCurrentRunning();
   other.releaseCurrentLock();
   await assert.rejects(readFile(file), { code: 'ENOENT' });
-  assert.deepEqual((await manager.remove(active.id)).map(entry => entry.id), ['default']);
+  await manager.remove(active.id);
+  assert.deepEqual((await manager.list()).map(entry => entry.id), ['default']);
   await assert.rejects(readFile(join(active.dir, 'profile.json')), { code: 'ENOENT' });
 });
 
@@ -153,7 +148,7 @@ test('clearCache removes only the caches of an idle environment, including earli
   await assert.rejects(manager.clearCache(profile.id), /running profile/);
   await rm(join(profile.dir, '.cave-lock.json'));
   await manager.clearCache(profile.id);
-  assert.deepEqual((await readdir(profile.dir)).sort(), ['browser', 'profile.json', 'ui.json']);
+  assert.deepEqual((await readdir(profile.dir)).sort(), ['browser', 'profile.json']);
   assert.deepEqual(await readdir(join(profile.dir, 'browser')), ['Cookies']);
 });
 
@@ -192,22 +187,18 @@ test('directory import normalizes profile settings and copies selected data file
   await assert.rejects(manager.importDirectory(source), /Invalid profile.json/);
   await writeFile(join(source, 'profile.json'), JSON.stringify({ egressCountry: 'jp', locale: 'ja', unknown: true }));
   await writeFile(join(source, 'cave.sqlite'), 'database');
-  await writeFile(join(source, 'ui.json'), '{"zoom":1.25}');
   await writeFile(join(source, 'runtime.yaml'), 'runtime');
   await writeFile(join(source, '.cave-lock.json'), JSON.stringify({ pid: process.pid }));
   await writeFile(join(source, 'browser', 'SingletonLock'), 'browser lock');
-  const imported = await manager.importDirectory(source, '  ');
+  const imported = await manager.importDirectory(source);
   assert.equal(imported.name, 'Existing');
   assert.equal(imported.egressCountry, 'JP');
-  assert.equal(imported.locale, 'ja');
   assert.equal(imported.running, false);
   assert.equal((await json(join(imported.dir, 'profile.json'))).unknown, undefined);
   assert.equal(await readFile(join(imported.dir, 'cave.sqlite'), 'utf8'), 'database');
-  assert.deepEqual(await json(join(imported.dir, 'ui.json')), { zoom: 1.25 });
   for (const file of ['runtime.yaml', '.cave-lock.json', 'browser/SingletonLock']) {
     await assert.rejects(readFile(join(imported.dir, file)), { code: 'ENOENT' });
   }
-  assert.equal((await manager.importDirectory(source, '  Custom   name  ')).name, 'Custom name');
 });
 
 test('the profile limit applies to both creation and import', async t => {

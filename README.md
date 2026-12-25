@@ -10,7 +10,7 @@ Anyu 是一个桌面浏览器，所有网页请求都必须经过内置代理内
 
 ## 下载与安装
 
-前往仓库的 [Releases 页面](https://github.com/5nix/anyu-browser/releases) 下载预发布包。
+前往仓库的 [Releases 页面](https://github.com/5nix/anyu-browser/releases) 下载安装包。
 
 安装包尚未进行代码签名，因此 macOS 和 Windows 首次打开时都会拦截启动。
 
@@ -67,7 +67,7 @@ SmartScreen 弹出 **“Windows 已保护你的电脑”** 时，点击 **更多
 
 ## 已知限制
 
-- **预发布状态**：当前为 0.1.0 预发布版本，可能存在不完善之处；安装包无代码签名、无自动更新；未签名的 macOS 包无法使用系统生物识别或钥匙串通行密钥。
+- **早期版本**：当前仍是 0.x 版本，可能存在不完善之处；安装包无代码签名；未签名的 macOS 包无法使用系统生物识别或钥匙串通行密钥。
 - **指纹一致性是部分的**：
   - 字体和 WebGL/GPU 信息仍为真实机器的值。
   - 屏幕色深固定为 24；屏幕尺寸、CPU 核数和设备内存反映真实机器。
@@ -97,4 +97,4 @@ npm start
 
 ## 许可
 
-Anyu 自有代码按 [MPL-2.0](LICENSE) 许可。安装包内附带未经修改的 [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.34) v1.19.34（GPL-3.0），作为独立程序运行；其许可全文与源码地址在安装包的 `proxy-core/LICENSE` 和 `proxy-core/NOTICE` 中。
+Anyu 自有代码按 [MPL-2.0](LICENSE) 许可。安装包内附带未经修改的 [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.35) v1.19.35（GPL-3.0），作为独立程序运行；其许可全文与源码地址在安装包的 `proxy-core/LICENSE` 和 `proxy-core/NOTICE` 中。

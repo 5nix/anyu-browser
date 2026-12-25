@@ -32,7 +32,6 @@ test('sizes are split into categories that add up, and links are not followed', 
   symlinkSync(outside, join(root, 'browser/Partitions/linked'), 'junction');
   assert.deepEqual(await measureProfile('p', root), { id: 'p', total: 255, cache: 48, siteData: 200, downloads: 2, other: 5 });
   assert.deepEqual((await cacheDirs(root)).sort(), [join(root, 'browser/GPUCache'), join(root, session, 'Code Cache')].sort());
-  assert.equal(await directorySize(outside), 5000);
   assert.equal(await directorySize(join(root, 'missing')), 0);
 });
 

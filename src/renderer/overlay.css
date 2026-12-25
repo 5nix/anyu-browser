@@ -18,8 +18,6 @@ body { user-select: none; }
 
 /* The compact form of the settings status page (gate-status.tsx, shared rules in ui.css): one line per condition. */
 #status { width: 340px; padding: 14px 16px 0; }
-#status .overview-summary { padding-bottom: 12px; }
-#status .overview-summary .label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #status .condition-list { border-top: 1px solid var(--sep); padding: 4px 0; }
 #status .condition-row { min-height: 32px; padding: 0; gap: 10px; border-bottom: 0; }
 #status .condition-row .condition-icon { width: 15px; height: 15px; }
@@ -27,14 +25,11 @@ body { user-select: none; }
 #status .condition-row .label b { flex: none; width: 64px; font-size: var(--fs-sm); }
 #status .condition-row .label small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #status .condition-mark svg.icon { width: 16px; height: 16px; }
-#status .condition-row.failed { padding: 6px 0; }
-#status .condition-row.failed .label small { white-space: normal; }
 .status-clock { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-top: 1px solid var(--sep); color: var(--text-2); font-size: var(--fs-sm); }
 #notice { margin: 0 0 8px; color: var(--text-2); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-actions { display: flex; align-items: center; gap: 8px; margin: 0 -16px; padding: 8px 16px; border-top: 1px solid var(--sep); }
 .status-actions button:not(.primary) { padding: 0 4px; height: 28px; color: var(--text-2); white-space: nowrap; }
 .status-actions button:not(.primary):hover:not(:disabled) { color: var(--text); background: var(--hover); }
-.status-actions #open-settings:not(.primary) { margin-left: auto; }
 
 #suggestions { max-height: 420px; overflow-y: auto; box-shadow: none; border: 1px solid var(--sep); }
 #suggestions .ui-list { min-width: 0; box-shadow: none; }
@@ -118,42 +113,31 @@ body { user-select: none; }
 #status .status-heading { display: flex; align-items: flex-start; gap: 12px; padding: 2px 0 14px; }
 #status .status-heading .label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #status .status-heading b { font-size: 16px; font-weight: 650; }
-#status .status-heading .overview-badge { flex: none; }
-#status .status-heading.checking .overview-badge { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, transparent); }
-#status .status-heading.failed .overview-badge { color: var(--danger); background: color-mix(in srgb, var(--danger) 13%, transparent); }
-#status .status-heading.open .overview-badge { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
-#status .status-reason { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 2px; color: var(--text-2); font-size: var(--fs-sm); }
+#status .status-reason { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 4px; color: var(--text-2); font-size: var(--fs-sm); }
 #status .failed .status-reason { color: var(--danger); }
 #status .status-reason .btn { height: 24px; padding: 0 10px; font-size: var(--fs-sm); }
 #status .status-reason .icon { width: 13px; height: 13px; }
-#status .condition-row.failed { padding: 0; }
-#status .condition-row.failed .label small { white-space: nowrap; }
 #status .condition-row[data-condition="switch"] .condition-icon, #status .condition-row[data-condition="switch"] .label small { color: var(--text-2); }
 #status .condition-mark:has(.switch) { width: 30px; }
 #status input.switch { width: 30px; height: 18px; background: var(--line-strong); }
 #status input.switch::after { width: 14px; height: 14px; background: var(--pop); }
 #status input.switch:checked { background: var(--text); }
 #status input.switch:checked::after { transform: translateX(12px); }
-#status .condition-row.running .condition-mark { color: var(--warn); }
 #status .status-actions { display: grid; grid-template-columns: 1fr 1fr; padding: 10px 16px 14px; }
 #status .status-actions button:not(.primary) { display: flex; justify-content: center; height: 32px; padding: 0 8px; color: var(--text); }
 #status .status-actions .icon { color: var(--text-2); }
-#status .status-actions #open-settings { margin: 0; }
-#status .status-heading .overview-badge { width: 34px; height: 34px; border-radius: 10px; }
 
 #status .avatar { --avatar: #e1e2e5; }
 @media (prefers-color-scheme: dark) { #status .avatar { --avatar: #333336; } }
 #status .status-line { display: flex; align-items: center; gap: 6px; margin-top: 1px; color: var(--text-2); font-size: var(--fs-sm); }
 #status .status-line .dot { width: 7px; height: 7px; }
 body.closed #status .status-heading.unchecked .status-line .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
-#status .status-heading .status-reason { margin-top: 4px; }
 .profiles-list { list-style: none; margin: 0; padding: 4px 0; max-height: 264px; overflow-y: auto; border-top: 1px solid var(--sep); }
 .profile-item { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .profile-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .profile-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .profile-name-row b { font-weight: var(--fw-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-meta small { color: var(--text-2); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-badge.running { flex: none; font-size: var(--fs-cap); padding: 1px 6px; border-radius: var(--r-pill); font-weight: var(--fw-label); color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .profile-item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 .profile-item-actions .icon-btn { width: 26px; height: 26px; border-radius: 50%; }
 .profile-item-actions .icon-btn svg.icon { width: 15px; height: 15px; }

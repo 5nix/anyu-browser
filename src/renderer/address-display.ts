@@ -1,5 +1,3 @@
-export { addressDisplay, registrableDomain, type AddressDisplay } from '../shared/address-display.ts';
-
 export function addressSecurity(tab: import('../shared/ipc.ts').TabState | undefined): 'https' | 'http' | 'exception' | 'internal' | 'unknown' {
   if (!tab) return 'unknown';
   if (tab.kind !== 'web') return 'internal';

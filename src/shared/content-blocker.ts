@@ -107,11 +107,7 @@ export function matchedBlockedDomain(url: string): string | null {
 }
 
 export function shouldBlockSubresource(url: string, resourceType: string, initiatorOrigin?: string): boolean {
-  if (resourceType === 'mainFrame') return false;
-  const matched = matchedBlockedDomain(url);
-  if (!matched) return false;
-  if (initiatorOrigin && matchedBlockedDomain(initiatorOrigin) === matched) return false;
-  return true;
+  return resourceType !== 'mainFrame' && shouldBlockPopupTarget(url, initiatorOrigin ?? '');
 }
 
 export function shouldBlockPopupTarget(url: string, currentUrl: string): boolean {
@@ -120,7 +116,7 @@ export function shouldBlockPopupTarget(url: string, currentUrl: string): boolean
   return matchedBlockedDomain(currentUrl) !== matched;
 }
 
-const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '');
+export const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '');
 
 export function shouldBlockMainFrameNavigation(opts: {
   url: string;
@@ -128,8 +124,7 @@ export function shouldBlockMainFrameNavigation(opts: {
   isChildFrame: boolean;
   hasGesture: boolean;
 }): boolean {
-  const matched = matchedBlockedDomain(opts.url);
-  if (matched && matchedBlockedDomain(opts.currentUrl) !== matched) return true;
+  if (shouldBlockPopupTarget(opts.url, opts.currentUrl)) return true;
   if (opts.isChildFrame && !opts.hasGesture) {
     const nextOrigin = originOf(opts.url);
     const curOrigin = originOf(opts.currentUrl);

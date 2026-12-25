@@ -51,9 +51,7 @@ export interface UpdateDownloadProgress {
 
 export interface UpdateReadyInfo {
   tag: string;
-  version: string;
   filePath: string;
-  fileName: string;
   assetUrl: string;
   sha256: string;
   installMode: UpdateInstallMode;
@@ -75,7 +73,6 @@ export interface UpdateState {
 
 export type DownloadRoute = 'proxy' | 'direct';
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
-type PreparedInstall = Pick<PreparedUpdateInstall, 'requiresQuit' | 'launch'>;
 
 export interface UpdateCheckerOptions {
   currentVersion: string;
@@ -87,21 +84,16 @@ export interface UpdateCheckerOptions {
   proxyFetch: FetchLike;
   directFetch?: FetchLike;
   onChange: (state: UpdateState) => void;
-  apiUrl?: string;
-  cacheTtlMs?: number;
   startupGraceMs?: number;
-  requestTimeoutMs?: number;
   now?: () => number;
   disableAutoSchedule?: boolean;
   updatesDir?: string;
-  target?: UpdateTarget;
   getTarget?: () => UpdateTarget;
   publicKeyPem?: string | null;
   otherRunningProfiles?: () => number | Promise<number>;
-  prepareInstall?: (ready: UpdateReadyInfo, lockPath?: string) => Promise<PreparedInstall>;
-  requestQuitForInstall?: (launch: PreparedInstall['launch']) => void;
+  prepareInstall?: (ready: UpdateReadyInfo, lockPath?: string) => Promise<PreparedUpdateInstall>;
+  requestQuitForInstall?: (launch: PreparedUpdateInstall['launch']) => void;
   onError?: (phase: 'check' | 'download' | 'install', error: UpdateError, cause?: unknown) => void;
-  downloadTimeoutMs?: number;
 }
 
 interface CachedUpdateFile {
@@ -112,10 +104,10 @@ interface CachedUpdateFile {
   available: UpdateRelease | null;
 }
 
-const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_STARTUP_GRACE_MS = 5_000;
-const DEFAULT_REQUEST_TIMEOUT_MS = 12_000;
-const DEFAULT_DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 12_000;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 const DOWNLOAD_STALL_TIMEOUT_MS = 60_000;
 const DOWNLOAD_PROGRESS_INTERVAL_MS = 150;
 const MAX_CHECKSUM_FILE_BYTES = 1024 * 1024;
@@ -240,18 +232,6 @@ export class UpdateChecker {
     return this.currentState;
   }
 
-  private get cacheTtlMs(): number {
-    return this.opts.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
-  }
-
-  private get startupGraceMs(): number {
-    return this.opts.startupGraceMs ?? DEFAULT_STARTUP_GRACE_MS;
-  }
-
-  private get requestTimeoutMs(): number {
-    return this.opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
-  }
-
   private now(): number {
     return this.opts.now ? this.opts.now() : Date.now();
   }
@@ -270,13 +250,13 @@ export class UpdateChecker {
       if (data.version !== 2) return null;
       if (data.currentVersion !== this.opts.currentVersion) return null;
       if (typeof data.checkedAt !== 'number' || !Number.isFinite(data.checkedAt)) return null;
-      if (this.now() - data.checkedAt >= this.cacheTtlMs || this.now() < data.checkedAt) return null;
+      if (this.now() - data.checkedAt >= CACHE_TTL_MS || this.now() < data.checkedAt) return null;
       if (data.via !== 'proxy' && data.via !== 'direct') return null;
       const release = data.available;
       if (release !== null) {
         if (!release || typeof release !== 'object' || !parseVersion(release.version) || !parseVersion(release.tag)) return null;
         if (normalizeVersion(release.tag) !== release.version || !isAllowedGithubReleaseUrl(release.url)) return null;
-        if (typeof release.prerelease !== 'boolean' || (release.publishedAt !== null && typeof release.publishedAt !== 'string')) return null;
+        if (typeof release.prerelease !== 'boolean') return null;
         if (compareVersions(release.version, this.opts.currentVersion) <= 0) return null;
         if (!Array.isArray(release.assets) || !release.assets.every(asset => asset && isSafeAssetName(asset.name)
           && isAllowedGithubAssetUrl(asset.url, release.tag, asset.name) && Number.isSafeInteger(asset.size) && asset.size >= 0)) return null;
@@ -310,10 +290,9 @@ export class UpdateChecker {
 
   private selectAsset(available: UpdateRelease | null): SelectedUpdateAsset | null {
     if (!available) return null;
-    const target = this.opts.getTarget?.() ?? this.opts.target;
+    const target = this.opts.getTarget?.();
     if (!target) return null;
-    const signatureEnforced = this.effectivePublicKeyPem !== null && target.signatureEnforced !== false;
-    return selectUpdateAsset(available, { ...target, signatureEnforced });
+    return selectUpdateAsset(available, { ...target, signatureEnforced: this.effectivePublicKeyPem !== null });
   }
 
   private async pruneUpdates(shouldRemove: (tag: string) => boolean): Promise<void> {
@@ -350,17 +329,14 @@ export class UpdateChecker {
       return;
     }
     if (this.startupAttempted || this.startupTimer) return;
-    const delay = this.opts.isGateOpen() ? Math.min(500, this.startupGraceMs) : this.startupGraceMs;
+    const grace = this.opts.startupGraceMs ?? DEFAULT_STARTUP_GRACE_MS;
+    const delay = this.opts.isGateOpen() ? Math.min(500, grace) : grace;
     this.startupTimer = setTimeout(() => {
       this.startupTimer = null;
       if (this.disposed || !this.currentState.autoCheck || this.startupAttempted) return;
       this.startupAttempted = true;
       void this.checkNow();
     }, delay);
-  }
-
-  notifyGateOpen(): void {
-    this.notifyGateChanged(true);
   }
 
   notifyGateChanged(open: boolean): void {
@@ -370,7 +346,6 @@ export class UpdateChecker {
     }
     if (!open) return;
     if (this.disposed || this.opts.disableAutoSchedule || !this.currentState.autoCheck) return;
-    if (this.startupAttempted) return;
     if (!this.startupTimer) return;
     this.clearStartupTimer();
     this.startupAttempted = true;
@@ -408,15 +383,12 @@ export class UpdateChecker {
     if (this.disposed) return this.currentState;
     const via: 'proxy' | 'direct' = this.opts.isGateOpen() ? 'proxy' : 'direct';
     const fetcher = via === 'proxy' ? this.opts.proxyFetch : (this.opts.directFetch ?? fetch);
-    const previousAvailable = this.currentState.available;
-    const previousCheckedAt = this.currentState.checkedAt;
-    const previousVia = this.currentState.via;
 
     this.emit({ status: 'checking', error: null });
 
     const controller = new AbortController();
     this.controller = controller;
-    const timer = setTimeout(() => controller.abort(new Error('timeout')), this.requestTimeoutMs);
+    const timer = setTimeout(() => controller.abort(new Error('timeout')), REQUEST_TIMEOUT_MS);
 
     try {
       const init: RequestInit = {
@@ -427,7 +399,7 @@ export class UpdateChecker {
         signal: controller.signal,
         redirect: 'manual',
       };
-      let url = this.opts.apiUrl ?? GITHUB_RELEASES_API;
+      let url = GITHUB_RELEASES_API;
       let response: Response;
       for (let redirects = 0; ; redirects++) {
         controller.signal.throwIfAborted();
@@ -445,35 +417,10 @@ export class UpdateChecker {
         const error: UpdateError = (response.status === 403 || response.status === 429)
           ? { kind: 'rateLimit', status: response.status }
           : { kind: 'http', status: response.status };
-        return this.emit({
-          status: 'error',
-          checkedAt: previousCheckedAt,
-          via: previousVia,
-          available: previousAvailable,
-          error,
-        });
+        return this.emit({ status: 'error', error });
       }
-      let payload: unknown;
-      try {
-        payload = await response.json();
-      } catch {
-        return this.emit({
-          status: 'error',
-          checkedAt: previousCheckedAt,
-          via: previousVia,
-          available: previousAvailable,
-          error: { kind: 'invalid' },
-        });
-      }
-      if (!Array.isArray(payload)) {
-        return this.emit({
-          status: 'error',
-          checkedAt: previousCheckedAt,
-          via: previousVia,
-          available: previousAvailable,
-          error: { kind: 'invalid' },
-        });
-      }
+      const payload: unknown = await response.json().catch(() => null);
+      if (!Array.isArray(payload)) return this.emit({ status: 'error', error: { kind: 'invalid' } });
 
       const available = pickLatestRelease(payload, this.opts.currentVersion);
       const selectedAsset = this.selectAsset(available);
@@ -502,13 +449,7 @@ export class UpdateChecker {
       const aborted = controller.signal.aborted || (err instanceof Error && err.name === 'AbortError');
       const error: UpdateError = aborted ? { kind: 'timeout' } : { kind: 'network' };
       this.opts.onError?.('check', error, err);
-      return this.emit({
-        status: 'error',
-        checkedAt: previousCheckedAt,
-        via: previousVia,
-        available: previousAvailable,
-        error,
-      });
+      return this.emit({ status: 'error', error });
     } finally {
       clearTimeout(timer);
       if (this.controller === controller) this.controller = null;
@@ -595,7 +536,7 @@ export class UpdateChecker {
     const partPath = `${filePath}.part.${process.pid}.${randomUUID()}`;
     const publicKeyPem = this.opts.publicKeyPem === undefined ? UPDATE_SIGNING_PUBLIC_KEY_PEM : this.opts.publicKeyPem;
     const timeOut = () => controller.abort(DOWNLOAD_TIMEOUT);
-    const timer = setTimeout(timeOut, this.opts.downloadTimeoutMs ?? DEFAULT_DOWNLOAD_TIMEOUT_MS);
+    const timer = setTimeout(timeOut, DOWNLOAD_TIMEOUT_MS);
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const networkActivity = () => {
       clearTimeout(stallTimer);
@@ -634,7 +575,7 @@ export class UpdateChecker {
         return this.emit({
           status: 'ready', progress: null, error: null,
           ready: {
-            tag: available.tag, version: available.version, filePath, fileName: asset.name,
+            tag: available.tag, filePath,
             assetUrl: asset.url, sha256, installMode, verifiedSignature,
           },
         });
@@ -646,7 +587,6 @@ export class UpdateChecker {
         const cached = await verify(filePath);
         signal.throwIfAborted();
         if (cached.ok) return await markReady(cached.sha256, cached.verifiedSignature);
-        if (cached.kind === 'signature') throw new UpdateDownloadError({ kind: cached.kind });
         await rm(filePath, { force: true });
       }
 
@@ -744,7 +684,7 @@ export class UpdateChecker {
       if (!this.opts.prepareInstall) return this.emit({ status: 'error', error: { kind: 'install' } });
       this.emit({ status: 'installing', error: null });
 
-      let prepared: PreparedInstall;
+      let prepared: PreparedUpdateInstall;
       try {
         prepared = await this.opts.prepareInstall(ready, lockPath ?? undefined);
       } catch (err) {

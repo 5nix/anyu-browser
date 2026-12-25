@@ -1,6 +1,5 @@
 import { accentValue, themeValue } from '../shared/appearance.ts';
 import { parseBookmarks, insertBookmarks, MAX_BOOKMARK_FILE } from './shell/bookmark-import.ts';
-import { appendFileSync } from 'node:fs';
 import { sessionStartup } from './shell/session-startup.ts';
 import { validSession } from './shell/session-snapshot.ts';
 import { DEFAULT_SEARCH_ENGINE, isSearchEngine } from '../shared/url.ts';
@@ -17,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { ProfileStore } from './profile.ts';
 import { ProfileManager } from './profiles.ts';
 import { diagnosticLog, rotateCoreLog } from './diagnostic-log.ts';
-import { browserSession, fetchText, pinNetwork, pinSessions, probeSession, reservePorts } from './network.ts';
+import { browserSession, fetchText, pinNetwork, pinSessions, reservePorts } from './network.ts';
 import { isIP } from 'node:net';
 import { parseTrace } from './gate.ts';
 import { monitorHttpsUrl } from '../shared/monitor-urls.ts';
@@ -26,9 +25,10 @@ import { WebNotifications } from './notifications.ts';
 import { applyPermissions } from './permissions.ts';
 import { applyContentBlocker } from './content-blocker.ts';
 import { createSiteUaController } from './site-ua.ts';
-import { builtinUa, effectiveUa, isUaPreference, normalizeSiteOrigin, type UaMode } from '../shared/ua.ts';
+import { builtinUa, isUaPreference, normalizeSiteOrigin, type UaMode } from '../shared/ua.ts';
 import { Gatekeeper } from './gatekeeper.ts';
 import { resolveWindowsEgress } from './windows-egress.ts';
+import { ensureDownloadsDirectory } from './shell/downloads-dir.ts';
 import { FaviconFetcher } from './shell/favicons.ts';
 import { Browser } from './shell/browser.ts';
 import type { ShellWindow } from './shell/window.ts';
@@ -48,7 +48,6 @@ import { inspectUpdateEnvironment, prepareUpdateInstall } from './update-install
 import { GITHUB_RELEASES_URL, isAllowedGithubReleaseUrl, MIHOMO_VERSION } from '../shared/updates.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const resources = app.isPackaged ? process.resourcesPath : join(root, 'resources');
 const exe = process.platform === 'win32' ? '.exe' : '';
 const coreBinary = app.isPackaged
   ? join(process.resourcesPath, 'proxy-core', `cave-core${exe}`)
@@ -67,9 +66,10 @@ if (backgroundE2e) {
 app.setName('Anyu');
 if (process.platform === 'win32') app.setAppUserModelId('app.anyu.browser');
 setLocale(systemLocale(process.env.CAVE_LANG || app.getLocale()));
+// A test world keeps its environment list inside its own folder, never the real one.
+const baseDir = process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_PROFILE ? join(process.env.CAVE_PROFILE, 'registry') : join(app.getPath('appData'), 'Cave');
 const profileManager = await ProfileManager.open({
-  // A test world keeps its environment list inside its own folder, never the real one.
-  baseDir: process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_PROFILE ? join(process.env.CAVE_PROFILE, 'registry') : join(app.getPath('appData'), 'Cave'),
+  baseDir,
   explicitProfileDir: process.env.CAVE_PROFILE || undefined,
   argv: process.argv,
   defaultName: t('profiles_defaultName'),
@@ -147,7 +147,6 @@ async function start(): Promise<void> {
   // never sent through setup: its choices could not be saved.
   const setupState = () => store.error ? { step: 'normal' as const, pending: false } : { step: deriveSetupStep(profile(), gate.view), pending: !profile().setup.finished };
 
-  const uiFile = join(profileDir, 'ui.json');
   let database;
   let databaseNotice: { key: 'databaseRecovered' | 'databaseFailed'; value: string } | null = null;
   try {
@@ -167,28 +166,12 @@ async function start(): Promise<void> {
   const saveDiagnosticLog = () => prefs.get<boolean>('saveDiagnosticLog', false) === true;
   await diagnosticLog.initialize(profileDir, saveDiagnosticLog()).catch(error => console.error('Diagnostic log:', error));
   const savedDownloadsDir = prefs.get<string>('downloadsDir', '');
-  let downloadsDir = defaultDownloadsDir;
-  if (typeof savedDownloadsDir === 'string' && savedDownloadsDir.trim()) {
-    const candidate = resolve(savedDownloadsDir.trim());
-    try {
-      await mkdir(candidate, { recursive: true });
-      if ((await stat(candidate)).isDirectory()) downloadsDir = candidate;
-    } catch {
-      downloadsDir = defaultDownloadsDir;
-    }
-  }
-  if (!prefs.get('uiImported', false)) {
-    const ui: { tabLayout?: TabLayout; accent?: unknown } | null = await readFile(uiFile, 'utf8').then(JSON.parse).catch(() => null);
-    if (ui?.tabLayout === 'side' || ui?.tabLayout === 'top') prefs.set('tabLayout', ui.tabLayout);
-    if (typeof ui?.accent === 'string') prefs.set('accent', accentValue(ui.accent));
-    prefs.set('uiImported', true);
-  }
+  const downloadsDir = typeof savedDownloadsDir === 'string' && savedDownloadsDir.trim()
+    ? ensureDownloadsDirectory(resolve(savedDownloadsDir.trim()), defaultDownloadsDir)
+    : defaultDownloadsDir;
   const initialAccent = accentValue(prefs.get('accent', profileManager.currentEntry.accent));
-  const preferredLocale = prefs.get<LocalePreference>('locale', 'system');
-  setLocale(preferredLocale === 'zh' || preferredLocale === 'en' ? preferredLocale : systemLocale(app.getLocale()));
   const history = new History(database);
-  let savedSearch: unknown;
-  try { savedSearch = prefs.get('searchEngine', DEFAULT_SEARCH_ENGINE); } catch { savedSearch = DEFAULT_SEARCH_ENGINE; }
+  const savedSearch = prefs.get<unknown>('searchEngine', DEFAULT_SEARCH_ENGINE);
   const shortcuts = new Shortcuts(database);
   const siteSettings = new SiteSettings(database);
   const siteUa = createSiteUaController({
@@ -203,15 +186,14 @@ async function start(): Promise<void> {
   const favicons = new FaviconFetcher(new Favicons(database), () => gate.open);
   let shuttingDown = false;
   let shutdownDone = false;
-  let dbClosed = false;
   let profilesList = await profileManager.list(profile());
   let refreshSequence = 0;
   let appliedRefresh = 0;
   const refreshProfiles = async () => {
-    if (shuttingDown || dbClosed) return profilesList;
+    if (shuttingDown) return profilesList;
     const sequence = ++refreshSequence;
     const updated = await profileManager.list(profile());
-    if (shuttingDown || dbClosed) return profilesList;
+    if (shuttingDown) return profilesList;
     if (sequence > appliedRefresh) {
       appliedRefresh = sequence;
       // Settings requests panelData again after each state broadcast.
@@ -225,9 +207,9 @@ async function start(): Promise<void> {
   const logProfileError = (error: unknown) => console.error('Could not sync profile state', error);
   let accentSync = Promise.resolve();
   const syncAccent = (accent: typeof initialAccent) => {
-    if (shuttingDown || dbClosed) return;
+    if (shuttingDown) return;
     accentSync = accentSync.then(async () => {
-      if (shuttingDown || dbClosed) return;
+      if (shuttingDown) return;
       await profileManager.syncCurrentAccent(accent);
       await refreshProfiles();
     }).catch(logProfileError);
@@ -238,9 +220,9 @@ async function start(): Promise<void> {
     type: 'frame', filePath: join(root, 'dist', 'notifications.cjs'), matches: ['https://*/*', 'http://*/*'],
   });
   const notifications: WebNotifications = new WebNotifications({
-    windowFor: wc => shuttingDown || dbClosed ? undefined : browser.windows.find(w => w.hasTab(wc)),
+    windowFor: wc => shuttingDown ? undefined : browser.windows.find(w => w.hasTab(wc)),
     profile,
-    open: () => gate.open && !shuttingDown && !dbClosed && !browser.certificateRevoking,
+    open: () => gate.open && !shuttingDown && !browser.certificateRevoking,
     icon: join(root, 'dist', 'renderer', 'app-icon.png'),
   });
   const browser: Browser = new Browser({
@@ -251,10 +233,10 @@ async function start(): Promise<void> {
     saveAccent: (accent) => { prefs.set('accent', accent); syncAccent(accent); },
     currentProfile: () => {
       const entry = profilesList.find(p => p.current) ?? profileManager.currentEntry;
-      return { id: entry.id, name: entry.name, accent: entry.accent, egressCountry: profile().egressCountry };
+      return { id: entry.id, name: entry.name, accent: entry.accent };
     },
     profiles: () => profilesList,
-    refreshProfiles: () => { if (!shuttingDown && !dbClosed) void refreshProfiles().catch(logProfileError); },
+    refreshProfiles: () => { if (!shuttingDown) void refreshProfiles().catch(logProfileError); },
     saveTheme: (theme) => prefs.set('theme', theme),
     restoreSession: prefs.get<boolean>('restoreSession', false) === true,
     saveRestoreSession: (enabled) => prefs.set('restoreSession', enabled),
@@ -266,11 +248,6 @@ async function start(): Promise<void> {
     defaultDownloadsDir,
     saveDownloadsDir: (dir) => { if (dir) prefs.set('downloadsDir', dir); else prefs.delete('downloadsDir'); },
     downloadStore: new DownloadRepository(database),
-    ...(process.env.CAVE_TEST_DOWNLOAD_LOG ? { downloadFiles: {
-      openPath: async (path: string) => { appendFileSync(process.env.CAVE_TEST_DOWNLOAD_LOG!, JSON.stringify(['open', path]) + '\n'); return ''; },
-      showItemInFolder: (path: string) => { appendFileSync(process.env.CAVE_TEST_DOWNLOAD_LOG!, JSON.stringify(['reveal', path]) + '\n'); },
-      trashItem: async (path: string) => { appendFileSync(process.env.CAVE_TEST_DOWNLOAD_LOG!, JSON.stringify(['trash', path]) + '\n'); },
-    } } : {}),
     history,
     bookmarks,
     siteSettings,
@@ -298,17 +275,14 @@ async function start(): Promise<void> {
     saveSeenUpdateTags: (tags) => prefs.set('seenUpdateTags', tags),
   });
   let pendingUpdateInstall: (() => void) | null = null;
-  const updaterBaseDir = process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_PROFILE
-    ? join(process.env.CAVE_PROFILE, 'registry')
-    : join(app.getPath('appData'), 'Cave');
-  const updatesDir = join(updaterBaseDir, 'updates');
+  const updatesDir = join(baseDir, 'updates');
   const getUpdateEnv = () => inspectUpdateEnvironment({
     isPackaged: app.isPackaged,
     runningUnderArm64Translation: process.platform === 'darwin' ? app.runningUnderARM64Translation : false,
   });
   updater = new UpdateChecker({
     currentVersion: app.getVersion(),
-    cacheFile: join(updaterBaseDir, 'update-check.json'),
+    cacheFile: join(baseDir, 'update-check.json'),
     updatesDir,
     autoCheck: prefs.get<boolean>('autoCheckUpdates', true) !== false,
     isGateOpen: () => gate.open,
@@ -330,7 +304,6 @@ async function start(): Promise<void> {
       filePath: ready.filePath,
       expectedSha256: ready.sha256,
       verifiedSignature: ready.verifiedSignature,
-      tag: ready.tag,
       stagingRoot: join(updatesDir, 'staging'),
       env: getUpdateEnv(),
       profileId: profileManager.currentId,
@@ -342,7 +315,7 @@ async function start(): Promise<void> {
       pendingUpdateInstall = launch;
       shutdown();
     },
-    onChange: () => { if (!shuttingDown && !dbClosed) browser.broadcast(); },
+    onChange: () => { if (!shuttingDown) browser.broadcast(); },
     disableAutoSchedule: backgroundE2e || process.env.CAVE_TEST_HARNESS === '1',
   });
   syncAccent(initialAccent);
@@ -376,14 +349,10 @@ async function start(): Promise<void> {
   });
   if (databaseNotice) { const notice = databaseNotice; browser.setNotice(() => t(notice.key, notice.key === 'databaseRecovered' ? { path: notice.value } : { error: notice.value })); }
   app.once('will-quit', () => {
-    profileManager.releaseCurrentLock();
     browser.stopSessionSaving();
     favicons.cancelRequests();
-    if (!dbClosed) {
-      dbClosed = true;
-      prefs.set('cleanExit', true);
-      database.close();
-    }
+    prefs.set('cleanExit', true);
+    database.close();
     const runInstall = pendingUpdateInstall;
     pendingUpdateInstall = null;
     if (runInstall) {
@@ -400,17 +369,16 @@ async function start(): Promise<void> {
   logGateState(gate.view);
   gate.on('change', logGateState);
   gate.on('change', () => {
-    if (shuttingDown || dbClosed) return;
+    if (shuttingDown) return;
     if (!gate.open) notifications.clear();
     browser.gateChanged(gate.open);
     browser.syncSetup();
     updater.notifyGateChanged(gate.open);
   });
-  store.onChange(() => { if (shuttingDown || dbClosed) return; void refreshProfiles().catch(logProfileError); browser.syncSetup(); });
-  gate.on('error', (message: string) => { if (shuttingDown || dbClosed) return; browser.setNotice(message); });
+  store.onChange(() => { if (shuttingDown) return; void refreshProfiles().catch(logProfileError); browser.syncSetup(); });
+  gate.on('error', (message: string) => { if (shuttingDown) return; browser.setNotice(message); });
   if (store.error) browser.setNotice(() => store.error!);
 
-  let lastChecks: CheckItem[] = [];
   let restartNeeded = false;
 
   async function runChecks(): Promise<CheckItem[]> {
@@ -425,7 +393,7 @@ async function start(): Promise<void> {
       runProbe((wc) => applyFingerprint(wc, commands)).catch(() => null),
       gate.core.running ? gate.controller.version().then(() => true, () => false) : Promise.resolve(false),
     ]);
-    lastChecks = evaluateChecks({
+    return evaluateChecks({
       profile: profile(),
       identity,
       gate: gate.view,
@@ -442,7 +410,6 @@ async function start(): Promise<void> {
       probe,
       hostPlatform: hostHints.platform,
     });
-    return lastChecks;
   }
 
   async function panelData(): Promise<PanelData> {
@@ -466,7 +433,7 @@ async function start(): Promise<void> {
 
   // Sites in the last storage report: these may be cleared without an open tab.
   let storedSites: string[] = [];
-  // Only the shell's own pages (chrome, settings, overlay) may call in, and only these calls; each
+  // Only the shell's own pages may call in, and only these calls; each
   // acts on the window the calling page is in.
   const handlers = (win: ShellWindow): Handlers => ({
     beginAddress: () => win.beginAddress(),
@@ -475,14 +442,6 @@ async function start(): Promise<void> {
     chooseAddress: (session, sequence, id) => win.chooseAddress(session, sequence, id),
     submitAddress: (session, input) => win.submitAddress(session, input),
     testSuggestionBounds: () => win.overlay.getBounds(),
-    testSuggestionMouse: async (x, y) => {
-      if (process.env.CAVE_TEST_HARNESS !== '1' || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('forbidden');
-      win.overlay.webContents.focus();
-      await win.chrome.webContents.executeJavaScript("document.querySelector('#address')?.blur()");
-      await new Promise(resolve => setTimeout(resolve, 30));
-      win.overlay.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-      win.overlay.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
-    },
     cancelAddress: (session, focus) => win.cancelAddress(session, focus),
     getState: () => win.state,
     respondHttpAuth: (id, credentials) => win.respondHttpAuth(id, credentials),
@@ -508,27 +467,25 @@ async function start(): Promise<void> {
         browser.cancelPermissions();
         notifications.clear();
         notifications.refresh();
-        const dataTypes: Electron.ClearDataOptions['dataTypes'] = [];
-        if (options.siteData) dataTypes.push('cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL', 'backgroundFetch');
         await browserSession().closeAllConnections();
         if (options.cache) await clearCaches();
-        // An empty list would mean every type.
-        if (dataTypes.length) await browserSession().clearData({ dataTypes });
-        if (options.siteData) { await browserSession().clearStorageData({ storages: ['cachestorage'] }); await browserSession().clearAuthCache(); browser.reloadWebTabs(); }
+        if (options.siteData) {
+          await browserSession().clearData({ dataTypes: ['cookies', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL', 'backgroundFetch'] });
+          await browserSession().clearStorageData({ storages: ['cachestorage'] }); await browserSession().clearAuthCache(); browser.reloadWebTabs();
+        }
       }
       if (options.from === 0) compact(database);
     },
     historyDelete: (urls) => { if (Array.isArray(urls) && urls.length <= 100 && urls.every(url => typeof url === 'string' && url.length <= 2048)) history.removeMany(urls); },
     historyList: (query, before, limit) => {
       if (typeof query !== 'string' || query.length > 256 || (before !== null && (!Number.isSafeInteger(before) || before < 0)) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) return [];
-      return history.list(query, before, limit).map(row => ({ url: row.url, title: row.title, lastVisit: row.last_visit, visits: row.visits, favicon: favicons.get(row.url) }));
+      return history.list(query, before, limit).map(row => ({ url: row.url, title: row.title, lastVisit: row.last_visit, favicon: favicons.get(row.url) }));
     },
     shortcuts: () => shortcuts.list(),
     saveShortcut: (input) => { shortcuts.save(input); browser.broadcast(); browser.refreshShortcutFavicons(win); },
     removeShortcut: (id) => { shortcuts.remove(id); browser.broadcast(); },
     newTab: (url) => void win.newTab(url),
     closeTab: (id) => win.closeTab(id),
-    reopenClosedTab: () => win.reopenClosedTab(),
     pinTab: (id, pinned) => win.pinTab(id, pinned),
     moveTab: (id, index) => win.moveTab(id, index),
     duplicateTab: (id) => win.duplicateTab(id),
@@ -542,12 +499,10 @@ async function start(): Promise<void> {
     closeFind: () => win.closeFind(),
     openSettings: (section) => win.openSettings(section),
     importBookmarks: async () => {
-      const testPath = process.env.CAVE_TEST_HARNESS === '1' ? process.env.CAVE_TEST_BOOKMARK_FILE : undefined;
-      const selected = testPath ? [testPath] : (await dialog.showOpenDialog(win.win, { properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] })).filePaths;
+      const selected = (await dialog.showOpenDialog(win.win, { properties: ['openFile'], filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] })).filePaths;
       if (!selected.length) return { added: 0, skipped: 0 };
       if ((await stat(selected[0])).size > MAX_BOOKMARK_FILE) throw new Error('Bookmark file too large');
       const data = await readFile(selected[0]);
-      if (data.length > MAX_BOOKMARK_FILE) throw new Error('Bookmark file too large');
       const parsed = parseBookmarks(data.toString('utf8'));
       const added = insertBookmarks(bookmarks, parsed.nodes, t('bookmarks_imported'));
       browser.broadcast(); return { added, skipped: parsed.skipped };
@@ -563,7 +518,6 @@ async function start(): Promise<void> {
       else if (name === 'status') win.openProfiles();
       else if (name === 'siteInfo' || name === 'downloads') win.surfaces.toggle(name);
     },
-    listProfiles: refreshProfiles,
     createProfile: async (input) => {
       const created = await profileManager.create(input, profile());
       await refreshProfiles();
@@ -604,7 +558,6 @@ async function start(): Promise<void> {
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
     setSearchEngine: (engine) => browser.setSearchEngine(engine),
     setLocale: (locale) => browser.setLocale(locale === 'zh' || locale === 'en' ? locale : 'system'),
-    listDownloads: () => browser.downloads.all(),
     downloadAction: (id, action) => browser.downloads.action(id, action),
     chooseDownloadsDir: async () => {
       const result = await dialog.showOpenDialog(win.win, {
@@ -613,10 +566,7 @@ async function start(): Promise<void> {
         properties: ['openDirectory', 'createDirectory'],
       });
       if (result.canceled || !result.filePaths[0]) return null;
-      const chosen = resolve(result.filePaths[0]);
-      await mkdir(chosen, { recursive: true });
-      if (!(await stat(chosen)).isDirectory()) throw new Error('Invalid downloads directory');
-      return browser.setDownloadsDir(chosen);
+      return browser.setDownloadsDir(ensureDownloadsDirectory(resolve(result.filePaths[0])));
     },
     resetDownloadsDir: async () => {
       await mkdir(defaultDownloadsDir, { recursive: true });
@@ -624,7 +574,7 @@ async function start(): Promise<void> {
     },
     revealDownloadsDir: async () => {
       const current = browser.currentDownloadsDir;
-      try { await mkdir(current, { recursive: true }); } catch { /* openPath handles fallback */ }
+      try { await mkdir(current, { recursive: true }); } catch { /* openPath then does nothing */ }
       await electronShell.openPath(current);
     },
     siteInfo: async () => {
@@ -641,7 +591,6 @@ async function start(): Promise<void> {
         ua: {
           origin,
           preference: override ?? 'default',
-          effective: effectiveUa(origin, override),
           builtin: builtinUa(origin),
         },
       };
@@ -718,20 +667,20 @@ async function start(): Promise<void> {
     },
     testMonitorUrl: async (input): Promise<MonitorUrlTestResult> => {
       const url = monitorHttpsUrl(input);
-      if (!url) return { ok: false, reason: 'network', message: t('set.nodes.monitorInvalid') };
+      if (!url) return { ok: false, message: t('set.nodes.monitorInvalid') };
       const generation = gate.facts.generation;
       const ready = () => gate.open && gate.core.running && gate.facts.generation === generation;
-      const notReady = (): MonitorUrlTestResult => ({ ok: false, reason: 'not-ready', message: t('set.nodes.monitorNotReady') });
+      const notReady = (): MonitorUrlTestResult => ({ ok: false, message: t('set.nodes.monitorNotReady') });
       if (!ready()) return notReady();
       try {
         // Use the browser session so interactive checks obey the browser listener's gate and private-network rules.
         const trace = await fetchText(browserSession(), url.href);
         if (!ready()) return notReady();
         const { ip, country } = parseTrace(trace);
-        if (!isIP(ip) || !/^[A-Z]{2}$/.test(country)) return { ok: false, reason: 'not-trace', message: t('set.nodes.monitorNotTrace') };
+        if (!isIP(ip) || !/^[A-Z]{2}$/.test(country)) return { ok: false, message: t('set.nodes.monitorNotTrace') };
         return { ok: true, ip, country };
       } catch {
-        return ready() ? { ok: false, reason: 'network', message: t('set.nodes.monitorNetwork') } : notReady();
+        return ready() ? { ok: false, message: t('set.nodes.monitorNetwork') } : notReady();
       }
     },
     measureExit: () => gate.measureExit(),
@@ -802,12 +751,11 @@ async function start(): Promise<void> {
         browser.reset();
       } finally { browser.certificateRevoking = false; }
     },
-    revealProfile: () => electronShell.openPath(profileDir),
     setSaveDiagnosticLog: async (enabled) => {
       if (typeof enabled !== 'boolean') throw new Error('invalid log setting');
       try {
         await diagnosticLog.setDisk(enabled, () => prefs.set('saveDiagnosticLog', enabled));
-      } finally { if (!shuttingDown && !dbClosed) browser.broadcast(); }
+      } finally { if (!shuttingDown) browser.broadcast(); }
     },
     exportDiagnosticLog: async () => {
       if (backgroundE2e || process.env.CAVE_TEST_HARNESS === '1') return;
@@ -865,12 +813,12 @@ async function start(): Promise<void> {
     ipcMain.handle(channel(name), (e: IpcMainInvokeEvent, ...args) => {
       const win = browser.windowOf(e.sender);
       if (!win) throw new Error('forbidden');
-      if (shuttingDown || dbClosed || !win.alive) return;
-      if (['listProfiles', 'createProfile', 'renameProfile', 'deleteProfile', 'launchProfile', 'switchProfile', 'importProfileDirectory', 'revealProfileDir'].includes(name) && e.sender !== win.settings.webContents && e.sender !== win.overlay.webContents) throw new Error('forbidden');
+      if (shuttingDown || !win.alive) return;
+      if (['createProfile', 'renameProfile', 'deleteProfile', 'launchProfile', 'switchProfile', 'importProfileDirectory', 'revealProfileDir'].includes(name) && e.sender !== win.settings.webContents && e.sender !== win.overlay.webContents) throw new Error('forbidden');
       if (['chooseDownloadsDir', 'resetDownloadsDir', 'revealDownloadsDir', 'checkForUpdates', 'setAutoCheckUpdates', 'openUpdateUrl', 'downloadUpdate', 'cancelUpdateDownload', 'installUpdate', 'setSaveDiagnosticLog', 'exportDiagnosticLog'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
       if ((name === 'retryTab' || name === 'backFromError' || name === 'recoveryStatus' || name === 'continueCertificate') && e.sender !== win.recovery.webContents) return;
       if (e.sender === win.recovery.webContents && !['getState', 'retryTab', 'backFromError', 'recoveryStatus', 'continueCertificate'].includes(name)) return;
-      if (['testSuggestionMouse', 'testSuggestionBounds'].includes(name) && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
+      if (name === 'testSuggestionBounds' && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
       if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors') && e.sender !== win.chrome.webContents) return;
@@ -879,11 +827,10 @@ async function start(): Promise<void> {
       if (name === 'setSurfaceBounds' && e.sender !== win.overlay.webContents) return;
       if ((name === 'historyList' || name === 'historyDelete') && e.sender !== win.history.webContents) return;
       if (e.sender === win.history.webContents && !['getState', 'historyList', 'historyDelete', 'newTab'].includes(name)) return;
-      if (e.sender === win.history.webContents && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
       if (e.sender === win.welcome.webContents) {
         if (!WELCOME_CALLS.includes(name)) throw new Error('forbidden');
         if (name === 'updateProfile' && (!args[0] || typeof args[0] !== 'object' || Array.isArray(args[0]) || !Object.keys(args[0]).every(key => WELCOME_PROFILE_KEYS.includes(key)))) throw new Error('forbidden');
-        // The one request outside the core: the first subscription fetch, direct, while there is no route yet.
+        // Setup fetches a subscription only directly, and only while there is no route yet.
         if (name === 'addSubscription' && (args[1] !== 'direct' || gate.open)) throw new Error('forbidden');
       }
       if ((name === 'setSetup' || name === 'localPortOpen') && e.sender !== win.welcome.webContents) throw new Error('forbidden');
@@ -893,7 +840,7 @@ async function start(): Promise<void> {
       if (['bookmarkChildren', 'bookmarkMove'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.bookmarks.webContents) return;
       if (['bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents && e.sender !== win.bookmarks.webContents) return;
       if (e.sender === win.bookmarks.webContents && !['getState', 'bookmarkChildren', 'bookmarkMove', 'bookmarkAdd', 'bookmarkUpdate', 'bookmarkRemove', 'importBookmarks', 'newTab'].includes(name)) return;
-      if (e.sender === win.bookmarks.webContents && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
+      if ((e.sender === win.history.webContents || e.sender === win.bookmarks.webContents) && name === 'newTab' && (typeof args[0] !== 'string' || args[0].length > 2048 || !/^https?:\/\//i.test(args[0]) || !URL.canParse(args[0]))) return;
       if (['clearData', 'storageReport', 'clearProfileCache', 'updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'updateSource', 'updateSourceFile', 'updateSourceText', 'renameSource', 'removeSource', 'selectNode', 'testDelays'].includes(name) && e.sender !== win.settings.webContents && !(e.sender === win.welcome.webContents && ['updateProfile', 'importSubscriptionFile', 'importSubscriptionText', 'addSubscription', 'selectNode', 'testDelays'].includes(name))) throw new Error('forbidden');
       if (['testMonitorUrl', 'setCollapsedSources'].includes(name) && e.sender !== win.settings.webContents) throw new Error('forbidden');
       if (name === 'testDelays' && e.sender === win.welcome.webContents && args[0] !== undefined) throw new Error('forbidden');

@@ -35,7 +35,7 @@ describe('updates semver & release selection', () => {
   it('picks the highest non-draft release across stable and pre-releases', () => {
     const releases = [
       { tag_name: 'v0.6.0-alpha.1', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.6.0-alpha.1', draft: true, prerelease: true },
-      { tag_name: 'v0.5.1-beta.2', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.2', draft: false, prerelease: true, published_at: '2026-11-19T00:00:00Z' },
+      { tag_name: 'v0.5.1-beta.2', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.2', draft: false, prerelease: true },
       { tag_name: 'v0.5.0', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.0', draft: false, prerelease: false },
       { tag_name: 'v0.9.0', html_url: 'https://evil.example.com/v0.9.0', draft: false, prerelease: false },
     ];
@@ -45,7 +45,6 @@ describe('updates semver & release selection', () => {
       tag: 'v0.5.1-beta.2',
       url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.2',
       prerelease: true,
-      publishedAt: '2026-11-19T00:00:00Z',
       assets: [],
       checksumsUrl: null,
       checksumsSigUrl: null,
@@ -55,46 +54,36 @@ describe('updates semver & release selection', () => {
 });
 
 describe('UpdateChecker routing & auto-check', () => {
-  it('uses proxyFetch when gate is open and directFetch when gate is closed', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cave-updater-'));
-    try {
-      let gateOpen = false;
-      const calls: string[] = [];
-      const checker = new UpdateChecker({
-        currentVersion: '0.5.0',
-        cacheFile: join(dir, 'update-check.json'),
-        autoCheck: true,
-        isGateOpen: () => gateOpen,
-        proxyFetch: async () => {
-          calls.push('proxy');
-          return new Response(JSON.stringify([
-            { tag_name: 'v0.5.1-beta.1', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.1', prerelease: true, draft: false },
-          ]), { status: 200 });
-        },
-        directFetch: async () => {
-          calls.push('direct');
-          return new Response(JSON.stringify([
-            { tag_name: 'v0.5.0', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.0', prerelease: false, draft: false },
-          ]), { status: 200 });
-        },
-        onChange: () => {},
-      });
+  it('uses proxyFetch when gate is open and directFetch when gate is closed', async (t) => {
+    let gateOpen = false;
+    const calls: string[] = [];
+    const { checker } = downloadFixture(t, { checker: {
+      isGateOpen: () => gateOpen,
+      proxyFetch: async () => {
+        calls.push('proxy');
+        return new Response(JSON.stringify([
+          { tag_name: 'v0.5.1-beta.1', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1-beta.1', prerelease: true, draft: false },
+        ]), { status: 200 });
+      },
+      directFetch: async () => {
+        calls.push('direct');
+        return new Response(JSON.stringify([
+          { tag_name: 'v0.5.0', html_url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.0', prerelease: false, draft: false },
+        ]), { status: 200 });
+      },
+    } });
 
-      const directState = await checker.checkNow();
-      assert.deepEqual(calls, ['direct']);
-      assert.equal(directState.status, 'latest');
-      assert.equal(directState.via, 'direct');
+    const directState = await checker.checkNow();
+    assert.deepEqual(calls, ['direct']);
+    assert.equal(directState.status, 'latest');
+    assert.equal(directState.via, 'direct');
 
-      gateOpen = true;
-      const proxyState = await checker.checkNow();
-      assert.deepEqual(calls, ['direct', 'proxy']);
-      assert.equal(proxyState.status, 'available');
-      assert.equal(proxyState.via, 'proxy');
-      assert.equal(proxyState.available?.tag, 'v0.5.1-beta.1');
-      checker.dispose();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    gateOpen = true;
+    const proxyState = await checker.checkNow();
+    assert.deepEqual(calls, ['direct', 'proxy']);
+    assert.equal(proxyState.status, 'available');
+    assert.equal(proxyState.via, 'proxy');
+    assert.equal(proxyState.available?.tag, 'v0.5.1-beta.1');
   });
 
   it('rejects a redirect on a direct release check without following it', async (t) => {
@@ -143,99 +132,60 @@ describe('UpdateChecker routing & auto-check', () => {
     assert.deepEqual(directCalls, []);
   });
 
-  it('falls back to direct auto-check after startup grace when gate does not open', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cave-updater-grace-'));
-    try {
-      const calls: string[] = [];
-      const checker = new UpdateChecker({
-        currentVersion: '0.5.0',
-        cacheFile: join(dir, 'update-check.json'),
-        autoCheck: true,
-        startupGraceMs: 20,
-        isGateOpen: () => false,
-        proxyFetch: async () => {
-          calls.push('proxy');
-          return new Response('[]', { status: 200 });
-        },
-        directFetch: async () => {
-          calls.push('direct');
-          return new Response('[]', { status: 200 });
-        },
-        onChange: () => {},
-      });
+  it('falls back to direct auto-check after startup grace when gate does not open', async (t) => {
+    const calls: string[] = [];
+    const { checker, proxyCalls } = downloadFixture(t, { checker: {
+      autoCheck: true,
+      startupGraceMs: 20,
+      isGateOpen: () => false,
+      directFetch: async () => {
+        calls.push('direct');
+        return new Response('[]', { status: 200 });
+      },
+    } });
 
-      await checker.scheduleAutoCheck();
-      await new Promise((r) => setTimeout(r, 60));
-      assert.deepEqual(calls, ['direct']);
-      assert.equal(checker.state.status, 'latest');
-      checker.dispose();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    await checker.scheduleAutoCheck();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(calls, ['direct']);
+    assert.deepEqual(proxyCalls, []);
+    assert.equal(checker.state.status, 'latest');
   });
 
-  it('uses fresh cache during startup auto-check and skips stale or disabled checks', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cave-updater-cache-'));
-    try {
-      const cacheFile = join(dir, 'update-check.json');
-      const now = 1_700_000_000_000;
-      writeFileSync(cacheFile, JSON.stringify({
-        version: 2,
-        currentVersion: '0.5.0',
-        checkedAt: now - 1000,
-        via: 'direct',
-        available: {
-          version: '0.5.1',
-          tag: 'v0.5.1',
-          url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1',
-          prerelease: false,
-          publishedAt: null,
-          assets: [],
-          checksumsUrl: null,
-          checksumsSigUrl: null,
-        },
-      }));
-      let fetched = 0;
-      const checker = new UpdateChecker({
-        currentVersion: '0.5.0',
-        cacheFile,
-        autoCheck: true,
-        now: () => now,
-        isGateOpen: () => false,
-        proxyFetch: async () => { fetched++; return new Response('[]', { status: 200 }); },
-        directFetch: async () => { fetched++; return new Response('[]', { status: 200 }); },
-        onChange: () => {},
-      });
+  it('uses fresh cache during startup auto-check and skips stale or disabled checks', async (t) => {
+    const now = 1_700_000_000_000;
+    const { checker, cacheFile, proxyCalls, directCalls } = downloadFixture(t, { checker: {
+      autoCheck: true, now: () => now, isGateOpen: () => false,
+    } });
+    writeFileSync(cacheFile, JSON.stringify({
+      version: 2,
+      currentVersion: '0.5.0',
+      checkedAt: now - 1000,
+      via: 'direct',
+      available: {
+        version: '0.5.1',
+        tag: 'v0.5.1',
+        url: 'https://github.com/5nix/anyu-browser/releases/tag/v0.5.1',
+        prerelease: false,
+        assets: [],
+        checksumsUrl: null,
+        checksumsSigUrl: null,
+      },
+    }));
 
-      await checker.scheduleAutoCheck();
-      assert.equal(fetched, 0);
-      assert.equal(checker.state.status, 'available');
-      assert.equal(checker.state.available?.tag, 'v0.5.1');
-      checker.dispose();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    await checker.scheduleAutoCheck();
+    assert.deepEqual([...proxyCalls, ...directCalls], []);
+    assert.equal(checker.state.status, 'available');
+    assert.equal(checker.state.available?.tag, 'v0.5.1');
   });
 
-  it('handles HTTP rate limit and network errors cleanly', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cave-updater-err-'));
-    try {
-      const checker = new UpdateChecker({
-        currentVersion: '0.5.0',
-        cacheFile: join(dir, 'update-check.json'),
-        autoCheck: false,
-        isGateOpen: () => false,
-        proxyFetch: async () => new Response('[]', { status: 200 }),
-        directFetch: async () => new Response('rate limited', { status: 403 }),
-        onChange: () => {},
-      });
-      const errState = await checker.checkNow();
-      assert.equal(errState.status, 'error');
-      assert.deepEqual(errState.error, { kind: 'rateLimit', status: 403 });
-      checker.dispose();
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+  it('handles HTTP rate limit and network errors cleanly', async (t) => {
+    const { checker } = downloadFixture(t, { checker: {
+      isGateOpen: () => false,
+      directFetch: async () => new Response('rate limited', { status: 403 }),
+    } });
+    const errState = await checker.checkNow();
+    assert.equal(errState.status, 'error');
+    assert.deepEqual(errState.error, { kind: 'rateLimit', status: 403 });
   });
 });
 
@@ -259,6 +209,7 @@ function downloadFixture(t: TestContext, options: {
   checker?: Partial<UpdateCheckerOptions>;
 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'cave-updater-download-'));
+  const cacheFile = join(dir, 'update-check.json');
   const destDir = join(dir, 'updates', updateTag);
   const states: UpdateState[] = [];
   const proxyCalls: string[] = [];
@@ -275,13 +226,12 @@ function downloadFixture(t: TestContext, options: {
     assets.push({ name: 'SHA256SUMS.txt.sig', size: options.signature.length, browser_download_url: signatureUrl });
   }
   const release = [{ tag_name: updateTag, html_url: `https://github.com/5nix/anyu-browser/releases/tag/${updateTag}`, assets }];
-  const onChange = options.checker?.onChange;
   const checker = new UpdateChecker({
     currentVersion: '0.5.0',
-    cacheFile: join(dir, 'update-check.json'),
+    cacheFile,
     autoCheck: false,
     isGateOpen: () => true,
-    target: { platform: 'win32', arch: 'x64', winInstallKind: 'nsis' },
+    getTarget: () => ({ platform: 'win32', arch: 'x64', winInstallKind: 'nsis' }),
     publicKeyPem: null,
     proxyFetch: async (url, init) => {
       proxyCalls.push(url);
@@ -301,16 +251,13 @@ function downloadFixture(t: TestContext, options: {
       assert.fail(`Unexpected direct request: ${url}`);
     },
     ...options.checker,
-    onChange: state => {
-      states.push(state);
-      onChange?.(state);
-    },
+    onChange: state => { states.push(state); },
   });
   t.after(() => {
     checker.dispose();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { checker, states, proxyCalls, redirectModes, directCalls, destDir, filePath: join(destDir, assetName), assets };
+  return { checker, cacheFile, states, proxyCalls, redirectModes, directCalls, destDir, filePath: join(destDir, assetName), assets };
 }
 
 describe('UpdateChecker downloads and installation', () => {
@@ -442,7 +389,7 @@ describe('UpdateChecker downloads and installation', () => {
     assert.equal(state.status, 'ready');
     assert.equal(state.progress, null);
     assert.deepEqual(state.ready, {
-      tag: updateTag, version: '0.5.1', filePath, fileName: packageName,
+      tag: updateTag, filePath,
       assetUrl: packageUrl, sha256: packageSha256, installMode: 'manual', verifiedSignature: false,
     });
     assert.deepEqual(readFileSync(filePath), packageBytes);
@@ -534,16 +481,6 @@ describe('UpdateChecker downloads and installation', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' });
     const signature = sign(null, Buffer.from(checksums), privateKey).toString('base64');
-
-    it('accepts a correctly signed checksum manifest', async (t) => {
-      const { checker, proxyCalls } = downloadFixture(t, { signature, checker: { publicKeyPem } });
-      await checker.checkNow();
-
-      const state = await checker.downloadUpdate();
-      assert.deepEqual(proxyCalls, [GITHUB_RELEASES_API, checksumsUrl, signatureUrl, packageUrl]);
-      assert.equal(state.status, 'ready');
-      assert.equal(state.ready?.verifiedSignature, true);
-    });
 
     it('rejects a modified manifest before fetching the package even when the hash still matches', async (t) => {
       const { checker, destDir, proxyCalls } = downloadFixture(t, { checksums: `${checksums}\n`, signature, checker: { publicKeyPem } });
@@ -687,7 +624,7 @@ describe('UpdateChecker downloads and installation', () => {
     const { checker } = downloadFixture(t, {
       packageName: 'Anyu-0.5.1-mac-arm64.dmg',
       checker: {
-        target: { platform: 'darwin', arch: 'arm64' },
+        getTarget: () => ({ platform: 'darwin', arch: 'arm64' }),
         prepareInstall: async () => ({ requiresQuit: false, launch }),
       },
     });

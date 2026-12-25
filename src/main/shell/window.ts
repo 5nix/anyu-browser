@@ -11,9 +11,9 @@ import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
-import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, type ChromeMode } from '../../shared/layout.ts';
+import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
-import { mac, titleBar, trafficLightPosition } from '../platform.ts';
+import { mac, titleBar } from '../platform.ts';
 import { addressMenu, pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
@@ -22,10 +22,15 @@ import type { AddressQueryResult } from '../../shared/ipc.ts';
 import { PermissionQueue } from '../permission-queue.ts';
 import { Surfaces } from './surfaces.ts';
 import { displayFailureUrl } from './recovery.ts';
-import { Tab, WEB, originOf, type TabHost } from './tab.ts';
+import { Tab, WEB, type TabHost } from './tab.ts';
+import { originOf } from '../../shared/content-blocker.ts';
 
 const backgroundE2e = process.env.CAVE_E2E_BACKGROUND === '1';
 const theme = () => (nativeTheme.shouldUseDarkColors ? FRAME.dark : FRAME.light);
+
+/** Whether a rectangle sent by a page is well formed and inside the given area. */
+const fits = (r: Rect, area: { width: number; height: number }): boolean => !!r && typeof r === 'object'
+  && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.x >= 0 && r.y >= 0 && r.width >= 0 && r.height >= 0 && r.x + r.width <= area.width && r.y + r.height <= area.height;
 
 /** What a window needs from the browser it belongs to. */
 export interface WindowHost {
@@ -328,12 +333,12 @@ export class ShellWindow implements TabHost {
       tabLayout,
       sidebarWidth: this.host.sidebarWidth(),
       surface: this.surfaces.state,
-      address: this.addressSession && { session: this.addressSession.session, initial: this.addressSession.initial },
+      address: this.addressSession && { session: this.addressSession.session },
       httpAuthPrompt: this.auth && { id: this.auth.id, origin: this.auth.origin, realm: this.auth.realm, error: this.auth.error },
       permissionPrompt: this.permission && { id: this.permission.id, origin: this.permission.origin, permissions: this.permission.permissions, error: this.permission.error },
       contextMenu: this.menu && { token: this.menu.token, items: this.menu.items },
       focus: this.focus,
-      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLightPosition(tabLayout)) : null,
+      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLights(tabLayout)) : null,
     };
   }
 
@@ -607,7 +612,7 @@ export class ShellWindow implements TabHost {
     a.sequence = sequence; a.active = -1;
     const found = input.length <= 2048 ? this.host.suggest(this, input) : { items: [], unavailable: true };
     a.items = found.items; a.unavailable = found.unavailable;
-    if (a.items.length && this.surfaces.hasAnchor('suggestions')) this.surfaces.open('suggestions');
+    if (a.items.length && this.surfaces.anchor('suggestions')) this.surfaces.open('suggestions');
     else if (this.surfaces.state?.name === 'suggestions') { this.keepingAddress = true; this.surfaces.close(false); this.keepingAddress = false; }
     const result = { session, sequence, items: a.items.map(({ id, kind, title, url }) => ({ id, kind, title, url, favicon: kind === 'search' ? null : this.host.favicon(url) })), unavailable: a.unavailable };
     if (a.items.length) this.send(this.overlay, 'addressResults', { ...result, active: -1 });
@@ -636,9 +641,8 @@ export class ShellWindow implements TabHost {
     if (!item) return false;
     this.clearPendingAddressCancel();
     this.addressSession = null; this.surfaces.close(false);
-    if (item.kind === 'tab' && typeof item.target !== 'string') return this.host.activateSuggestion(item.target);
-    if (typeof item.target === 'string') { this.navigate(item.target); return true; }
-    return false;
+    if (typeof item.target !== 'string') return this.host.activateSuggestion(item.target);
+    this.navigate(item.target); return true;
   }
 
   submitAddress(session: string, input: string): boolean {
@@ -856,37 +860,33 @@ export class ShellWindow implements TabHost {
     this.broadcast();
   }
 
-  /** Brings up the one settings tab, opening it next to the active tab if it is not open yet. */
+  /** Brings up the one tab of a built-in page, opening it next to the active tab if it is not open yet. */
+  private showPageTab(tab: Tab): void {
+    if (!this.tabs.includes(tab)) {
+      const i = this.tabs.findIndex((t) => t.id === this.active);
+      this.tabs.splice(i + 1, 0, tab);
+    }
+    this.activate(tab.id);
+  }
+
   openSettings(section?: SettingsSection): void {
     if (section) this.settingsSection = section;
-    if (!this.tabs.includes(this.settingsTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.settingsTab);
-    }
-    this.activate(this.settingsTab.id);
+    this.showPageTab(this.settingsTab);
     if (section) this.send(this.settings, 'section', section);
   }
 
   openProfiles(): void {
     this.host.refreshProfiles();
-    if (this.surfaces.hasAnchor('status')) this.surfaces.toggle('status');
+    if (this.surfaces.anchor('status')) this.surfaces.toggle('status');
     else this.openSettings('env');
   }
 
   openBookmarks(): void {
-    if (!this.tabs.includes(this.bookmarksTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.bookmarksTab);
-    }
-    this.activate(this.bookmarksTab.id);
+    this.showPageTab(this.bookmarksTab);
   }
 
   openHistory(): void {
-    if (!this.tabs.includes(this.historyTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.historyTab);
-    }
-    this.activate(this.historyTab.id);
+    this.showPageTab(this.historyTab);
   }
 
   clearClosedTabs(): void { this.closedTabs.clear(); this.host.closedTabsChanged(); }
@@ -1050,7 +1050,7 @@ export class ShellWindow implements TabHost {
 
   found(tab: Tab, result: Electron.Result): void {
     if ((result.matches > 0 || result.finalUpdate) && tab.id === this.active && this.findRequest?.tab === tab && this.findRequest.requestId === result.requestId)
-      this.send(this.chrome, 'found', { tabId: tab.id, requestId: result.requestId, query: this.findRequest.text, active: result.activeMatchOrdinal, total: result.matches, final: result.finalUpdate });
+      this.send(this.chrome, 'found', { tabId: tab.id, query: this.findRequest.text, active: result.activeMatchOrdinal, total: result.matches });
   }
 
   opened(wc: WebContents, foreground: boolean): WebContents {
@@ -1088,18 +1088,13 @@ export class ShellWindow implements TabHost {
   }
 
   openTabMenu(id: number, anchor: Rect): void {
-    if (!Number.isInteger(id) || !anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor;
-    const bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || width < 0 || height < 0 || x < 0 || y < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!Number.isInteger(id) || !fits(anchor, this.win.getContentBounds())) return;
     const tab = this.tabs.find(t => t.id === id);
     if (tab) this.showMenu('tab', tabMenu(tab.kind === 'web', tab.pinned, tab.state.muted, this.canReopenTab), anchor, tab);
   }
 
   openTabStripMenu(anchor: Rect): void {
-    if (!anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor, bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!fits(anchor, this.win.getContentBounds())) return;
     this.showMenu('tabStrip', () => tabStripMenu(this.host.tabLayout(), this.chromeHidden, this.htmlFullscreenTabId === null), anchor);
   }
 
@@ -1107,18 +1102,16 @@ export class ShellWindow implements TabHost {
 
   openShortcutMenu(id: number, anchor: Rect): void {
     const home = this.visibleHome === null ? undefined : this.homes.get(this.visibleHome);
-    if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id) || !anchor) return;
-    const page = home.getBounds(), { x, y, width, height } = anchor;
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > page.width || y + height > page.height) return;
+    if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id)) return;
+    const page = home.getBounds();
+    if (!fits(anchor, page)) return;
     if (this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
-    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + x, y: page.y + y, width, height });
+    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
     if (this.menu) this.menu.shortcutId = id;
   }
 
   openAddressMenu(anchor: Rect): void {
-    if (!anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor, bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!fits(anchor, this.win.getContentBounds())) return;
     this.showMenu('address', addressMenu(), anchor);
   }
 
@@ -1406,7 +1399,7 @@ export class ShellWindow implements TabHost {
     const compact = chromeMode === 'compact';
     const fill = chromeMode !== 'shown';
     const caption = captionHeight(layout, compact);
-    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLightPosition(layout));
+    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLights(layout));
     else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
     this.chrome.setVisible(!htmlFullscreen);
     // The edge is the entire native hit area while hidden. In other modes the page

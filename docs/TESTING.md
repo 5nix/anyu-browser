@@ -1,18 +1,18 @@
 # 真机手工测试（macOS 和 Windows）
 
-自动测试只在 Linux 上验证两件事：进程的连接目标，以及引擎报告的配置值。字体、GPU、通行密钥、真实的宿主机 TUN 网卡、未签名包的安装流程，这些只能在真机上确认。下面每一项在 **macOS** 和 **Windows** 上各做一遍，结果记成通过、失败或备注。
+自动测试只有类型检查和单元测试，不启动应用。实际的网络连接、引擎报告的配置值、字体、GPU、通行密钥、真实的宿主机 TUN 网卡、未签名包的安装流程，这些只能在真机上确认。下面每一项在 **macOS** 和 **Windows** 上各做一遍，结果记成通过、失败或备注。
 
 准备：
 
 - 一份能用的 Clash YAML 订阅，以及节点所在的国家码。
-- 一个本地测试页。比如在任意目录下运行 `python3 -m http.server 8000` 后用 `http://127.0.0.1:8000`；或者用仓库里的 `node -e "import('./test/server.mjs').then(m=>m.startFixtureServer({port:8080}))"`。注意：Cave 默认拒绝本机和私网地址，所以本地页只用来在 **本机的普通 Chrome** 里做对照，或者在打开 `allowPrivateNetwork` 后访问局域网 IP。需要公网测试页时用 `https://example.com`。
+- 一个本地测试页。比如在任意目录下运行 `python3 -m http.server 8000` 后用 `http://127.0.0.1:8000`；或者用仓库里的 `node -e "import('./test/server.mjs').then(m=>m.startFixtureServer({port:8080}))"`。注意：Anyu 默认拒绝本机和私网地址，所以本地页只用来在 **本机的普通 Chrome** 里做对照，或者在打开 `allowPrivateNetwork` 后访问局域网 IP。需要公网测试页时用 `https://example.com`。
 - 把 `logs/core.log` 和自检的“复制报告”附到结果里。
 
 ## 1. 全新启动，网络关闭
 
 删掉配置目录（或者设 `CAVE_PROFILE` 指向一个空目录）后启动。
 
-- 预期：窗口打开，并打开设置标签页的“节点与订阅”；状态图标是红点，点开显示 **外网已关闭 · 还没有导入节点**。
+- 预期：窗口打开并显示设置向导。点“稍后设置”进入浏览器；状态图标是空心圆点，点开显示 **外网未放行** 和“还没有导入节点”。
 - 在地址栏输入 `https://example.com`，页面不会发出请求，只弹出状态卡片，写明放行后会自动打开 example.com；不会盖住网页。
 - 报告里“出口国家等于配置”这一项不通过。
 - macOS：未签名包按 README 的步骤可以打开。Windows：系统安全检查放行后可以安装和运行；zip 便携版也能运行。
@@ -30,11 +30,11 @@
 macOS 用活动监视器或 `kill -9`，Windows 用任务管理器，结束 `cave-core`。
 
 - 预期：状态立刻变成关闭，正在加载的页面失败。大约 1 秒后内核会被重新拉起，并且重新核对出口，核对通过后才会再次放行。
-- 同时用抓包工具（macOS 可以用 `nettop -p <Cave 的 PID>`，Windows 用 `pktmon` 或资源监视器的网络页）观察 Cave 的所有进程：内核不在的这段时间里，没有任何外网连接。
+- 同时用抓包工具（macOS 可以用 `nettop -p <Anyu 的 PID>`，Windows 用 `pktmon` 或资源监视器的网络页）观察 Anyu 的所有进程：内核不在的这段时间里，没有任何外网连接。需要更长的观察时间时，设置 `CAVE_TEST_CORE_RESPAWN_DELAY_MS`（见[贡献指南](../CONTRIBUTING.md#测试环境变量)）。
 
 ## 4. 时区和语言不跟随系统
 
-把系统时区和系统语言改成跟 `profile.json` 不同的值，完全退出 Cave 后重开。
+把系统时区和系统语言改成跟 `profile.json` 不同的值，完全退出 Anyu 后重开。
 
 - 预期：自检的时区和语言两项通过。打开一个浏览器信号观察页，时区、`navigator.languages` 和 `Intl` 的值都是配置文件里的。
 
@@ -47,8 +47,8 @@ macOS 用活动监视器或 `kill -9`，Windows 用任务管理器，结束 `cav
 
 ## 6. UA、平台、字体
 
-- `platform: host`：在 Cave 里和本机同主版本的 Google Chrome 里分别打开一个由你选择的浏览器信号观察页，比较 UA、`navigator.userAgentData`（包括高熵值）、`navigator.platform`、`webdriver`，以及 Worker 里的值。
-  - 预期：Cave 里没有 Electron 字样，品牌里有 Google Chrome，平台和本机一致，`webdriver` 是 false。
+- `platform: host`：在 Anyu 里和本机同主版本的 Google Chrome 里分别打开一个由你选择的浏览器信号观察页，比较 UA、`navigator.userAgentData`（包括高熵值）、`navigator.platform`、`webdriver`，以及 Worker 里的值。
+  - 预期：Anyu 里没有 Electron 字样，品牌里有 Chromium、没有 Google Chrome，平台和本机一致，`webdriver` 是 false。
   - 把 `window.chrome` 和其他可见差异记下来。
 - `platform: windows`（在 Mac 上）和 `platform: macos`（在 Windows 上）：
   - 预期：主线程的 UA、UA-CH、`navigator.platform` 一致。
@@ -60,16 +60,16 @@ macOS 用活动监视器或 `kill -9`，Windows 用任务管理器，结束 `cav
 
 宿主机开着代理客户端的 TUN 模式和系统代理，并确认它本身工作正常。
 
-- 启动 Cave 并放行。
-  - 预期：Cave 的控制器端口不是 9090，`runtime.yaml` 里的端口都是随机的。宿主机客户端照常工作，两边没有端口冲突。
-  - Cave 里看到的出口国家是 Cave 配置的国家；如果是串联，看到的是最终出口。
-- 让宿主机 TUN 把 Cave 节点的流量导到另一个国家。
-  - 预期：Cave 核对失败，保持关闭，并写明“出口国家是 XX”；宿主机 TUN 不受影响。
-- 只结束 Cave 的内核，宿主机 TUN 保持开着。
-  - 预期：Cave 关闭，不会因为宿主机网络还通着就继续加载。
-- 在宿主机 TUN 开启的情况下，用抓包工具确认 Cave 浏览器进程没有发出 DNS 查询（包括发到 TUN 假地址段 198.18.0.0/16 的）。
+- 启动 Anyu 并放行。
+  - 预期：Anyu 的控制器端口不是 9090，`runtime.yaml` 里的端口都是随机的。宿主机客户端照常工作，两边没有端口冲突。
+  - Anyu 里看到的出口国家是 Anyu 配置的国家；如果是串联，看到的是最终出口。
+- 让宿主机 TUN 把 Anyu 节点的流量导到另一个国家。
+  - 预期：Anyu 核对失败，保持关闭，并写明“出口国家是 XX”；宿主机 TUN 不受影响。
+- 只结束 Anyu 的内核，宿主机 TUN 保持开着。
+  - 预期：Anyu 关闭，不会因为宿主机网络还通着就继续加载。
+- 在宿主机 TUN 开启的情况下，用抓包工具确认 Anyu 浏览器进程没有发出 DNS 查询（包括发到 TUN 假地址段 198.18.0.0/16 的）。
 
-- Reality 等带伪装 TLS SNI 的节点：检查宿主 TUN 的嗅探是否开启 `override-destination`。外层嗅探不能把节点 `server` 改写为伪装 `servername`。如发生冲突，在宿主客户端为节点目标添加 `sniffer.skip-dst-address` 例外并重新加载，保持 TUN、宿主节点和 Anyu 的默认系统路由不变后重测；记录修改前后结果。不要把开启 Anyu“独立连接节点”后的结果冒充默认 TUN 串联通过。
+- Reality 等带伪装 TLS SNI 的节点：检查宿主 TUN 的嗅探是否开启 `override-destination`。外层嗅探不能把节点 `server` 改写为伪装 `servername`。如发生冲突，在宿主客户端为节点目标添加 `sniffer.skip-dst-address` 例外并重新加载，保持 TUN、宿主节点和 Anyu 的默认系统路由不变后重测；记录修改前后结果。不要把切到 Anyu“备选模式”后的结果冒充默认 TUN 串联通过。
 
 ## 8. 外部观察页
 
@@ -98,7 +98,7 @@ macOS 用活动监视器或 `kill -9`，Windows 用任务管理器，结束 `cav
 
 - 点“暂停外网”：预期内核进程消失，状态变成“已手动暂停外网”，远程导航失败。
 - 点“恢复外网”：预期重新核对，通过后放行。
-- 点“暂停并重检”：节点健康且国家一致时回到放行；否则保持关闭，并写明原因。
+- 点“重新核对”：节点健康且国家一致时回到放行；否则保持关闭，并写明原因。
 
 ## 10b. 换节点确认与网站数据
 
@@ -112,5 +112,3 @@ macOS 用活动监视器或 `kill -9`，Windows 用任务管理器，结束 `cav
 
 - 预期：时区、语言、国家码和节点都还在，登录状态也还在。
   - 注意：Cookie 的加密依赖系统钥匙串或 DPAPI，跨系统拷贝时登录状态可能失效，记下实际表现。
-
-测试内核退出时，可显式设置 `CAVE_TEST_CORE_RESPAWN_DELAY_MS` 为正整数毫秒（最大 2147483647），延长看门狗重拉前的等待；未设置、无效或为零时保持原有退避时间。仅用于手工测试，完成后移除环境变量。等待期间验证页面无法加载且没有直连，再验证恢复后仍须通过出口核对。

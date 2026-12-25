@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProfileStorage, SiteStorage } from '../shared/ipc.ts';
+import { normalizeSiteOrigin } from '../shared/ua.ts';
 
 /** Chromium directories that are rebuilt on demand. Nothing holding user or site state belongs here. */
 export const CACHE_DIRS: readonly string[] = ['Cache', 'Code Cache', 'GPUCache', 'GPUPersistentCache', 'DawnCache', 'DawnGraphiteCache', 'DawnWebGPUCache', 'GraphiteDawnCache', 'GrShaderCache', 'ShaderCache', 'Shared Dictionary'];
@@ -106,22 +107,13 @@ export async function measureProfile(id: string, profileDir: string): Promise<Pr
   return { id, total: sums.cache + sums.siteData + sums.downloads + sums.other, ...sums };
 }
 
-function webOrigin(url: string): string | undefined {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Chromium's database identifier, `scheme_host_port`: port 0 is the default one, IPv6 colons are written as `_`. */
 function identifierOrigin(name: string): string | undefined {
   const match = /^(https?)_(.+)_(\d+)$/.exec(name.replace(/\.indexeddb\.(leveldb|blob)$/, ''));
   if (!match) return undefined;
   const [, scheme, host, port] = match;
   const address = host.startsWith('[') ? host.replaceAll('_', ':') : host;
-  return webOrigin(`${scheme}://${address}${port === '0' ? '' : `:${Number(port)}`}`);
+  return normalizeSiteOrigin(`${scheme}://${address}${port === '0' ? '' : `:${Number(port)}`}`) ?? undefined;
 }
 
 /** The origin in a CacheStorageIndex protobuf: storage_key (field 3), or the older origin (field 2). */
@@ -153,7 +145,7 @@ function indexOrigin(data: Buffer): string | undefined {
   }
   // A partitioned StorageKey is `<origin>/^0<top-level site>`; the data is the first one's.
   const key = fields.get(3) ?? fields.get(2);
-  return key === undefined ? undefined : webOrigin(key.split('^')[0]);
+  return normalizeSiteOrigin(key?.split('^')[0]) ?? undefined;
 }
 
 async function cacheOrigin(dir: string): Promise<string | undefined> {

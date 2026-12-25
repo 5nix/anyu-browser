@@ -7,6 +7,7 @@ import { app, session, type Session } from 'electron';
 import { createServer } from 'node:net';
 import type { Ports } from './proxy/config.ts';
 import type { SubscriptionVia } from '../shared/profile.ts';
+import { EXIT_CHECK_TIMEOUT_S } from '../shared/welcome.ts';
 
 export const TRACE_URL = process.env.CAVE_TRACE_URL || 'https://www.cloudflare.com/cdn-cgi/trace';
 export const BROWSER_PARTITION = 'persist:cave';
@@ -80,7 +81,7 @@ export async function fetchSubscription(url: string, via: SubscriptionVia, ports
 }
 
 export async function fetchText(ses: Session, url: string): Promise<string> {
-  const res = await ses.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  const res = await ses.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(EXIT_CHECK_TIMEOUT_S * 1000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }

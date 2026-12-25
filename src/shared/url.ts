@@ -94,10 +94,6 @@ export function subscriptionUrlError(value: string): 'empty' | 'tooLong' | 'inva
   return null;
 }
 
-export function isSubscriptionUrl(value: string): boolean {
-  return subscriptionUrlError(value) === null;
-}
-
 export function subscriptionFetchBlock(
   url: string,
   via: 'direct' | 'proxy',

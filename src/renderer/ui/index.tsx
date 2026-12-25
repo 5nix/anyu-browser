@@ -19,11 +19,15 @@ export function Icon({ name, className }: { name: string; className?: string }) 
   return <span ref={ref} style="display:contents" />;
 }
 
+export function Mark({ size, className }: { size?: number; className?: string }) {
+  return <svg class={className} width={size} height={size} viewBox="179.36 173.36 665.28 665.28" aria-hidden="true"><path d="M228 540C332 560 430 430 512 296C594 430 692 560 796 540Q822 560 796 590C692 614 590 530 512 470C434 530 332 614 228 590Q202 560 228 540Z" fill="currentColor" /><path d="M438 642a74 74 0 1 0 148 0a74 74 0 1 0 -148 0Z" fill="currentColor" /></svg>;
+}
+
 let surfaceViewport = { width: 0, height: 0 };
 let surfaceGeneration = 0;
 export function setSurfaceViewport(viewport?: { width: number; height: number }, generation = 0): void { if (viewport) surfaceViewport = viewport; surfaceGeneration = generation; }
 
-export function Surface({ name, anchor, prefer = 'bottom', minX = 0, open = true, placement = 'anchor', label, session, measureKey, children }: { name: SurfaceName; anchor: Rect; prefer?: 'bottom' | 'bottom-right' | 'top'; minX?: number; open?: boolean; placement?: 'anchor' | 'center'; label?: string; session?: string; measureKey?: number; children: ComponentChildren }) {
+export function Surface({ name, anchor, prefer = 'bottom', open, placement = 'anchor', label, session, measureKey, children }: { name: SurfaceName; anchor: Rect; prefer?: 'bottom' | 'bottom-right' | 'top'; open: boolean; placement?: 'anchor' | 'center'; label?: string; session?: string; measureKey?: number; children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(placement === 'center');
   useLayoutEffect(() => {
@@ -39,7 +43,7 @@ export function Surface({ name, anchor, prefer = 'bottom', minX = 0, open = true
       // Fractional, not offsetWidth's rounding: a view rounded down would clip the card's edge.
       const { width, height } = el.getBoundingClientRect();
       const p = place(anchor, { width, height }, viewport, prefer);
-      const x = Math.min(Math.max(p.x, minX), Math.max(0, viewport.width - width));
+      const x = Math.min(Math.max(p.x, 0), Math.max(0, viewport.width - width));
       const y = p.y;
       // The overlay view is exactly the card: nothing outside the card can take a press.
       el.style.left = '0px'; el.style.top = '0px';
@@ -49,6 +53,6 @@ export function Surface({ name, anchor, prefer = 'bottom', minX = 0, open = true
     const observer = new ResizeObserver(update); observer.observe(el);
     addEventListener('resize', update);
     return () => { live = false; observer.disconnect(); removeEventListener('resize', update); };
-  }, [anchor, prefer, minX, session, measureKey, placement, open]);
+  }, [anchor, prefer, session, measureKey, placement, open]);
   return <div ref={ref} id={name} class={`surface ${placement === 'center' ? 'modal' : 'card'}${open && ready ? ' in' : ''}`} data-surface={name} role={label ? undefined : "dialog"} aria-modal={placement === 'center' ? true : undefined} aria-label={label} aria-labelledby={label ? undefined : "title"}>{children}</div>;
 }

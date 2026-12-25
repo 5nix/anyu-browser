@@ -10,7 +10,7 @@ Anyu is a desktop browser whose network traffic only goes through a bundled prox
 
 ## Download and install
 
-Download pre-release builds from the repository's [Releases page](https://github.com/5nix/anyu-browser/releases).
+Download builds from the repository's [Releases page](https://github.com/5nix/anyu-browser/releases).
 
 The builds are not code-signed yet, so both macOS and Windows block the first launch.
 
@@ -67,7 +67,7 @@ An honest caveat for **Advanced mode** (`external`): Anyu hands traffic to your 
 
 ## Known limitations
 
-- **Pre-release**: Version 0.1.0 is a pre-release; expect rough edges. Installers are unsigned and have no automatic updater. Unsigned macOS builds cannot use platform biometric or keychain passkeys.
+- **Early version**: Anyu is still at 0.x; expect rough edges. Installers are unsigned. Unsigned macOS builds cannot use platform biometric or keychain passkeys.
 - **Partial fingerprint consistency**:
   - Fonts and WebGL/GPU information still reflect the real machine.
   - Screen colour depth is fixed at 24; screen dimensions, hardware concurrency, and device memory reflect the real machine.
@@ -97,4 +97,4 @@ This project recognizes and links to the [LINUX DO](https://linux.do/) community
 
 ## License
 
-Anyu's own code is licensed under [MPL-2.0](LICENSE). The packages bundle an unmodified [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.34) v1.19.34 (GPL-3.0), run as a separate program; its licence text and source location ship in `proxy-core/LICENSE` and `proxy-core/NOTICE`.
+Anyu's own code is licensed under [MPL-2.0](LICENSE). The packages bundle an unmodified [mihomo](https://github.com/MetaCubeX/mihomo/tree/v1.19.35) v1.19.35 (GPL-3.0), run as a separate program; its licence text and source location ship in `proxy-core/LICENSE` and `proxy-core/NOTICE`.

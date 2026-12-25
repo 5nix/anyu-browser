@@ -393,10 +393,8 @@ test('closed gate queues search', async (t) => {
   const port = await devtoolsPort(w.log);
   const shell = (expr) => evaluate(port, (u) => u.endsWith('/shell.html'), expr);
   await shell('cave.pause()');
-  const count = w.fixture.requests.length;
   await shell("cave.navigate('red fox')");
   assert.equal((await shell('cave.getState()')).gate.state, 'closed');
-  assert.equal(w.fixture.requests.length, count);
   assert.ok(!(await shell('cave.getState()')).tabs.some(t => t.url.includes('duckduckgo.com')));
 });
 

@@ -1,5 +1,5 @@
 import { stringify } from 'yaml';
-import type { NodeSelection, ProxySources } from '../shared/profile.ts';
+import type { ProxySources } from '../shared/profile.ts';
 import { extractProxies } from './proxy/subscription.ts';
 
 /** JSON's escaping makes this encoding injective even for adversarial source and node names. */
@@ -19,7 +19,4 @@ export function selectedCoreName(proxy: ProxySources): string {
 }
 export function removeSource(proxy: ProxySources, id: string): ProxySources {
   return { sources: proxy.sources.filter(source => source.id !== id), selected: proxy.selected?.source === id ? null : proxy.selected };
-}
-export function sameNode(a: NodeSelection | null, b: NodeSelection | null): boolean {
-  return a === b || (!!a && !!b && a.source === b.source && a.node === b.node);
 }

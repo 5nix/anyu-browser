@@ -16,7 +16,7 @@ import { isLoopbackHost } from '../main/external-proxy.ts';
 import { cave } from './bridge.ts';
 import { ConditionList, regionName, type GateRow } from './gate-status.tsx';
 import { ExternalCredentials, ExternalEndpoint, NodeList, ThemePicker, type ExternalDraft, type NodeRow } from './proxy-controls.tsx';
-import { Icon, useCave } from './ui/index.tsx';
+import { Icon, Mark, useCave } from './ui/index.tsx';
 
 type Screen = 'welcome' | 'path' | 'source' | 'port' | 'node' | 'verify' | 'identity' | 'personalise' | 'done';
 type SourceTab = 'url' | 'file' | 'paste';
@@ -26,10 +26,6 @@ type Measure = { key: string; status: 'measuring' | 'done' | 'failed'; country: 
 const message = (err: unknown) => String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 const hostOf = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const EMPTY = [coreZh, coreEn].flatMap(c => [c['core.noProxies'], c['core.noUsableProxies'], c['core.invalidYaml'].split('{')[0]]);
-
-function Mark({ size }: { size: number }) {
-  return <svg class="mark" width={size} height={size} viewBox="179.36 173.36 665.28 665.28" aria-hidden="true"><path d="M228 540C332 560 430 430 512 296C594 430 692 560 796 540Q822 560 796 590C692 614 590 530 512 470C434 530 332 614 228 590Q202 560 228 540Z" fill="currentColor" /><path d="M438 642a74 74 0 1 0 148 0a74 74 0 1 0 -148 0Z" fill="currentColor" /></svg>;
-}
 
 /** What failed and the one next step, as on the settings page's condition-fix panel. */
 function Fix({ kind, icon, title, detail, children }: { kind: 'bad' | 'warn' | 'good'; icon: string; title: string; detail?: string; children?: ComponentChildren }) {
@@ -190,9 +186,8 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const keepSource = () => act('keep-source', async () => {
     if (external) await cave.updateProfile({ connectionMode: 'system' });
     if (!selected) {
-      const targetSource = source ?? sources[0];
-      const first = targetSource?.nodes[0];
-      if (targetSource && first) await cave.selectNode(targetSource.id, String(first.name));
+      const first = source?.nodes[0];
+      if (first) await cave.selectNode(source.id, String(first.name));
     }
     hold('node');
   });
@@ -295,7 +290,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
         {fetching.status === 'error' && fetching.kind === 'other' && <Fix kind="bad" icon="circle-x" title={fetching.tab === 'url' ? t('welcome.source.failed', { host: hostOf(url.trim()) }) : fetching.message} detail={fetching.tab === 'url' ? fetching.message : undefined}><button class="btn primary" onClick={importSource}>{t('welcome.retry')}</button></Fix>}
       </>;
       if (sources.length > 0) secondary = <button id="keep-source" class="btn quiet" disabled={busy !== null} onClick={keepSource}>{t('welcome.source.keep')}</button>;
-      primaryButton = P(tab === 'url' ? t('welcome.source.fetch') : tab === 'file' ? t('welcome.source.choose') : t('welcome.source.import'), importSource, ready, 'import');
+      primaryButton = P(tab === 'url' ? t('set.nodes.fetchNodes') : tab === 'file' ? t('welcome.source.choose') : t('welcome.source.import'), importSource, ready, 'import');
       break;
     }
     case 'port': {
@@ -316,7 +311,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       body = <>
         {external
           ? <div class="srcline"><Icon name="plug" /><div class="label"><b>{t('welcome.node.external')}</b><small>{`${profile.externalProxy.protocol === 'http' ? 'HTTP' : 'SOCKS5'} · ${extAddr}`}</small></div><button class="btn link" onClick={() => { setConnect('port'); hold('connect'); }}>{t('welcome.node.edit')}</button></div>
-          : <><div class="listhead"><span class="src"><Icon name={source?.origin.kind === 'subscription' ? 'rss' : source?.origin.kind === 'file' ? 'file' : 'clipboard-paste'} /><b>{source?.name}</b><span>{t('welcome.node.count', { count: rows.length })}</span></span><span class="acts"><button class="btn link" onClick={() => { setConnect('source'); hold('connect'); }}>{t('welcome.node.changeSource')}</button><button id="delays" class="btn quiet" disabled={busy !== null || !rows.length} onClick={() => act('delays', () => cave.testDelays())}><Icon name="zap" />{t('welcome.node.delays')}</button></span></div>
+          : <><div class="listhead"><span class="src"><Icon name={source?.origin.kind === 'subscription' ? 'rss' : source?.origin.kind === 'file' ? 'file' : 'clipboard-paste'} /><b>{source?.name}</b><span>{t('set.nodes.count', { count: rows.length })}</span></span><span class="acts"><button class="btn link" onClick={() => { setConnect('source'); hold('connect'); }}>{t('welcome.node.changeSource')}</button><button id="delays" class="btn quiet" disabled={busy !== null || !rows.length} onClick={() => act('delays', () => cave.testDelays())}><Icon name="zap" />{t('set.nodes.delays')}</button></span></div>
             <NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={selectNode} className="nodes compact one bounded" label={t('welcome.node.list')} /></>}
         <label class="field"><span>{t('welcome.country.label')}</span>
           <select id="country" value={country} onChange={e => setCountry(e.currentTarget.value)}><option value="">{t('welcome.country.choose')}</option>{countries.map(([code, name]) => <option value={code}>{name}</option>)}</select>
@@ -329,7 +324,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       const e = gate.egress;
       const running = phase === 'running' || phase === 'starting' || phase === 'waiting';
       heading = running ? t('welcome.verify.running') : phase === 'ok' ? t('welcome.verify.ok') : t('welcome.verify.failed');
-      const coreRow: GateRow = { id: 'core', icon: 'cpu', label: t('welcome.cond.core'), ...(phase === 'starting' ? { value: t('welcome.cond.starting'), condition: 'running' } : phase === 'core' ? { value: t('welcome.cond.stopped'), condition: 'failed' } : phase === 'paused' ? { value: t('welcome.cond.waiting'), condition: 'pending' } : { value: t('welcome.cond.running'), condition: 'ok' }) };
+      const coreRow: GateRow = { id: 'core', icon: 'cpu', label: t('set.conditions.core'), ...(phase === 'starting' ? { value: t('welcome.cond.starting'), condition: 'running' } : phase === 'core' ? { value: t('set.conditions.stopped'), condition: 'failed' } : phase === 'paused' ? { value: t('welcome.cond.waiting'), condition: 'pending' } : { value: t('set.conditions.running'), condition: 'ok' }) };
       const linkPending = phase === 'starting' || phase === 'core' || phase === 'paused';
       const linkRow: GateRow = external
         ? { id: 'node', icon: 'plug', label: t('welcome.cond.port'), value: phase === 'port' ? t('welcome.cond.noAnswer', { addr: extAddr }) : extAddr, condition: phase === 'port' ? 'failed' : linkPending ? 'pending' : 'ok' }
@@ -337,13 +332,13 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       const expected = country$(profile.egressCountry);
       const exitRow: GateRow = { id: 'exit', icon: 'map-pin', label: t('welcome.cond.exit'), ...(phase === 'running' ? { value: t('welcome.cond.checking', { s: secs(checkStarted) }), condition: 'running' }
         : phase === 'ok' ? { value: `${country$(e?.country ?? profile.egressCountry)} · ${e?.ip ?? ''}`, condition: 'ok' }
-        : phase === 'timeout' ? { value: t('welcome.cond.timedOut'), condition: 'failed' }
+        : phase === 'timeout' ? { value: t('set.nodes.timeout'), condition: 'failed' }
         : phase === 'mismatch' && e ? { value: t('welcome.cond.mismatch', { actual: country$(e.country), ip: e.ip, expected }), condition: 'failed' }
         : phase === 'failed' ? { value: t('welcome.cond.set', { country: expected }), condition: 'failed' }
         : { value: t('welcome.cond.set', { country: expected }), condition: 'pending' }) };
       body = <>
         <ConditionList st={gate.state} rows={[coreRow, linkRow, exitRow]} className="condition-list conds" live />
-        {phase === 'ok' && <Fix kind="good" icon="shield-check" title={t('welcome.verify.allowed', { country: country$(e?.country ?? profile.egressCountry) })} />}
+        {phase === 'ok' && <Fix kind="good" icon="shield-check" title={t('set.conditions.allowed', { country: country$(e?.country ?? profile.egressCountry) })} />}
         {phase === 'mismatch' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.mismatch')}><button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>{e && /^[A-Z]{2}$/.test(e.country) && <button id="use-observed" class="btn" disabled={busy !== null} onClick={() => { setCountry(e.country); void act('use', () => cave.updateProfile({ egressCountry: e.country })); }}>{t('welcome.verify.useObserved', { country: country$(e.country) })}</button>}</Fix>}
         {phase === 'timeout' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.timeout', { s: EXIT_CHECK_TIMEOUT_S })}>{!external && <button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>}<button class={external ? 'btn primary' : 'btn'} disabled={busy !== null} onClick={retry}>{t('welcome.retry')}</button></Fix>}
         {phase === 'core' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.core')}><button class="btn primary" disabled={busy !== null} onClick={retry}>{t('welcome.verify.restartCore')}</button></Fix>}
@@ -403,13 +398,13 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       break;
     case 'done':
       center = true;
-      body = <div class="done-screen"><span class="badge open"><Icon name="shield-check" /></span><h1 ref={title} tabIndex={-1}>{t('welcome.done.title')}</h1><p class="fact">{t('welcome.verify.allowed', { country: country$(exitCountry) })}</p><p class="note"><Icon name="shield" /><span>{t('welcome.done.note')}</span></p></div>;
+      body = <div class="done-screen"><span class="badge open"><Icon name="shield-check" /></span><h1 ref={title} tabIndex={-1}>{t('welcome.done.title')}</h1><p class="fact">{t('set.conditions.allowed', { country: country$(exitCountry) })}</p><p class="note"><Icon name="shield" /><span>{t('welcome.done.note')}</span></p></div>;
       primaryButton = P(t('welcome.done.start'), startBrowsing, gate.state === 'open', 'start-browsing');
       break;
   }
 
   const done = phasesDone(profile, gate);
-  const bar = <header class="setup-bar"><span class="brand"><Mark size={18} /><span>Anyu</span></span><div class="grow"><Stepper step={screen} done={done} /></div>{screen !== 'done' && <button id="later" class="btn quiet later" disabled={busy !== null} onClick={later}>{t('welcome.later')}</button>}</header>;
+  const bar = <header class="setup-bar"><span class="brand"><Mark className="mark" size={18} /><span>Anyu</span></span><div class="grow"><Stepper step={screen} done={done} /></div>{screen !== 'done' && <button id="later" class="btn quiet later" disabled={busy !== null} onClick={later}>{t('welcome.later')}</button>}</header>;
   const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
     if (e.key !== 'Enter' || e.isComposing || target.closest('textarea, button, a, summary, select, label.choice, .seg, .theme-picker, .nodes')) return;
@@ -418,7 +413,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   return <div class="setup" data-step={screen} onKeyDown={onKey}>
     {bar}
     {screen === 'welcome'
-      ? <main class="welcome"><Mark size={56} /><h1 class="name" ref={title} tabIndex={-1}>Anyu</h1><p class="line">{t('welcome.line')}</p>
+      ? <main class="welcome"><Mark className="mark" size={56} /><h1 class="name" ref={title} tabIndex={-1}>Anyu</h1><p class="line">{t('welcome.line')}</p>
         <div class="ctl"><Seg name="lang" label={t('welcome.language')} value={state.locale} onChange={v => void cave.setLocale(v)} options={[['zh', '中文'], ['en', 'English']]} />
           <button ref={primary} id="start" class="btn primary lg" disabled={busy !== null} onClick={start}>{t('welcome.start')}<Icon name="arrow-right" /></button></div></main>
       : <>

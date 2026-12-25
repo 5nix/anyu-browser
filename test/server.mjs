@@ -1,5 +1,5 @@
 // Local fixture server for tests: serves the fingerprint page, echoes request headers,
-// and records reports. Never talks to anything outside this machine.
+// and hands reports to nextReport(). Never talks to anything outside this machine.
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { readFile } from 'node:fs/promises';
@@ -17,7 +17,6 @@ const ICO_HEADER = Buffer.from([
 
 // QM and QN are user-assigned ISO region codes, used here as synthetic exits.
 export function startFixtureServer({ port = 0, host = '127.0.0.1', country = 'QM', tls } = {}) {
-  const reports = [];
   const requests = [];
   let waiters = [];
   const handler = async (req, res) => {
@@ -30,28 +29,6 @@ export function startFixtureServer({ port = 0, host = '127.0.0.1', country = 'QM
     }
     if (path === '/icon.ico') return send(res, 200, Buffer.concat([ICO_HEADER, ICON_PNG]), 'application/octet-stream');
     if (path === '/icon.svg') return send(res, 200, '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle cx="16" cy="16" r="16" fill="blue"/></svg>', 'image/svg+xml');
-    if (path === '/speech-frame') {
-      return send(res, 200, `<!doctype html><script>
-const has = 'speechSynthesis' in window;
-const initial = has ? speechSynthesis.getVoices().length : null;
-setTimeout(() => {
-  const afterWait = has ? speechSynthesis.getVoices().length : null;
-  parent.postMessage({ type: 'speech-frame', has, initial, afterWait }, '*');
-}, 800);
-</script>`, TYPES['.html']);
-    }
-    if (path === '/icon.png') return send(res, 200, ICON_PNG, 'image/png');
-    if (path === '/slow-download') {
-      const chunk = Buffer.alloc(16384, 97); let sent = 0;
-      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="slow.bin"', 'Content-Length': chunk.length * 40, 'Cache-Control': 'no-store' });
-      const timer = setInterval(() => { if (++sent === 40) { clearInterval(timer); res.end(chunk); } else res.write(chunk); }, 100);
-      res.on('close', () => clearInterval(timer));
-      return;
-    }
-    if (path === '/long-realm') {
-      res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="<b>' + 'x'.repeat(500) + '</b>"', 'Cache-Control': 'no-store' });
-      return res.end('Authentication required');
-    }
     if (path === '/basic') {
       if (req.headers.authorization !== 'Basic ' + Buffer.from('cave-user:cave-secret').toString('base64')) { res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Cave test"', 'Cache-Control': 'no-store' }); return res.end('Authentication required'); }
       return send(res, 200, '<!doctype html><title>Authenticated</title>Authenticated', TYPES['.html']);
@@ -63,7 +40,6 @@ setTimeout(() => {
       let body = '';
       for await (const c of req) body += c;
       const r = JSON.parse(body);
-      reports.push(r);
       waiters.forEach((w) => w(r));
       waiters = [];
       return send(res, 204, '');
@@ -90,7 +66,6 @@ setTimeout(() => {
       resolve({
         server,
         port: server.address().port,
-        reports,
         requests,
         nextReport: (ms = 30000) => new Promise((r, j) => { waiters.push(r); setTimeout(() => j(new Error('no report')), ms).unref(); }),
         close: () => new Promise((r) => { server.close(r); server.closeAllConnections(); }),

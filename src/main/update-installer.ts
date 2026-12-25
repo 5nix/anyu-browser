@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { createHash, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { accessSync, constants, createReadStream, lstatSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { access, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -15,8 +15,6 @@ export interface UpdateEnvironment extends UpdateTarget {
 }
 
 export interface PreparedUpdateInstall {
-  mode: UpdateInstallMode;
-  filePath: string;
   requiresQuit: boolean;
   launch: () => void | Promise<void>;
 }
@@ -51,16 +49,13 @@ export function inspectUpdateEnvironment(overrides?: {
   execPath?: string;
   isPackaged?: boolean;
   runningUnderArm64Translation?: boolean;
-  publicKeyPem?: string | null;
 }): UpdateEnvironment {
-  const publicKeyPem = overrides?.publicKeyPem === undefined ? UPDATE_SIGNING_PUBLIC_KEY_PEM : overrides.publicKeyPem;
   const env: UpdateEnvironment = {
     platform: overrides?.platform ?? process.platform,
     arch: overrides?.arch ?? process.arch,
     execPath: overrides?.execPath ?? process.execPath,
     isPackaged: overrides?.isPackaged ?? false,
     runningUnderArm64Translation: overrides?.runningUnderArm64Translation,
-    signatureEnforced: publicKeyPem !== null,
     macAppPath: null,
   };
   if (env.platform === 'darwin') {
@@ -100,12 +95,6 @@ export async function sha256File(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-export function verifyChecksumHex(actualHex: string, expectedHex: string): boolean {
-  const sha256Hex = /^[0-9a-fA-F]{64}$/;
-  return sha256Hex.test(actualHex) && sha256Hex.test(expectedHex)
-    && timingSafeEqual(Buffer.from(actualHex, 'hex'), Buffer.from(expectedHex, 'hex'));
-}
-
 export async function verifyUpdatePackage(opts: {
   filePath: string;
   assetName: string;
@@ -122,14 +111,14 @@ export async function verifyUpdatePackage(opts: {
   const expected = parseSha256Sums(Buffer.from(opts.checksumsBytes).toString('utf8')).get(opts.assetName);
   if (!expected) return { ok: false, kind: 'checksum' };
   const sha256 = await sha256File(opts.filePath);
-  if (!verifyChecksumHex(sha256, expected)) return { ok: false, kind: 'checksum' };
+  if (sha256 !== expected) return { ok: false, kind: 'checksum' };
   return { ok: true, sha256, verifiedSignature };
 }
 
 const MALFORMED_INSTALL_LOCK_TTL_MS = 10 * 60 * 1000;
 
 function installLockContents(pid: number): string {
-  return JSON.stringify({ pid, startedAt: Date.now() });
+  return JSON.stringify({ pid });
 }
 
 function readInstallLockPid(contents: string): number | null {
@@ -141,7 +130,7 @@ function readInstallLockPid(contents: string): number | null {
   }
 }
 
-function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -274,17 +263,15 @@ if ! mv "$3" "$2"; then
 fi
 
 xattr -dr com.apple.quarantine "$2" 2>/dev/null || true
-if [ "$ANYU_UPDATE_NO_RELAUNCH" != 1 ]; then
-  open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
-  if [ -n "$5" ]; then
-    "$open_cmd" -n "$2" --args "--profile-id=$5"
-  else
-    "$open_cmd" -n "$2"
-  fi
-  if [ "$?" -ne 0 ]; then
-    rm -rf "$2" && mv "$4" "$2" && rm -rf "$6"
-    exit 1
-  fi
+open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
+if [ -n "$5" ]; then
+  "$open_cmd" -n "$2" --args "--profile-id=$5"
+else
+  "$open_cmd" -n "$2"
+fi
+if [ "$?" -ne 0 ]; then
+  rm -rf "$2" && mv "$4" "$2" && rm -rf "$6"
+  exit 1
 fi
 rm -rf "$4" "$6"
 `;
@@ -386,7 +373,7 @@ async function extractMacApp(filePath: string, stageDir: string, appName: string
 }
 
 async function verifyInstallChecksum(filePath: string, expectedSha256: string): Promise<void> {
-  if (!verifyChecksumHex(await sha256File(filePath), expectedSha256)) {
+  if (await sha256File(filePath) !== expectedSha256) {
     throw Object.assign(new Error('Update package checksum mismatch at install time'), { code: 'UPDATE_CHECKSUM_MISMATCH' });
   }
 }
@@ -423,11 +410,9 @@ export async function prepareUpdateInstall(opts: {
   filePath: string;
   expectedSha256: string;
   verifiedSignature?: boolean;
-  tag: string;
   stagingRoot: string;
   env: UpdateEnvironment;
   profileId: string;
-  pid?: number;
   lockPath?: string;
   openPath?: (path: string) => Promise<string> | void;
   showItemInFolder?: (path: string) => void;
@@ -438,7 +423,7 @@ export async function prepareUpdateInstall(opts: {
   if (mode !== 'mac-app' && mode !== 'win-nsis') {
     await verifyInstallChecksum(filePath, opts.expectedSha256);
     return {
-      mode, filePath, requiresQuit: false,
+      requiresQuit: false,
       launch: mode === 'mac-dmg' ? async () => {
         const error = await opts.openPath?.(filePath);
         if (typeof error === 'string' && error.trim()) throw new Error(error);
@@ -451,7 +436,7 @@ export async function prepareUpdateInstall(opts: {
   }
 
   const stagingRoot = resolve(opts.stagingRoot);
-  const pid = String(opts.pid ?? process.pid);
+  const pid = String(process.pid);
   const lockPath = opts.lockPath ?? '';
   const { macAppPath, macCanReplace } = opts.env;
   if (mode === 'mac-app' && (!macAppPath || !macCanReplace)) throw new Error('The current app bundle cannot be replaced');
@@ -482,7 +467,7 @@ export async function prepareUpdateInstall(opts: {
       const scriptPath = join(txDir, 'apply-update.sh');
       await writeFile(scriptPath, buildMacSwapScript(), { flag: 'wx', mode: 0o700 });
       return {
-        mode, filePath, requiresQuit: true,
+        requiresQuit: true,
         launch: () => launchInstallHelper('/bin/sh', [
           scriptPath, pid, macAppPath, stagedApp, backupApp, opts.profileId, txDir, lockPath,
         ], txDir, lockPath),
@@ -492,7 +477,7 @@ export async function prepareUpdateInstall(opts: {
     const scriptPath = join(txDir, 'apply-update.ps1');
     await writeFile(scriptPath, buildWindowsInstallScript(), { flag: 'wx', mode: 0o700 });
     return {
-      mode, filePath, requiresQuit: true,
+      requiresQuit: true,
       launch: () => launchInstallHelper('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
         '-File', scriptPath, '-TargetPid', pid, '-InstallerPath', txFile,

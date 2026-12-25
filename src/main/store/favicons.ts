@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { registrableDomain } from '../../shared/address-display.ts';
-import type { Store } from './db.ts';
+import { transaction, type Store } from './db.ts';
 
 export const FAVICON_MAX_BYTES = 256 * 1024;
 export const FAVICON_MAX_AGE = 30 * 86400_000;
@@ -78,7 +78,7 @@ export class Favicons {
     if (!page || !data.length || data.length > FAVICON_MAX_BYTES) return;
     const hash = createHash('sha256').update(data).digest('hex');
     const cutoff = now - FAVICON_MAX_AGE;
-    this.transaction(() => {
+    transaction(this.store.db, () => {
       this.store.prepare('DELETE FROM favicon_pages WHERE updated<=?').run(cutoff);
       this.store.prepare('DELETE FROM favicons WHERE updated<=?').run(cutoff);
       this.store.prepare('INSERT INTO favicon_blobs VALUES(?,?,?) ON CONFLICT(hash) DO UPDATE SET updated=excluded.updated').run(hash, data, now);
@@ -113,21 +113,10 @@ export class Favicons {
     }
     const origin = faviconOrigin(url);
     if (!origin) return;
-    this.transaction(() => {
+    transaction(this.store.db, () => {
       this.store.prepare('DELETE FROM favicon_pages WHERE origin=?').run(origin);
       this.store.prepare('DELETE FROM favicons WHERE origin=?').run(origin);
       this.store.db.exec(DELETE_ORPHANS);
     });
-  }
-
-  private transaction(work: () => void): void {
-    this.store.db.exec('BEGIN');
-    try {
-      work();
-      this.store.db.exec('COMMIT');
-    } catch (error) {
-      this.store.db.exec('ROLLBACK');
-      throw error;
-    }
   }
 }

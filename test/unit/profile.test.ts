@@ -7,10 +7,7 @@ const base = defaultProfile('zh-CN', 'UTC');
 test('default profile keeps the gate closed and never invents a location', () => {
   assert.equal(base.egressCountry, '');
   assert.equal(base.geolocation, null);
-  assert.equal(base.platform, 'host');
-  assert.equal(base.notifications, true);
   assert.equal(normalizeProfile({ notifications: false }, base).notifications, false);
-  assert.equal(base.notificationPreview, true);
   assert.deepEqual(base.acceptLanguages, ['zh-CN', 'zh']);
 });
 
@@ -50,18 +47,10 @@ test('normalize: unknown keys are dropped, booleans must be true to enable', () 
 });
 
 test('connection mode defaults to system and survives normalization', () => {
-  assert.equal(base.connectionMode, 'system');
   assert.equal(normalizeProfile({}, base).connectionMode, 'system');
   assert.equal(normalizeProfile({ connectionMode: 'external' }, base).connectionMode, 'external');
   assert.equal(normalizeProfile({ connectionMode: 'bogus' }, base).connectionMode, 'system');
   assert.throws(() => validateProfile({ connectionMode: 'bogus' }, base), /connectionMode/);
-});
-
-test('legacy bypassHostTun migrates to independent mode', () => {
-  assert.equal(normalizeProfile({ bypassHostTun: true }, base).connectionMode, 'independent');
-  assert.equal(normalizeProfile({ bypassHostTun: 'true' }, base).connectionMode, 'system');
-  assert.equal(validateProfile({ bypassHostTun: true }, base).connectionMode, 'independent');
-  assert.equal(validateProfile({ connectionMode: 'system', bypassHostTun: true }, base).connectionMode, 'system');
 });
 
 test('external proxy and monitor URL list are validated', () => {
@@ -78,8 +67,6 @@ test('external proxy and monitor URL list are validated', () => {
   assert.throws(() => validateProfile({ monitorUrls: ['not a url'] }, base), /monitorUrls/);
   assert.throws(() => validateProfile({ monitorUrls: ['http://example.com/trace'] }, base), /monitorUrls/);
   assert.throws(() => validateProfile({ monitorUrls: Array(11).fill('https://example.com/trace') }, base), /monitorUrls/);
-  // The previous build's single monitorUrl migrates into the list.
-  assert.deepEqual(normalizeProfile({ monitorUrl: 'https://example.com/trace' }, base).monitorUrls, ['https://example.com/trace']);
   assert.deepEqual(validateProfile({ monitorUrls: [] }, base).monitorUrls, []);
 });
 

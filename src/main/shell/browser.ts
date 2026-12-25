@@ -11,7 +11,7 @@ import { canBookmarkUrl, isSearchEngine } from '../../shared/url.ts';
 import type { SearchEngine, ShellState, TabLayout, Shortcut } from '../../shared/ipc.ts';
 import { appMenu, bindCommands, type Commands } from './commands.ts';
 import type { History, Bookmarks, SiteSettings, Sessions, Downloads as DownloadRepository } from '../store/index.ts';
-import { Downloads, type DownloadFileActions } from './downloads.ts';
+import { Downloads } from './downloads.ts';
 import { Navigator } from './navigation.ts';
 import { localSuggestions } from './suggestions.ts';
 import type { SessionSnapshot } from './session-snapshot.ts';
@@ -31,7 +31,6 @@ export interface BrowserOptions {
   defaultDownloadsDir: string;
   saveDownloadsDir: (dir: string | null) => void;
   downloadStore: DownloadRepository;
-  downloadFiles?: DownloadFileActions;
   history: History;
   bookmarks: Bookmarks;
   siteSettings: SiteSettings;
@@ -110,7 +109,7 @@ export class Browser extends EventEmitter {
     this.localePreference = o.locale;
     this.seenUpdateTags = new Set(o.seenUpdateTags);
     setLocale(this.locale);
-    this.downloads = new Downloads(o.downloadsDir, () => this.broadcast(), o.downloadStore, o.downloadFiles, o.defaultDownloadsDir);
+    this.downloads = new Downloads(o.downloadsDir, () => this.broadcast(), o.downloadStore, o.defaultDownloadsDir);
     o.favicons.on('stored', () => {
       if (!this.quitting) for (const w of this.windows) w.broadcastHomeShortcuts();
     });
@@ -260,10 +259,7 @@ export class Browser extends EventEmitter {
   }
 
   resetDownloadsDir(): void {
-    this.o.saveDownloadsDir(null);
-    this.downloadsDir = this.o.defaultDownloadsDir;
-    this.downloads.setDir(this.o.defaultDownloadsDir);
-    this.broadcast();
+    this.setDownloadsDir(this.o.defaultDownloadsDir);
   }
 
   private updateMenu(): void {

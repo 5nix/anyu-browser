@@ -104,7 +104,6 @@ body.mac.side { grid-template-columns: calc(var(--traffic-light-x) + 62px) 1fr a
 body.mac.fullscreen.side { grid-template-columns: 0 1fr auto calc(100% - var(--side)); }
 body.win.fullscreen.side { --caption: 0px; }
 body.fullscreen.side #nav { justify-content: flex-start; padding-left: var(--gap); }
-/* On macOS the page card starts right under the window's top edge, so there is no top band. */
 /* No band here, but the strip of frame above the page is still chrome, so it drags the window. */
 body.mac.side #drag-bar { position: fixed; left: calc(var(--side) + 3px); top: 0; right: 0; height: var(--gap); }
 body.side #nav, body.side #tools { display: flex; align-items: center; gap: 2px; }
@@ -181,8 +180,7 @@ body.side .tab.leaving { animation: tab-out-y var(--dur-tab) var(--ease-out) for
 #zoom-error { grid-column: 4; }
 #bookmark { grid-column: 5; }
 #address { caret-color: var(--accent); position: relative; width: 100%; height: 30px; min-width: 0; padding: 0 var(--text-gap); text-align: left; background: transparent; box-shadow: none; border-radius: 0; }
-body.top #address-form:has(#address:focus) { background: var(--field-focus); outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-body.side #address-form:has(#address:focus) { background: var(--field-focus); outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+#address-form:has(#address:focus) { background: var(--field-focus); outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 #address:focus { outline: none; box-shadow: none; background: transparent; }
 /* Not editing: the host in full color, the rest of the URL dimmed (the input underneath stays the real field). */
 #address.viewing { color: transparent; }

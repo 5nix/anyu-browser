@@ -12,7 +12,6 @@ import {
   inspectUpdateEnvironment,
   prepareUpdateInstall,
   releaseInstallLock,
-  verifyChecksumHex,
   verifyChecksumsSignature,
   verifyUpdatePackage,
 } from '../../src/main/update-installer.ts';
@@ -100,12 +99,6 @@ test('parses valid release assets and their checksum metadata', () => {
   assert.deepEqual(release.assets, [checksums, signature, empty]);
   assert.equal(release.checksumsUrl, checksums.url);
   assert.equal(release.checksumsSigUrl, signature.url);
-
-  const legacyRelease = pickLatestRelease([releaseRecord], '0.7.0');
-  assert.ok(legacyRelease);
-  assert.deepEqual(legacyRelease.assets, []);
-  assert.equal(legacyRelease.checksumsUrl, null);
-  assert.equal(legacyRelease.checksumsSigUrl, null);
 });
 
 test('selects artifacts by platform, effective architecture, and installation mode', () => {
@@ -127,41 +120,41 @@ test('selects artifacts by platform, effective architecture, and installation mo
   const macArm = { platform: 'darwin', arch: 'arm64', macCanReplace: true };
   const macIntel = { platform: 'darwin', arch: 'x64', macCanReplace: true };
   const windows = { platform: 'win32', arch: 'x64' };
-  assert.deepEqual(selectUpdateAsset(release, macArm), { asset: armZip, fallbackAsset: armDmg, installMode: 'mac-app' });
-  assert.deepEqual(selectUpdateAsset(release, macIntel), { asset: intelZip, fallbackAsset: intelDmg, installMode: 'mac-app' });
+  assert.deepEqual(selectUpdateAsset(release, macArm), { asset: armZip, installMode: 'mac-app' });
+  assert.deepEqual(selectUpdateAsset(release, macIntel), { asset: intelZip, installMode: 'mac-app' });
   assert.deepEqual(selectUpdateAsset(release, { ...macIntel, runningUnderArm64Translation: true }), {
-    asset: armZip, fallbackAsset: armDmg, installMode: 'mac-app',
+    asset: armZip, installMode: 'mac-app',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...macArm, macCanReplace: false }), {
-    asset: armDmg, fallbackAsset: armZip, installMode: 'mac-dmg',
+    asset: armDmg, installMode: 'mac-dmg',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [armDmg] }, macArm), {
-    asset: armDmg, fallbackAsset: null, installMode: 'mac-dmg',
+    asset: armDmg, installMode: 'mac-dmg',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [armZip] }, { ...macArm, macCanReplace: false }), {
-    asset: armZip, fallbackAsset: null, installMode: 'manual',
+    asset: armZip, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...windows, winInstallKind: 'nsis' }), {
-    asset: winExe, fallbackAsset: winZip, installMode: 'win-nsis',
+    asset: winExe, installMode: 'win-nsis',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...windows, winInstallKind: 'portable' }), {
-    asset: winZip, fallbackAsset: winExe, installMode: 'win-portable',
+    asset: winZip, installMode: 'win-portable',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [winExe] }, { ...windows, winInstallKind: 'portable' }), {
-    asset: winExe, fallbackAsset: null, installMode: 'manual',
+    asset: winExe, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [winZip] }, windows), {
-    asset: winZip, fallbackAsset: null, installMode: 'win-portable',
+    asset: winZip, installMode: 'win-portable',
   });
   const linux = { platform: 'linux', arch: 'x64' };
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [linuxDeb, amd64Deb, arm64Deb] }, linux), {
-    asset: amd64Deb, fallbackAsset: null, installMode: 'manual',
+    asset: amd64Deb, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [amd64Deb, arm64Deb] }, { ...linux, arch: 'arm64' }), {
-    asset: arm64Deb, fallbackAsset: null, installMode: 'manual',
+    asset: arm64Deb, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset(release, linux), {
-    asset: linuxDeb, fallbackAsset: null, installMode: 'manual',
+    asset: linuxDeb, installMode: 'manual',
   });
   assert.equal(selectUpdateAsset({ ...release, assets: decoys }, macArm), null);
   assert.equal(selectUpdateAsset(release, { ...windows, arch: 'arm64' }), null);
@@ -193,8 +186,6 @@ test('verifies the exact package checksum and requires an Ed25519 signature when
     ok: false, kind: 'checksum',
   });
   assert.deepEqual(await verifyUpdatePackage({ ...options, assetName: 'anyu.zip' }), { ok: false, kind: 'checksum' });
-  assert.equal(verifyChecksumHex(sha256, sha256.toUpperCase()), true);
-  assert.equal(verifyChecksumHex(sha256, sha256.slice(1)), false);
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const publicKeyPem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
@@ -248,7 +239,7 @@ function installFixture(t: TestContext) {
   writeFileSync(filePath, stagedBytes);
   const expectedSha256 = createHash('sha256').update(stagedBytes).digest('hex');
   const env = inspectUpdateEnvironment({ platform: 'win32' });
-  return { root, name, stagedBytes, opts: { env, filePath, expectedSha256, verifiedSignature: true, tag, stagingRoot: join(root, 'staging'), profileId: 'default' } };
+  return { root, name, stagedBytes, opts: { env, filePath, expectedSha256, verifiedSignature: true, stagingRoot: join(root, 'staging'), profileId: 'default' } };
 }
 
 test('refuses automatic installation modes when Ed25519 signature was not verified', async t => {
@@ -327,7 +318,6 @@ test('install locks reject a live owner and let only one contender recover a dea
   assert.ok(lockPath);
   const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
   assert.equal(owner.pid, process.pid);
-  assert.ok(Number.isFinite(owner.startedAt));
   assert.equal(await acquireInstallLock(root), null);
   await releaseInstallLock(lockPath);
   assert.equal(existsSync(lockPath), false);
@@ -353,10 +343,10 @@ test('install locks reject a live owner and let only one contender recover a dea
   await releaseInstallLock(lockPath);
 });
 
-for (const { name, stagedAppExists, noRelaunch, succeeds } of [
-  { name: 'renames the staged macOS app into place', stagedAppExists: true, noRelaunch: true, succeeds: true },
-  { name: 'preserves the current macOS app when staging is missing', stagedAppExists: false, noRelaunch: true, succeeds: false },
-  { name: 'restores the original macOS app when relaunch fails', stagedAppExists: true, noRelaunch: false, succeeds: false },
+for (const { name, stagedAppExists, relaunchFails, succeeds } of [
+  { name: 'renames the staged macOS app into place', stagedAppExists: true, relaunchFails: false, succeeds: true },
+  { name: 'preserves the current macOS app when staging is missing', stagedAppExists: false, relaunchFails: false, succeeds: false },
+  { name: 'restores the original macOS app when relaunch fails', stagedAppExists: true, relaunchFails: true, succeeds: false },
 ]) {
   test(name, { skip: process.platform === 'win32' }, t => {
     const root = tempDir(t);
@@ -375,14 +365,14 @@ for (const { name, stagedAppExists, noRelaunch, succeeds } of [
     }
     const expectedInode = statSync(succeeds ? stagedApp : targetApp).ino;
     writeFileSync(scriptPath, buildMacSwapScript(), { mode: 0o700 });
-    if (!noRelaunch) writeFileSync(lockPath, 'held');
+    if (relaunchFails) writeFileSync(lockPath, 'held');
 
     const exited = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 });
     assert.equal(exited.status, 0);
     assert.ok(exited.pid > 0);
-    const swap = spawnSync('/bin/sh', [scriptPath, String(exited.pid), targetApp, stagedApp, backupApp, 'default', txDir, noRelaunch ? '' : lockPath], {
+    const swap = spawnSync('/bin/sh', [scriptPath, String(exited.pid), targetApp, stagedApp, backupApp, 'default', txDir, relaunchFails ? lockPath : ''], {
       encoding: 'utf8',
-      env: { ...process.env, ANYU_UPDATE_NO_RELAUNCH: noRelaunch ? '1' : '0', ANYU_UPDATE_OPEN_CMD: 'false' },
+      env: { ...process.env, ANYU_UPDATE_OPEN_CMD: relaunchFails ? 'false' : 'true' },
       timeout: 5000,
     });
     assert.equal(swap.status, succeeds ? 0 : 1, swap.stderr);

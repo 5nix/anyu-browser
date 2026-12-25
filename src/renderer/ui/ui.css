@@ -1,19 +1,16 @@
 .ui-menu, .ui-list { padding: 4px; background: var(--pop); color: var(--text); border-radius: var(--r-pop); min-width: 200px; }
 .ui-menu:focus { outline: none; }
-.ui-menu-row { position: relative; }
-.ui-menu-row > .ui-menu { position: absolute; left: 100%; top: 0; z-index: 1; box-shadow: var(--shadow-pop); }
 .ui-menu button, .ui-list button { width: 100%; min-height: 32px; text-align: left; padding: 4px 8px; }
 .ui-menu button { display: flex; align-items: center; gap: 8px; }
-.ui-menu button:hover:not(:disabled), .ui-menu button:focus, .ui-list button:hover:not(:disabled), .ui-list button:focus { background: var(--pop-hover); }
+.ui-menu button:hover:not(:disabled), .ui-menu button:focus, .ui-list button:hover:not(:disabled) { background: var(--pop-hover); }
 .ui-menu button:focus { outline: none; box-shadow: none; }
-.ui-list button:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .ui-menu button:active:not(:disabled), .ui-list button:active:not(:disabled) { background: var(--press); }
 .ui-menu-check { width: 16px; flex: none; display: grid; place-items: center; color: var(--text-2); }
 .ui-menu-shortcut { margin-left: auto; padding-left: 24px; color: var(--text-2); white-space: nowrap; }
 .ui-menu-separator { height: 1px; background: var(--sep); margin: 4px 8px; }
 .ui-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 
-/* The gate's summary and its four release conditions (gate-status.tsx): the settings status page and the toolbar status card draw the same thing. */
+/* The gate's summary (settings status page) and its release conditions (also the toolbar status card and setup), from gate-status.tsx. */
 .overview-summary { display: flex; align-items: center; gap: 12px; }
 .overview-summary .label { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .overview-summary .label b { font-size: var(--fs-title); font-weight: var(--fw-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -31,31 +28,31 @@
 .condition-mark { flex: none; display: grid; place-items: center; min-width: 18px; color: var(--text-3); }
 .condition-mark svg.icon { width: 18px; height: 18px; }
 .condition-row.ok .condition-mark { color: var(--ok); }
+.condition-row.running .condition-mark { color: var(--warn); }
 .condition-row.failed .condition-icon, .condition-row.failed .condition-mark, .condition-row.failed .label small { color: var(--danger); }
 .condition-row.is-paused .condition-icon, .condition-row.is-paused .condition-mark, .condition-row.is-paused .label small { color: var(--text-2); }
+.profile-badge { flex: none; font-size: var(--fs-cap); padding: 1px 6px; border-radius: var(--r-pill); font-weight: var(--fw-label); }
+.profile-badge.running { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
 
 /* Shared by the settings page and setup (proxy-controls.tsx): the appearance picker and the compact node rows. */
-.theme-picker { display: flex; padding: 3px; border-radius: 9px; background: var(--frame); }
+.theme-picker { display: flex; gap: 2px; height: 28px; padding: 2px; border-radius: 8px; background: var(--frame); }
 .theme-picker label { position: relative; }
 .theme-picker input, .swatch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; }
-.theme-picker span { display: block; padding: 4px 10px; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
+.theme-picker span { display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px; padding: 0 12px; border-radius: 6px; color: var(--text-2); white-space: nowrap; }
 .theme-picker input:checked + span { background: var(--frame-raised); box-shadow: var(--shadow-raised); color: var(--text); font-weight: 500; }
 .theme-picker input:focus-visible + span { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.theme-picker { height: 28px; padding: 2px; gap: 2px; border-radius: 8px; }
-.theme-picker span { display: flex; align-items: center; justify-content: center; gap: 6px; height: 24px; padding: 0 12px; }
 .theme-picker svg { width: 15px; height: 15px; }
 .theme-picker label:has(input:not(:checked)):hover span { background: var(--frame-hover); color: var(--text); }
 .theme-picker label:has(input:not(:checked)):active span { background: var(--frame-press); }
-.nodes.compact { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 28px; max-height: none; overflow: visible; }
-.nodes.compact.two { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), auto); grid-auto-flow: column; }
+.nodes { list-style: none; margin: 0; padding: 0; }
+.nodes .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nodes .type, .nodes .delay, .nodes .country { color: var(--text-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.nodes.compact { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 28px; }
 .nodes.compact li { position: relative; z-index: 0; min-width: 0; }
-.nodes.compact li + li { border: 0; }
-.nodes.compact li:not(.top, .selected, .after-selected)::after { content: ''; position: absolute; top: 0; left: 24px; right: 0; border-top: 1px solid var(--sep); }
-.nodes.compact label { position: relative; min-height: 0; height: 38px; padding: 0; gap: 10px; background: none; }
+.nodes.compact li:not(.top, .selected)::after { content: ''; position: absolute; top: 0; left: 24px; right: 0; border-top: 1px solid var(--sep); }
+.nodes.compact label { position: relative; height: 38px; gap: 10px; }
 .nodes.compact label::before { content: ''; position: absolute; inset: 3px -8px; z-index: -1; border-radius: var(--r-ctl); transition: background var(--dur-fast) var(--ease-out); }
-.nodes.compact label:hover { background: none; }
 .nodes.compact label:hover::before { background: var(--hover); }
-.nodes.compact li.selected label { background: none; }
 .nodes.compact li.selected label::before { background: var(--accent-soft); }
 .nodes.compact label:has(input:focus-visible)::before { outline: var(--focus-ring); }
 .nodes.compact li.selected .name { font-weight: var(--fw-label); }
@@ -63,6 +60,5 @@
 .nodes.compact .mark { width: 14px; flex: none; display: grid; color: var(--accent); }
 .nodes.compact .mark svg.icon { width: 14px; height: 14px; stroke-width: 2.5; }
 .nodes.compact .country { white-space: nowrap; }
-.nodes.compact .delay { width: 48px; min-width: 0; flex: none; }
+.nodes.compact .delay { min-width: 48px; flex: none; text-align: right; }
 .nodes.compact li:hover::after, .nodes.compact li:hover + li::after { opacity: 0; }
-.nodes.compact .delay { width: auto; min-width: 48px; }

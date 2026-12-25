@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CertificateDetails, Permission, PermissionEntry, ShellState, SiteUaInfo } from '../../shared/ipc.ts';
 import { formatDate, t } from '../../shared/i18n/index.ts';
-import { uaModeLabel, type UaPreference } from '../../shared/ua.ts';
+import { uaModeLabel, UA_MODES, type UaPreference } from '../../shared/ua.ts';
 import { cave } from '../bridge.ts';
 import { addressSecurity } from '../address-display.ts';
 import { Icon, Surface } from '../ui/index.tsx';
@@ -32,9 +32,7 @@ export function SiteInfo({ state, open }: { state: ShellState; open: boolean }) 
           refresh();
         }}>
           <option value="default">{t('siteInfo_uaDefault', { mode: uaModeLabel(data.ua.builtin ?? 'chromium') })}</option>
-          <option value="chromium">Chromium</option>
-          <option value="chrome">Chrome</option>
-          <option value="electron">Electron</option>
+          {UA_MODES.map(mode => <option value={mode}>{uaModeLabel(mode)}</option>)}
         </select>
       </div>
       {uaNotice && <div class="site-info-notice" role="status">

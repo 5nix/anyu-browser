@@ -2,7 +2,6 @@
 import { build } from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
 
-const watch = process.argv.includes('--watch');
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/renderer', { recursive: true });
 const common = { bundle: true, sourcemap: 'linked', logLevel: 'warning', target: 'chrome156', jsx: 'automatic', jsxImportSource: 'preact' };
@@ -24,5 +23,5 @@ await Promise.all([
 await cp('src/renderer/ui/ui.css', 'dist/renderer/ui.css');
 await cp('design/logo/anyu-mark-white.svg', 'dist/renderer/anyu-mark-white.svg');
 await cp('resources/icon.png', 'dist/renderer/app-icon.png');
+for (const p of ['preact', 'tldts', 'tldts-core']) await cp(`node_modules/${p}/LICENSE`, `dist/licenses/${p}.txt`); // bundled, MIT: the notice must ship
 for (const f of ['welcome.html', 'welcome.css', 'shell.html', 'settings.html', 'home.html', 'history.html', 'bookmarks.html', 'history.css', 'bookmarks.css', 'home.css', 'internal-error.html', 'internal-error.css', 'overlay.html', 'shadow.html', 'shadow.css', 'style.css', 'shell.css', 'settings.css', 'overlay.css']) await cp(`src/renderer/${f}`, `dist/renderer/${f}`);
-if (watch) console.log('built');

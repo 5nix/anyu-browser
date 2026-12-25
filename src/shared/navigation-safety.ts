@@ -1,3 +1,5 @@
+import { normalizeSiteOrigin } from './ua.ts';
+
 /** Record same-document path/query changes, but not fragment-only changes. */
 export function recordInPageVisit(previous: string, next: string): boolean {
   if (!URL.canParse(previous) || !URL.canParse(next)) return false;
@@ -8,13 +10,8 @@ export function recordInPageVisit(previous: string, next: string): boolean {
 }
 
 export function allowedSiteOrigin(value: unknown, sites: string[]): string | null {
-  const origin = (url: unknown): string | null => {
-    if (typeof url !== 'string' || !URL.canParse(url)) return null;
-    const parsed = new URL(url);
-    return /^https?:$/.test(parsed.protocol) ? parsed.origin : null;
-  };
-  const target = origin(value);
-  return target && sites.some(site => origin(site) === target) ? target : null;
+  const target = normalizeSiteOrigin(value);
+  return target && sites.some(site => normalizeSiteOrigin(site) === target) ? target : null;
 }
 
 /** Electron's failure event has no navigation ID, so a failure counts only for the URL being loaded now. */

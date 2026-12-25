@@ -2,15 +2,16 @@ import { gateReason } from '../shared/gate-conditions.ts';
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Rect, ShellState, SurfaceName, TabState } from '../shared/ipc.ts';
-import { setLocale, t } from '../shared/i18n/index.ts';
+import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
 import { LIGHTS_WIDTH, METRICS } from '../shared/layout.ts';
 import { canBookmarkTab } from '../shared/url.ts';
 import { cave } from './bridge.ts';
 import { STATUS_TITLE, status } from './gate.ts';
 import { Icon } from './ui/index.tsx';
-import { addressDisplay, addressSecurity } from './address-display.ts';
+import { addressDisplay } from '../shared/address-display.ts';
+import { addressSecurity } from './address-display.ts';
 import { completion } from './address-completion.ts';
-import { clockTime, useMinute } from './clock.ts';
+import { useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
 
 document.body.classList.add(cave.platform === 'darwin' ? 'mac' : 'win');
@@ -350,7 +351,6 @@ function App() {
   const queryVersion = useRef(0);
   const results = useRef<import('../shared/ipc.ts').AddressSuggestion[]>([]);
   const selected = useRef(-1);
-  const draft = useRef('');
   const composing = useRef(false);
   const addressMenuOpen = useRef(false);
   const mayComplete = useRef(false);
@@ -361,7 +361,7 @@ function App() {
     const n = ++sequence.current; results.current = []; selected.current = -1;
     const result = await cave.suggestAddress(token, n, text);
     if (version !== queryVersion.current || token !== session.current || composing.current || address.current?.value !== text) return;
-    results.current = result.items; selected.current = -1; draft.current = text;
+    results.current = result.items; selected.current = -1;
     const el = address.current;
     if (mayComplete.current && el && el.selectionStart === text.length && el.selectionEnd === text.length) {
       const completed = completion(text, result.items);
@@ -479,7 +479,7 @@ function App() {
       <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
       <button id="status" class={`icon-btn${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
         <Avatar name={state?.currentProfile?.name ?? ''} accent={state?.currentProfile?.accent ?? state?.accent}><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></Avatar>
-        {state?.showTime && <span class="status-time">{clockTime(now, state.locale, state.timezone, state.clock24Hour)}</span>}
+        {state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
       </button>
       <button id="menu-button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
     </div>

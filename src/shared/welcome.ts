@@ -5,8 +5,6 @@ import { externalProxyNode } from '../main/external-proxy.ts';
 import { gateReason } from './gate-conditions.ts';
 import type { Profile, SetupChoices } from './profile.ts';
 
-export type { SetupChoices } from './profile.ts';
-
 export type SetupStep = 'welcome' | 'connect' | 'node' | 'verify' | 'identity' | 'personalise' | 'done' | 'normal';
 export const SETUP_STEPS: readonly SetupStep[] = ['welcome', 'connect', 'node', 'verify', 'identity', 'personalise', 'done'];
 export const stepIndex = (step: SetupStep): number => step === 'normal' ? SETUP_STEPS.length : SETUP_STEPS.indexOf(step);

@@ -7,6 +7,7 @@ import { app, session, type Session } from 'electron';
 import { createServer } from 'node:net';
 import type { Ports } from './proxy/config.ts';
 import type { SubscriptionVia } from '../shared/profile.ts';
+import { EXIT_CHECK_TIMEOUT_S } from '../shared/welcome.ts';
 
 export const TRACE_URL = process.env.CAVE_TRACE_URL || 'https://www.cloudflare.com/cdn-cgi/trace';
 export const BROWSER_PARTITION = 'persist:cave';
@@ -46,24 +47,21 @@ export async function pinSessions(ports: Ports): Promise<void> {
 
 export const browserSession = (): Session => session.fromPartition(BROWSER_PARTITION);
 
-let probe: Promise<Session> | null = null;
-/** The shared probe session is ready only after its proxy rules are installed. */
-export async function probeSession(ports: Ports): Promise<Session> {
-  if (!probe) {
-    probe = (async () => {
-      const ses = session.fromPartition('cave-probe', { cache: false });
-      await ses.setProxy({ proxyRules: `socks5://127.0.0.1:${ports.probe}`, proxyBypassRules: '<-loopback>' });
-      return ses;
-    })().catch((err) => { probe = null; throw err; });
-  }
-  return probe;
-}
-
-/** Clear the shared pool before and after a measurement. */
+const idleProbes: Session[] = [];
+let probePartitions = 0;
+/**
+ * A probe session nobody else is using: clearing its pool fails the requests in flight on it, so
+ * overlapping measurements and fetches never share one. Ready only once its proxy rules are set.
+ */
 export async function freshProbeSession(ports: Ports): Promise<{ session: Session; close: () => Promise<void> }> {
-  const session = await probeSession(ports);
-  await session.closeAllConnections();
-  return { session, close: () => session.closeAllConnections() };
+  let ses = idleProbes.pop();
+  if (!ses) {
+    ses = session.fromPartition(`cave-probe-${++probePartitions}`, { cache: false });
+    await ses.setProxy({ proxyRules: `socks5://127.0.0.1:${ports.probe}`, proxyBypassRules: '<-loopback>' });
+  }
+  const own = ses;
+  await own.closeAllConnections();
+  return { session: own, close: async () => { await own.closeAllConnections(); idleProbes.push(own); } };
 }
 
 /**
@@ -74,13 +72,18 @@ export async function freshProbeSession(ports: Ports): Promise<{ session: Sessio
  */
 export async function fetchSubscription(url: string, via: SubscriptionVia, ports: Ports): Promise<string> {
   const init = { headers: { 'User-Agent': 'clash.meta' }, signal: AbortSignal.timeout(15_000) };
-  const res = via === 'direct' ? await fetch(url, init) : await (await probeSession(ports)).fetch(url, { ...init, cache: 'no-store' });
-  if (!res.ok) throw new Error(t('core.subscriptionHttp', { status: res.status }));
-  return res.text();
+  const probe = via === 'direct' ? undefined : await freshProbeSession(ports);
+  try {
+    const res = probe ? await probe.session.fetch(url, { ...init, cache: 'no-store' }) : await fetch(url, init);
+    if (!res.ok) throw new Error(t('core.subscriptionHttp', { status: res.status }));
+    return await res.text();
+  } finally {
+    await probe?.close();
+  }
 }
 
 export async function fetchText(ses: Session, url: string): Promise<string> {
-  const res = await ses.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15_000) });
+  const res = await ses.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(EXIT_CHECK_TIMEOUT_S * 1000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }

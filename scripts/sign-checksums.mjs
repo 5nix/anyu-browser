@@ -34,7 +34,7 @@ export function verifyBytes(data, sigBase64, publicKeyPem) {
   }
 }
 
-export function derivePublicKeyPem(privateKeyPem) {
+function derivePublicKeyPem(privateKeyPem) {
   const privateKey = createPrivateKey(normalizePem(privateKeyPem));
   if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('需要 Ed25519 私钥');
   return createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString().trim();
@@ -99,13 +99,12 @@ async function main(args) {
   const data = await readFile(inputFile);
   let signature;
   try {
-    if (embeddedPublicKey && !verifyPrivateKeyMatchesPublicKey(privateKeyPem, embeddedPublicKey)) {
-      throw new Error('UPDATE_SIGNING_KEY 与源码中嵌入的 UPDATE_SIGNING_PUBLIC_KEY_PEM 不匹配');
-    }
     signature = signBytes(data, privateKeyPem);
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('不匹配')) throw err;
+  } catch {
     throw new Error('UPDATE_SIGNING_KEY 无效，需要 Ed25519 私钥 PEM');
+  }
+  if (embeddedPublicKey && !verifyPrivateKeyMatchesPublicKey(privateKeyPem, embeddedPublicKey)) {
+    throw new Error('UPDATE_SIGNING_KEY 与源码中嵌入的 UPDATE_SIGNING_PUBLIC_KEY_PEM 不匹配');
   }
   if (embeddedPublicKey && !verifyBytes(data, signature, embeddedPublicKey)) {
     throw new Error('生成的签名未能通过嵌入公钥验证');

@@ -11,7 +11,7 @@ import { canBookmarkUrl, isSearchEngine } from '../../shared/url.ts';
 import type { SearchEngine, ShellState, TabLayout, Shortcut } from '../../shared/ipc.ts';
 import { appMenu, bindCommands, type Commands } from './commands.ts';
 import type { History, Bookmarks, SiteSettings, Sessions, Downloads as DownloadRepository } from '../store/index.ts';
-import { Downloads, type DownloadFileActions } from './downloads.ts';
+import { Downloads } from './downloads.ts';
 import { Navigator } from './navigation.ts';
 import { localSuggestions } from './suggestions.ts';
 import type { SessionSnapshot } from './session-snapshot.ts';
@@ -31,7 +31,6 @@ export interface BrowserOptions {
   defaultDownloadsDir: string;
   saveDownloadsDir: (dir: string | null) => void;
   downloadStore: DownloadRepository;
-  downloadFiles?: DownloadFileActions;
   history: History;
   bookmarks: Bookmarks;
   siteSettings: SiteSettings;
@@ -110,7 +109,7 @@ export class Browser extends EventEmitter {
     this.localePreference = o.locale;
     this.seenUpdateTags = new Set(o.seenUpdateTags);
     setLocale(this.locale);
-    this.downloads = new Downloads(o.downloadsDir, () => this.broadcast(), o.downloadStore, o.downloadFiles, o.defaultDownloadsDir);
+    this.downloads = new Downloads(o.downloadsDir, () => this.broadcast(), o.downloadStore, o.defaultDownloadsDir);
     o.favicons.on('stored', () => {
       if (!this.quitting) for (const w of this.windows) w.broadcastHomeShortcuts();
     });
@@ -169,7 +168,7 @@ export class Browser extends EventEmitter {
       setZoom: (origin, value) => { o.siteSettings.setZoom(origin, value); for (const w of this.windows) w.applyOriginZoom(origin, value); },
       favicon: (url) => o.favicons.get(url),
       fetchFavicon: (tab, url, icons, chrome, active, cache) => o.favicons.load(url, icons, chrome, { page: tab.wc, active, cache }),
-      historyVisit: (url, title) => o.history.visit(url, title, false),
+      historyVisit: (url, title, typed) => o.history.visit(url, title, typed),
       historyTitle: (url, title) => o.history.setTitle(url, title),
       load: (wc, url) => this.navigator.load(wc, url),
       forget: (wc) => this.navigator.forget(wc),
@@ -177,7 +176,7 @@ export class Browser extends EventEmitter {
       focused: (win) => { this.front = win; this.updateMenu(); },
       closedTabsChanged: () => this.updateMenu(),
       activeStateChanged: () => this.updateMenu(),
-      sessionChanged: () => this.scheduleSession(),
+      sessionChanged: () => { this.keepSessionOffer(); this.scheduleSession(); },
       sessionResume: () => { this.suppressSessionSave = false; },
       windowClosing: () => this.saveSession(),
       lastTabClosed: () => this.saveSession(true),
@@ -260,10 +259,7 @@ export class Browser extends EventEmitter {
   }
 
   resetDownloadsDir(): void {
-    this.o.saveDownloadsDir(null);
-    this.downloadsDir = this.o.defaultDownloadsDir;
-    this.downloads.setDir(this.o.defaultDownloadsDir);
-    this.broadcast();
+    this.setDownloadsDir(this.o.defaultDownloadsDir);
   }
 
   private updateMenu(): void {
@@ -294,8 +290,15 @@ export class Browser extends EventEmitter {
 
   offerSession(snapshot: SessionSnapshot, win: ShellWindow): void {
     this.offeredSession = snapshot;
-    win.surfaces.open('restoreSession');
+    if (!win.inSetup) win.surfaces.open('restoreSession');
     this.broadcast();
+  }
+
+  /** Saving waits for the answer, so whatever takes the card away (another surface, a locale change) it comes back. Setup hides the card: there it must not take the keyboard. */
+  private keepSessionOffer(): void {
+    if (this.offeredSession) queueMicrotask(() => {
+      if (this.offeredSession && this.front?.alive && !this.front.inSetup && !this.front.surfaces.state) this.front.surfaces.open('restoreSession');
+    });
   }
 
   acceptSession(): void {
@@ -350,7 +353,7 @@ export class Browser extends EventEmitter {
   /** Runs a command by name in a window; a surface that is open there closes first. */
   run(id: CommandId, win: ShellWindow | null = this.front): void {
     if (!isCommand(id) || !win) return;
-    if (win.inSetup && id !== 'app.quit' && id !== 'window.fullscreen') return;
+    if ((win.inSetup || this.offeredSession) && id !== 'app.quit' && id !== 'window.fullscreen') return;
     win.surfaces.close();
     this.commands[id](win);
   }

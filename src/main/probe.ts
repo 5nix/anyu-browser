@@ -10,9 +10,9 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>probe</title><script>
 async function scope() {
   const n = self.navigator;
   const ua = n.userAgentData ? { brands: n.userAgentData.brands, platform: n.userAgentData.platform,
-    high: await n.userAgentData.getHighEntropyValues(['architecture','bitness','platformVersion','wow64','fullVersionList']) } : null;
+    high: await n.userAgentData.getHighEntropyValues(['architecture','bitness','platformVersion','wow64']) } : null;
   return { userAgent: n.userAgent, platform: n.platform, languages: [...n.languages],
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: Intl.DateTimeFormat().resolvedOptions().locale, ua };
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, ua };
 }
 async function webrtc() {
   const pc = new RTCPeerConnection({ iceServers: [] });
@@ -51,7 +51,6 @@ export interface ScopeReport {
   platform: string;
   languages: string[];
   timezone: string;
-  locale: string;
   ua: { brands: { brand: string; version: string }[]; platform: string; high: Record<string, any> } | null;
 }
 export interface ProbeReport { main: ScopeReport; worker: ScopeReport | null; webrtc: string[]; webrtcPolicy: string }

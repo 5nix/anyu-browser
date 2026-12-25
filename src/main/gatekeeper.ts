@@ -2,7 +2,7 @@ import { t } from '../shared/i18n/index.ts';
 // Owns the core process and the gate. Every operation runs through one serial queue, so the gate
 // is always closed before anything that could change where traffic exits (node switch, import).
 import { EventEmitter } from 'node:events';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { renderRuntimeConfig, type Ports } from './proxy/config.ts';
 import { Controller } from './proxy/controller.ts';
@@ -37,18 +37,22 @@ export class Gatekeeper extends EventEmitter {
   readonly core: CoreProcess;
   private queue: Promise<unknown> = Promise.resolve();
   private backoff = 1000;
+  private respawn: NodeJS.Timeout | undefined;
   /** node name → the egress country last seen through it */
   private countries = new Map<string, string>();
+  /** the generation whose periodic re-check has not ended yet; -1 when there is none */
+  private reverifying = -1;
   private delayOutcomes = new Map<string, DelayOutcome>();
   private quitting = false;
   private outboundInterface: string | undefined;
-  private files: { runtime: string; log: string };
+  private files: { runtime: string; candidate: string; log: string };
 
   constructor(private o: GatekeeperOptions) {
     super();
     this.facts = initialGate(o.profile().egressCountry);
     this.files = {
       runtime: join(o.dir, 'runtime.yaml'),
+      candidate: join(o.dir, 'candidate.yaml'),
       log: join(o.dir, 'logs', 'core.log'),
     };
     this.controller = new Controller(o.ports.controller, o.secret);
@@ -75,33 +79,31 @@ export class Gatekeeper extends EventEmitter {
     setInterval(() => this.reverify(), RECHECK_EVERY_MS).unref();
     return this.serial(async () => {
       await mkdir(join(this.o.dir, 'logs'), { recursive: true });
+      // Both hold node credentials: a crash during a check leaves the candidate behind, and older versions wrote runtime.yaml readable to others.
+      for (const file of [this.files.candidate, this.files.runtime]) await rm(file, { force: true }).catch(() => undefined);
       await this.boot();
     });
   }
 
   async quit(): Promise<void> {
     this.quitting = true;
+    clearTimeout(this.respawn);
     await this.core.stop();
   }
 
   /** Stops the core: "paused" means nothing is forwarding, not just a red badge. */
-  pause = () =>
-    this.serial(async () => {
-      await this.dispatch({ type: 'pause' });
-      await this.core.stop();
-    });
+  pause = () => this.serial(() => this.shut());
 
   resume = () =>
     this.serial(async () => {
       await this.dispatch({ type: 'resume' });
-      if (!this.core.running) await this.boot();
+      await this.startIfIdle();
     });
 
   /** Pause and re-check: restart the core from scratch, then verify the egress again. */
   restartAndCheck = () =>
     this.serial(async () => {
-      await this.dispatch({ type: 'pause' });
-      await this.core.stop();
+      await this.shut();
       await this.dispatch({ type: 'resume' });
       await this.boot();
     });
@@ -134,11 +136,13 @@ export class Gatekeeper extends EventEmitter {
     const name = selectedCoreName(next);
     if (!name) throw new Error('unknown node');
     await this.dispatch({ type: 'node-changed', hasNode: false });
-    await this.controller.select(name);
+    // A stopped core has nothing to switch: the next start loads the saved choice.
+    if (this.core.running) await this.controller.select(name);
     this.delayOutcomes.delete(name);
     await this.dropConnections();
     await this.o.saveProxy({ selected: next.selected });
     await this.dispatch({ type: 'node-changed', hasNode: true });
+    await this.startIfIdle();
   });
 
   importSubscription = (text: string, origin: ProxySourceOrigin, name: string) => this.serial(async () => {
@@ -237,9 +241,9 @@ export class Gatekeeper extends EventEmitter {
         if (outcome.status === 'timeout') this.countries.delete(name);
       }
       const selected = this.selectedName();
-      // A latency timeout alone never closes the gate in external mode: the exit probe is the
-      // authority there, and a stale timeout must not stick (see boot()).
-      if (selected && snapshot.generation === this.facts.generation && (!currentSource || tested.includes(selected)) && profile.connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'node-changed', hasNode: false });
+      // The exit check is the authority: a timeout on the node in use closes the gate only until
+      // a new check passes. External mode does not even do that.
+      if (selected && snapshot.generation === this.facts.generation && (!currentSource || tested.includes(selected)) && profile.connectionMode !== 'external' && this.delayOutcomes.get(selected)?.status === 'timeout') await this.dispatch({ type: 'recheck' });
       else this.emit('change', this.view);
     });
   };
@@ -249,6 +253,9 @@ export class Gatekeeper extends EventEmitter {
   }
 
   private async replaceSources(sources: Profile['proxy']['sources'], selected = this.o.profile().proxy.selected): Promise<void> {
+    // The core refuses a whole config for one bad node, so new nodes pass it before anything changes.
+    const changed = sources.filter(source => !this.o.profile().proxy.sources.includes(source));
+    if (changed.length) await this.checkNodes(sourceProxies({ sources: changed, selected: null }));
     await this.dispatch({ type: 'node-changed', hasNode: false });
     this.countries.clear();
     const before = new Map(sourceProxies(this.o.profile().proxy).map(node => [String(node.name), JSON.stringify(node)]));
@@ -257,11 +264,11 @@ export class Gatekeeper extends EventEmitter {
     for (const name of this.delayOutcomes.keys()) if (!after.has(name) || before.get(name) !== after.get(name)) this.delayOutcomes.delete(name);
     if (!selectedCoreName(next)) next.selected = null;
     await this.o.saveProxy(next);
-    try { await this.writeAndReload(); } catch (error) { await this.core.stop(); throw error; }
+    try { await this.writeAndReload(); } catch (error) { await this.stopCore(); throw error; }
     // In external mode the outbound in use is the synthetic local-port node, not a subscription
     // selection: importing or removing a source must not change the gate's node state.
-    const current = this.selectedName();
-    await this.dispatch({ type: 'node-changed', hasNode: !!current && this.delayOutcomes.get(current)?.status !== 'timeout' });
+    await this.dispatch({ type: 'node-changed', hasNode: !!this.selectedName() });
+    await this.startIfIdle();
   }
 
   runtimeConfig = () => readFile(this.files.runtime, 'utf8').catch(() => '');
@@ -302,7 +309,14 @@ export class Gatekeeper extends EventEmitter {
         allowPrivateNetwork: this.o.profile().allowPrivateNetwork,
         outboundInterface: this.outboundInterface,
       }),
+      { mode: 0o600 },
     );
+  }
+
+  private async checkNodes(proxies: Record<string, unknown>[]): Promise<void> {
+    const file = this.files.candidate;
+    await writeFile(file, renderRuntimeConfig({ ports: this.o.ports, secret: this.o.secret, open: false, proxies, selected: '', allowPrivateNetwork: false }), { mode: 0o600 });
+    try { await this.core.check(file); } finally { await rm(file, { force: true }).catch(() => undefined); }
   }
 
   private async writeAndReload(): Promise<void> {
@@ -321,9 +335,7 @@ export class Gatekeeper extends EventEmitter {
         if (!nowOpen) await this.dropConnections();
       } catch (err) {
         // If applying the gate is uncertain, stop forwarding instead of leaving old rules active.
-        await this.core.stop();
-        this.facts = reduceGate(this.facts, { type: 'core-down' });
-        this.emit('change', this.view);
+        await this.stopCore();
         throw err;
       }
     }
@@ -336,7 +348,14 @@ export class Gatekeeper extends EventEmitter {
     if (this.core.running) await this.controller.closeConnections().catch(() => undefined);
   }
 
+  /** Starts a stopped core now; a user action never sits out the respawn backoff. */
+  private async startIfIdle(): Promise<void> {
+    if (!this.core.running && !this.facts.paused && !this.quitting) await this.boot();
+  }
+
   private async boot(): Promise<void> {
+    clearTimeout(this.respawn);
+    await this.dispatch({ type: 'core-starting' });
     try {
       // Independent mode resolves its uplink again on every boot: a stale interface must not
       // select a host TUN, and failing to resolve one keeps the gate closed (no fallback route).
@@ -351,27 +370,43 @@ export class Gatekeeper extends EventEmitter {
       await this.core.start(this.controller);
     } catch (err: any) {
       this.emit('error', err.message);
-      await this.dispatch({ type: 'core-down' });
+      this.coreDown();
       return;
     }
     this.backoff = 1000;
-    // External mode's liveness is decided by the exit probe, not by an earlier latency test.
-    if (this.o.profile().connectionMode === 'external') this.delayOutcomes.delete(EXTERNAL_NODE_NAME);
-    await this.dispatch({ type: 'core-up', hasNode: !!this.selectedName() && this.delayOutcomes.get(this.selectedName())?.status !== 'timeout' });
+    // The local port may lead elsewhere by now: an earlier latency result says nothing about it.
+    this.delayOutcomes.delete(EXTERNAL_NODE_NAME);
+    await this.dispatch({ type: 'core-up', hasNode: !!this.selectedName() });
+  }
+
+  /** The one place that records a stopped core, whether it was stopped or died. */
+  private coreDown(): void {
+    this.facts = reduceGate(this.facts, { type: 'core-down' });
+    this.emit('change', this.view);
+  }
+
+  /** Pauses with the core stopped. Failing to reload the closed rules first changes nothing: the core goes either way. */
+  private async shut(): Promise<void> {
+    await this.dispatch({ type: 'pause' }).catch(() => undefined);
+    await this.stopCore();
+  }
+
+  private async stopCore(): Promise<void> {
+    await this.core.stop();
+    this.coreDown();
   }
 
   private onCoreExit(): void {
-    if (this.quitting || this.facts.paused) return;
-    this.facts = reduceGate(this.facts, { type: 'core-down' });
-    this.emit('change', this.view);
-    void this.serial(async () => {
-      await this.dropConnections();
-      const testDelay = process.env.CAVE_TEST_CORE_RESPAWN_DELAY_MS;
-      const delay = testDelay && /^\d+$/.test(testDelay) ? Number(testDelay) : 0;
-      await new Promise((r) => setTimeout(r, Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647 ? Math.max(this.backoff, delay) : this.backoff));
-      this.backoff = Math.min(this.backoff * 2, 30_000);
-      if (!this.core.running && !this.facts.paused && !this.quitting) await this.boot();
-    });
+    if (this.quitting) return;
+    this.coreDown();
+    if (this.facts.paused) return;
+    void this.serial(() => this.dropConnections());
+    const testDelay = process.env.CAVE_TEST_CORE_RESPAWN_DELAY_MS;
+    const delay = testDelay && /^\d+$/.test(testDelay) ? Number(testDelay) : 0;
+    // The wait stays outside the queue: pause, node and source actions must not sit behind it.
+    clearTimeout(this.respawn);
+    this.respawn = setTimeout(() => void this.serial(() => this.startIfIdle()), Number.isSafeInteger(delay) && delay > 0 && delay <= 2_147_483_647 ? Math.max(this.backoff, delay) : this.backoff);
+    this.backoff = Math.min(this.backoff * 2, 30_000);
   }
 
 
@@ -386,7 +421,14 @@ export class Gatekeeper extends EventEmitter {
   private reverify(): void {
     if (!this.open) return;
     const generation = this.facts.generation;
-    void this.probe().then((result) => this.serial(() => this.finishCheck(generation, result)));
+    // One at a time, so an older result can never override a newer one. A re-check still
+    // unfinished when the next is due has verified nothing: close and start over.
+    if (this.reverifying === generation) return void this.recheck();
+    this.reverifying = generation;
+    void this.probe().then((result) => {
+      if (this.reverifying === generation) this.reverifying = -1;
+      return this.serial(() => this.finishCheck(generation, result));
+    });
   }
 
   private async finishCheck(generation: number, result: CheckResult): Promise<void> {

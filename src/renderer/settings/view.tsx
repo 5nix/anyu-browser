@@ -4,28 +4,20 @@ import type { Permission, CheckItem, MonitorUrlTestResult, PanelData, SearchEngi
 import { MAX_MONITOR_URLS, type Profile, type SubscriptionVia } from '../../shared/profile.ts';
 import { availableMonitorPresets, DEFAULT_TRACE_URL, monitorHttpsUrl, monitorTraceSuggestion, TRACE_PATH } from '../../shared/monitor-urls.ts';
 import { DEFAULT_PROFILE_ID, MAX_PROFILE_NAME_LENGTH } from '../../shared/profiles.ts';
-import { formatTime, t, setLocale, type LocalePreference } from '../../shared/i18n/index.ts';
+import { formatTime, t, type LocalePreference } from '../../shared/i18n/index.ts';
 import { SEARCH_PRESETS, isSearchEngine, subscriptionFetchBlock } from '../../shared/url.ts';
 import { GITHUB_REPO_URL } from '../../shared/updates.ts';
-import { builtinUa, uaModeLabel, type UaPreference } from '../../shared/ua.ts';
+import { builtinUa, uaModeLabel, UA_MODES, type UaPreference } from '../../shared/ua.ts';
 import { switchText } from '../../shared/switch.ts';
 import { cave } from '../bridge.ts';
 import { DownloadActions, DownloadFileStatus, DownloadTime, useDownloadDateFormat } from '../download-row.tsx';
-import { ConditionList, GateSummary, gateStatus, regionName } from '../gate-status.tsx';
-import { Icon, useCave } from '../ui/index.tsx';
+import { ConditionList, GateSummary, gateStatus } from '../gate-status.tsx';
+import { Icon, Mark, useCave } from '../ui/index.tsx';
 import { ExternalCredentials, ExternalEndpoint, NodeList, ThemePicker, protocol, type ExternalDraft } from '../proxy-controls.tsx';
-import type { DialogRequest } from '../ui/dialog.tsx';
+import { Dialog, type DialogRequest } from '../ui/dialog.tsx';
+import { formatBytes } from '../ui/logic.ts';
 
-
-function SettingsDialog({ request, onClose }: { request: DialogRequest | null; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (request && ref.current && !ref.current.open) { ref.current.returnValue = ''; ref.current.showModal(); } }, [request]);
-  return <dialog id="confirm" ref={ref} onClose={() => { request?.resolve(ref.current?.returnValue === 'ok'); onClose(); }}>
-    <form method="dialog"><h2 id="confirm-title">{request?.title}</h2><p id="confirm-body">{request?.body}</p>
-      <div class="actions"><button value="cancel" class="btn" autoFocus>{t('set.dialog.cancel')}</button><button id="confirm-ok" value="ok" class={request?.danger ? 'btn primary danger' : 'btn primary'}>{request?.ok}</button></div>
-    </form>
-  </dialog>;
-}
+const errorText = (err: any) => String(err.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 type Props = { active: boolean; state: ShellState; data: PanelData; act: (fn: () => Promise<unknown>, key?: string) => Promise<void>; busy: Set<string>; confirm: (title: string, body: string, ok: string, danger?: boolean) => Promise<boolean>; checks: CheckItem[]; runChecks: () => Promise<void> };
 function OverviewSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
@@ -43,7 +35,7 @@ function OverviewSection({ active, state, data, act, confirm, checks, runChecks,
     { name: t('set.conditions.leaks'), ids: [3, 7, 8, 9], icon: 'shield' },
     { name: t('set.conditions.identity'), ids: [4, 5, 12, 13], icon: 'fingerprint' },
   ];
-  // Option B's fix for a wrong exit: nodes already seen exiting in the right country, or changing the profile to the country observed.
+  // The fix for a wrong exit: nodes already seen exiting in the right country, or changing the profile to the country observed.
   const exitFix = () => {
     const wanted = data.profile.egressCountry, verified = data.nodes.nodes.filter(n => !(n.name === data.nodes.selected?.node && n.source === data.nodes.selected?.source) && n.country === wanted && n.delay.status !== 'timeout');
     const switchTo = async (n: typeof verified[number]) => { const current = data.nodes.nodes.find(x => x.name === data.nodes.selected?.node && x.source === data.nodes.selected?.source); if (current && !await confirm(t('set.nodes.switchTitle'), switchText(current, n, wanted), t('set.nodes.switch'))) return; await act(() => cave.selectNode(n.source, n.name)); };
@@ -140,7 +132,15 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
   </div>;
 }
 
-// Source cards and rows are derived from the same state sent by the main process.
+// Only what the user changed is held: it survives state broadcasts, and everything else follows the saved values.
+function useDraft<T extends Record<string, string>>(saved: T) {
+  const [edits, setEdits] = useState<Partial<T>>({});
+  const without = (from: Partial<T>, same: Partial<T>) => Object.fromEntries(Object.entries(from).filter(([key, value]) => value !== same[key])) as Partial<T>;
+  const set = (key: keyof T, value: string) => setEdits(prev => without({ ...prev, [key]: value }, saved));
+  const drop = (sent: T) => setEdits(prev => without(prev, sent));
+  return [{ ...saved, ...edits } as T, set, drop] as const;
+}
+
 function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const [editor, setEditor] = useState(false), [subUrl, setSubUrl] = useState(''), [subVia, setSubVia] = useState<SubscriptionVia>('direct');
   const [pasteOpen, setPasteOpen] = useState(false), [pasteText, setPasteText] = useState('');
@@ -148,8 +148,8 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const [editingSource, setEditingSource] = useState<string | null>(null), [replacement, setReplacement] = useState('');
   const nodes = data.nodes.nodes, selected = data.nodes.selected;
   const mode = data.profile.connectionMode;
-  const [ext, setExt] = useState<ExternalDraft>(() => ({ ...data.profile.externalProxy, port: data.profile.externalProxy.port ? String(data.profile.externalProxy.port) : '' }));
-  const setExtField = (key: keyof ExternalDraft, value: string) => setExt(prev => ({ ...prev, [key]: value }));
+  const proxy = data.profile.externalProxy;
+  const [ext, setExtField, dropExt] = useDraft<ExternalDraft>({ ...proxy, port: proxy.port ? String(proxy.port) : '' });
   const [collapsedDraft, setCollapsedDraft] = useState<string[] | null>(null);
   const collapsedSources = collapsedDraft ?? data.collapsedSources;
   const toggleSource = (id: string) => {
@@ -158,15 +158,13 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     void act(() => cave.setCollapsedSources(next)).finally(() => setCollapsedDraft(current => current === next ? null : current));
   };
   const infoTip = (detail: string) => <span class="info-tip" tabIndex={0} aria-label={t('set.nodes.details')} onClick={e => { e.preventDefault(); e.stopPropagation(); }}><Icon name="info" /><span class="info-pop">{detail}</span></span>;
-  const connRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (connRef.current?.contains(document.activeElement)) return;
-    const p = data.profile.externalProxy;
-    setExt({ ...p, port: p.port ? String(p.port) : '' });
-  }, [data.profile]);
-  const saveConnection = () => act(() => cave.updateProfile({
-    externalProxy: { ...ext, protocol: ext.protocol as 'socks5' | 'http', host: ext.host.trim(), port: Number(ext.port) || 0 },
-  }), 'connection');
+  const saveConnection = () => {
+    let stored = false;
+    void act(async () => {
+      await cave.updateProfile({ externalProxy: { ...ext, protocol: ext.protocol as 'socks5' | 'http', host: ext.host.trim(), port: Number(ext.port) || 0 } });
+      stored = true;
+    }, 'connection').then(() => { if (stored) dropExt(ext); });
+  };
   const isSelected = (n: typeof nodes[number]) => n.source === selected?.source && n.name === selected?.node;
   const select = async (n: typeof nodes[number]) => {
     if (isSelected(n) && n.delay.status !== 'timeout') return;
@@ -214,13 +212,13 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     pasteRef.current?.scrollIntoView({ block: 'nearest' });
     pasteRef.current?.querySelector<HTMLTextAreaElement>('#paste-text')?.focus();
   }, [pasteOpen, showHero]);
-  const pasteEditor = <div id="paste" ref={pasteRef} class="source-editor"><div class="editor-paste"><textarea id="paste-text" value={pasteText} onInput={e => setPasteText(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setPasteOpen(false)}>{t('set.dialog.cancel')}</button><button id="paste-import" class="btn primary" disabled={!pasteText.trim() || busy.has('paste-import')} onClick={() => act(async () => { await cave.importSubscriptionText(pasteText); setPasteText(''); setPasteOpen(false); }, 'paste-import')}>{t('set.nodes.import')}</button></div></div></div>;
+  const pasteEditor = <div id="paste" ref={pasteRef} class="source-editor"><div class="editor-paste"><textarea id="paste-text" value={pasteText} onInput={e => setPasteText(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setPasteOpen(false)}>{t('cancel')}</button><button id="paste-import" class="btn primary" disabled={!pasteText.trim() || busy.has('paste-import')} onClick={() => act(async () => { await cave.importSubscriptionText(pasteText); setPasteText(''); setPasteOpen(false); }, 'paste-import')}>{t('set.nodes.import')}</button></div></div></div>;
   return <section data-section="nodes" class="entering" hidden={!active}>
     {showHero && <div class="source-hero"><div class="hero-kicker">{t('set.nodes.noUsable')}</div><h3>{t('set.nodes.addOrImport')}</h3><div class="hero-url"><input aria-label={t('set.nodes.url')} value={subUrl} onInput={e => setSubUrl(e.currentTarget.value)} placeholder={t('set.nodes.urlPlaceholder')} spellcheck={false} /><button class="btn" disabled={subDisabled} onClick={fetchSubscription}>{t('set.nodes.fetchNodes')}</button></div>{subReason && <small>{subReason}</small>}<div class="hero-alternatives"><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div></div>}
     {showHero && pasteOpen && pasteEditor}
     <h2>{t('set.nodes.title')}</h2>
     <div class="group"><h3>{t('set.nodes.connection')}</h3>
-    <div class="card" ref={connRef}>
+    <div class="card">
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeSystem')}</b><small>{t('set.nodes.modeSystemHint')} {infoTip(t('set.nodes.modeSystemDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'system'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'system' }), 'connection')} /></label>
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeIndependent')}</b><small>{t('set.nodes.modeIndependentHint')} {infoTip(t('set.nodes.modeIndependentDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'independent'} disabled={busy.has('connection') || cave.platform !== 'win32'} onChange={() => act(() => cave.updateProfile({ connectionMode: 'independent' }), 'connection')} /></label>
       <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeExternal')}</b><small>{t('set.nodes.modeExternalHint')} {infoTip(t('set.nodes.modeExternalDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'external'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'external' }), 'connection')} /></label>
@@ -267,7 +265,7 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
           }}>{t(source.origin.kind === 'subscription' ? 'set.nodes.update' : 'set.nodes.reimport')}</button>
           <button class="icon-btn sm source-rename" aria-label={t('set.nodes.rename')} title={t('set.nodes.rename')} onClick={() => { setName(source.name); setRenaming(source.id); }}><Icon name="pencil" /></button><button class="icon-btn sm source-remove" aria-label={t('set.nodes.remove')} title={t('set.nodes.remove')} onClick={() => void remove(source.id, source.name)}><Icon name="trash-2" /></button></>}
         </header>
-        <div class="source-body" id={bodyId} hidden={collapsed}>{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setEditingSource(null)}>{t('set.dialog.cancel')}</button><button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button></div></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
+        <div class="source-body" id={bodyId} hidden={collapsed}>{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setEditingSource(null)}>{t('cancel')}</button><button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button></div></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
       </div>;
     })}
     <div class="new-source"><Icon name="plus" /><b>{t('set.nodes.newSource')}</b><button id="add-source" class="btn" onClick={openSourceEditor}><Icon name="link" />{t('set.nodes.url')}</button><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div>
@@ -349,7 +347,7 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
         <span>{t('set.profiles.cloneProxy')}</span>
       </label>
       <div class="editor-actions">
-        <button type="button" class="btn" onClick={resetCreator}>{t('set.dialog.cancel')}</button>
+        <button type="button" class="btn" onClick={resetCreator}>{t('cancel')}</button>
         <button type="button" class="btn" disabled={!newProfileName.trim() || busy.has('create-profile')} onClick={() => create(false)}>{t('set.profiles.create')}</button>
         <button type="button" class="btn primary" disabled={!newProfileName.trim() || busy.has('create-profile')} onClick={() => create(true)}>{t('set.profiles.createAndLaunch')}</button>
       </div>
@@ -384,38 +382,36 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
   </div>;
 }
 
-function EnvSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function EnvSection({ active, data, act, confirm, busy }: Props) {
   const values = (p: Profile) => ({ egressCountry:p.egressCountry, timezone:p.timezone, locale:p.locale, acceptLanguages:p.acceptLanguages.join(', '), platform:p.platform as string, latitude:p.geolocation ? String(p.geolocation.latitude) : '', longitude:p.geolocation ? String(p.geolocation.longitude) : '', accuracy:p.geolocation ? String(p.geolocation.accuracy) : '' });
-  const [fields, setFields] = useState(() => values(data.profile));
-  const [saved, setSaved] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
-  useEffect(() => { if (!formRef.current?.contains(document.activeElement)) setFields(values(data.profile)); }, [data.profile]);
-  const saveProfile = (e: Event) => { e.preventDefault(); const num = (s: string) => s.trim() === '' ? NaN : Number(s); const lat = num(fields.latitude), lon = num(fields.longitude), acc = num(fields.accuracy); void act(async () => { await cave.updateProfile({egressCountry:fields.egressCountry.trim(), timezone:fields.timezone.trim(), locale:fields.locale.trim(), acceptLanguages:fields.acceptLanguages.split(',').map(s => s.trim()).filter(Boolean), platform: fields.platform as Profile['platform'], geolocation:[lat,lon,acc].every(Number.isFinite) ? {latitude:lat,longitude:lon,accuracy:acc} : null}); (document.activeElement as HTMLElement)?.blur(); setSaved(true); setTimeout(() => setSaved(false), 1500); }, 'save'); };
+  const [fields, setField, dropFields] = useDraft(values(data.profile));
+  const [saved, setSaved] = useState(false), [refused, setRefused] = useState('');
+  const saveProfile = (e: Event) => { e.preventDefault(); const sent = fields; let stored = false; setRefused(''); const num = (s: string) => s.trim() === '' ? NaN : Number(s); const lat = num(fields.latitude), lon = num(fields.longitude), acc = num(fields.accuracy); const location = [sent.latitude, sent.longitude, sent.accuracy].every(s => !s.trim()) ? null : {latitude:lat,longitude:lon,accuracy:acc}; void act(async () => { try { await cave.updateProfile({egressCountry:fields.egressCountry.trim(), timezone:fields.timezone.trim(), locale:fields.locale.trim(), acceptLanguages:fields.acceptLanguages.split(',').map(s => s.trim()).filter(Boolean), platform: fields.platform as Profile['platform'], geolocation: location}); stored = true; } catch (err) { setRefused(errorText(err)); } }, 'save').then(() => { if (!stored) return; dropFields(sent); setSaved(true); setTimeout(() => setSaved(false), 1500); }); };
   return <section data-section="env" class="entering" hidden={!active}>
     <h2>{t('set.env.title')}</h2>
     <p class="intro">{t('set.env.intro')}</p>
     <ProfilesGroup active={active} data={data} act={act} confirm={confirm} busy={busy} />
-    <form ref={formRef} id="profile" onSubmit={saveProfile}>
+    <form id="profile" onSubmit={saveProfile}>
       <h2 class="subheading">{t('set.env.current')}</h2>
       <div class="group">
         <h3>{t('set.env.region')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.overview.country')}</b><small>{t('set.env.countryHint')}</small></div><input name="egressCountry" value={fields.egressCountry} onInput={e => setFields({...fields, egressCountry: e.currentTarget.value})} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></label>
-          <label class="row"><div class="label"><b>{t('set.env.timezone')}</b><small>{t('set.env.timezoneHint')}</small></div><input name="timezone" value={fields.timezone} onInput={e => setFields({...fields, timezone: e.currentTarget.value})} list="zones" spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.overview.country')}</b><small>{t('set.env.countryHint')}</small></div><input name="egressCountry" value={fields.egressCountry} onInput={e => setField('egressCountry', e.currentTarget.value)} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></label>
+          <label class="row"><div class="label"><b>{t('set.env.timezone')}</b><small>{t('set.env.timezoneHint')}</small></div><input name="timezone" value={fields.timezone} onInput={e => setField('timezone', e.currentTarget.value)} list="zones" spellcheck={false} /></label>
           <div class="row"><div class="label"><b>{t('set.env.location')}</b><small>{t('set.env.locationHint')}</small></div>
-            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setFields({...fields, latitude: e.currentTarget.value})} placeholder={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setFields({...fields, longitude: e.currentTarget.value})} placeholder={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setFields({...fields, accuracy: e.currentTarget.value})} placeholder={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></div>
+            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setField('latitude', e.currentTarget.value)} placeholder={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setField('longitude', e.currentTarget.value)} placeholder={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setField('accuracy', e.currentTarget.value)} placeholder={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></div>
         </div>
       </div>
       <div class="group">
         <h3>{t('set.env.languagePlatform')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.env.language')}</b><small>{t('set.env.languageHint')}</small></div><input name="locale" value={fields.locale} onInput={e => setFields({...fields, locale: e.currentTarget.value})} spellcheck={false} /></label>
-          <label class="row"><div class="label"><b>{t('set.env.acceptLabel')}</b><small>{t('set.env.acceptHint')}</small></div><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setFields({...fields, acceptLanguages: e.currentTarget.value})} spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.env.language')}</b><small>{t('set.env.languageHint')}</small></div><input name="locale" value={fields.locale} onInput={e => setField('locale', e.currentTarget.value)} spellcheck={false} /></label>
+          <label class="row"><div class="label"><b>{t('set.env.acceptLabel')}</b><small>{t('set.env.acceptHint')}</small></div><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setField('acceptLanguages', e.currentTarget.value)} spellcheck={false} /></label>
           <label class="row"><div class="label"><b>{t('set.env.platform')}</b><small id="platform-hint">{t('set.env.platformHint', {platform: data.hostPlatform})}</small></div>
-            <select name="platform" value={fields.platform} onInput={e => setFields({...fields, platform: e.currentTarget.value})}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
+            <select name="platform" value={fields.platform} onInput={e => setField('platform', e.currentTarget.value)}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
         </div>
       </div>
-      <div class="savebar"><span id="profile-msg">{saved ? t('set.env.saved') : ''}</span><button class="btn primary" type="submit" disabled={busy.has('save')}>{t('set.env.save')}</button></div>
+      <div class="savebar"><span id="profile-msg" role="status" class={refused ? 'refused' : undefined}>{refused || (saved ? t('set.env.saved') : '')}</span><button class="btn primary" type="submit" disabled={busy.has('save')}>{t('set.env.save')}</button></div>
     </form>
     <datalist id="zones">{Intl.supportedValuesOf('timeZone').map(z => <option value={z} />)}</datalist>
   </section>;
@@ -493,7 +489,7 @@ function StorageGroup({ active, state, data, act, confirm, busy, cleared, onClea
   </div>;
 }
 
-function PrivacySection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function PrivacySection({ active, state, data, act, confirm, busy }: Props) {
   const host = (() => { try { return new URL(state.site).host; } catch { return ''; } })();
   const [range, setRange] = useState('all');
   const [history, setHistory] = useState(true);
@@ -549,9 +545,7 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
             <small>{builtinUa(entry.origin) ? t('set.ua.builtin', { mode: uaModeLabel(builtinUa(entry.origin)!) }) : t('set.ua.defaultChromium')}</small>
           </div>
           <select aria-label={`${t('set.ua.title')} ${entry.origin}`} value={entry.mode} onChange={e => act(() => cave.setSiteUa(entry.origin, e.currentTarget.value as UaPreference))}>
-            <option value="chromium">Chromium</option>
-            <option value="chrome">Chrome</option>
-            <option value="electron">Electron</option>
+            {UA_MODES.map(mode => <option value={mode}>{uaModeLabel(mode)}</option>)}
           </select>
           <button class="icon-btn" title={t('set.ua.reset')} aria-label={t('set.ua.reset')} onClick={() => act(() => cave.setSiteUa(entry.origin, 'default'))}><Icon name="trash-2" /></button>
         </div>)}
@@ -577,7 +571,7 @@ function PrivacySection({ active, state, data, act, confirm, checks, runChecks, 
   </section>;
 }
 
-function DownloadsSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function DownloadsSection({ active, state, act, busy }: Props) {
   const dateFormat = useDownloadDateFormat(state);
   const isDefault = state.downloadsDir === state.defaultDownloadsDir;
   return <section data-section="downloads" class="entering" hidden={!active}>
@@ -624,7 +618,7 @@ function DownloadsSection({ active, state, data, act, confirm, checks, runChecks
   </section>;
 }
 
-function AppearanceSection({ active, state, data, act, confirm, checks, runChecks, busy }: Props) {
+function AppearanceSection({ active, state }: Props) {
   const [dark, setDark] = useState(() => matchMedia('(prefers-color-scheme: dark)').matches);
   useEffect(() => { const media = matchMedia('(prefers-color-scheme: dark)'); const change = () => setDark(media.matches); media.addEventListener('change', change); return () => media.removeEventListener('change', change); }, []);
   const [kind, setKind] = useState<SearchEngine['kind']>(state.searchEngine.kind);
@@ -693,7 +687,7 @@ function AdvancedSection({ active, data, act, busy }: Props) {
   return <section data-section="advanced" class="entering" hidden={!active}>
     <h2>{t('set.advanced.title')}</h2>
     <div class="card">
-      <div class="row"><div class="label"><b>{t('set.advanced.folder')}</b><small id="profile-dir">{data.profileDir}</small></div><button id="reveal" onClick={() => cave.revealProfile()} class="btn"><Icon name="folder-open" />{t('set.advanced.open')}</button></div>
+      <div class="row"><div class="label"><b>{t('set.advanced.folder')}</b><small id="profile-dir">{data.profileDir}</small></div><button id="reveal" onClick={() => cave.revealProfileDir()} class="btn"><Icon name="folder-open" />{t('set.advanced.open')}</button></div>
       <label class="row"><span class="label"><b>{t('set.advanced.saveLog')}</b></span><input id="save-diagnostic-log" type="checkbox" class="switch" checked={data.saveDiagnosticLog} disabled={busy.has('save-diagnostic-log')} onChange={e => { const enabled = e.currentTarget.checked; void act(() => cave.setSaveDiagnosticLog(enabled), 'save-diagnostic-log'); }} /></label>
       <div class="row end"><button id="export-diagnostic-log" type="button" class="btn" disabled={busy.has('export-diagnostic-log')} onClick={() => act(() => cave.exportDiagnosticLog(), 'export-diagnostic-log')}>{t('set.advanced.exportLog')}</button></div>
     </div>
@@ -717,16 +711,6 @@ function formatUpdateError(err: UpdateError, hasRelease: boolean): string {
     case 'otherProfilesRunning': return t('set.about.errOtherProfilesRunning', { count: err.count });
   }
   return err satisfies never;
-}
-
-function formatBytes(bytes: number): string {
-  const kb = 1024;
-  const mb = kb * 1024;
-  if (bytes < kb) return `${bytes} B`;
-  const gb = mb * 1024;
-  if (bytes < mb) return `${(bytes / kb).toFixed(1)} KB`;
-  if (bytes < gb) return `${(bytes / mb).toFixed(1)} MB`;
-  return `${(bytes / gb).toFixed(2)} GB`;
 }
 
 function AboutProgress({ progress }: { progress: ShellState['update']['progress'] }) {
@@ -754,10 +738,6 @@ const updateInstallActions = {
   'win-portable': revealUpdate,
   manual: revealUpdate,
 } as const;
-
-function AboutMark() {
-  return <svg width="28" height="28" viewBox="179.36 173.36 665.28 665.28" aria-hidden="true"><path d="M228 540C332 560 430 430 512 296C594 430 692 560 796 540Q822 560 796 590C692 614 590 530 512 470C434 530 332 614 228 590Q202 560 228 540Z" fill="currentColor" /><path d="M438 642a74 74 0 1 0 148 0a74 74 0 1 0 -148 0Z" fill="currentColor" /></svg>;
-}
 
 function AboutSection({ active, state, data, act, busy }: Props) {
   const u = state.update;
@@ -800,7 +780,7 @@ function AboutSection({ active, state, data, act, busy }: Props) {
   return <section data-section="about" class="entering" hidden={!active}>
     <h2>{t('set.about.title')}</h2>
     <div class="about-head">
-      <div class="about-mark"><AboutMark /></div>
+      <div class="about-mark"><Mark size={28} /></div>
       <div class="about-identity">
         <div class="about-name-row"><strong>Anyu</strong><span class="about-version">v{u.currentVersion}</span></div>
         <p>{t('set.about.tagline')}</p>
@@ -817,7 +797,7 @@ function AboutSection({ active, state, data, act, busy }: Props) {
           </div>
           <div class="about-actions">
             {showDownload && <button type="button" id="download-update" class="btn primary" disabled={actionsBusy} onClick={() => act(() => cave.downloadUpdate(), 'download-update')}><Icon name="download" />{t(failed ? 'set.about.retryDownload' : 'set.about.downloadNow')}</button>}
-            {(downloading || verifying) && <button type="button" id="cancel-update" class="btn" disabled={verifying || busy.has('cancel-update')} onClick={() => act(() => cave.cancelUpdateDownload(), 'cancel-update')}>{t('set.about.cancelDownload')}</button>}
+            {(downloading || verifying) && <button type="button" id="cancel-update" class="btn" disabled={verifying || busy.has('cancel-update')} onClick={() => act(() => cave.cancelUpdateDownload(), 'cancel-update')}>{t('cancel')}</button>}
             {showInstall && <button type="button" id="install-update" class="btn primary" disabled={installing || actionsBusy} onClick={() => act(() => cave.installUpdate(), 'install-update')}><Icon name={installAction.icon} />{t(failed ? 'set.about.retryInstall' : installAction.label)}</button>}
             {showRelease && <button type="button" id="open-update-release" class={showDownload || showInstall ? 'btn' : 'btn primary'} disabled={actionsBusy} onClick={() => void cave.openUpdateUrl(available?.url)}><Icon name="external-link" />{t('set.about.openRelease')}</button>}
             {showCheck && <button type="button" id="check-updates" class="btn" disabled={actionsBusy} onClick={() => act(() => cave.checkForUpdates(), 'check-updates')}>{t(available || failed || ready ? 'set.about.recheck' : 'set.about.checkNow')}</button>}
@@ -864,7 +844,7 @@ export function SettingsView() {
   const contentRef = useRef<HTMLElement>(null);
   const refresh = async () => { const next = await cave.panelData(); if (next) setData(next); };
   const runChecks = async () => { const next = await cave.runChecks(); if (Array.isArray(next)) setChecks(next); };
-  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice(String(err.message ?? err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
+  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice(errorText(err)); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
   const confirm = (title: string, body: string, ok: string, danger = false) => new Promise<boolean>(resolve => setDialog({title, body, ok, danger, resolve}));
   useEffect(() => { cave.on('section', setSection); void refresh(); void runChecks(); }, []);
   useEffect(() => { if (state) void refresh(); }, [state]);
@@ -872,8 +852,6 @@ export function SettingsView() {
   useEffect(() => { setNotice(state?.notice ?? null); }, [state?.notice]);
   useEffect(() => { contentRef.current?.scrollTo(0, 0); void refresh(); }, [section]);
   if (!state || !data) return null;
-  setLocale(state.locale);
-  document.documentElement.lang = state.locale === 'zh' ? 'zh-CN' : 'en';
   const u = state.update;
   const hasUpdate = !!u.ready || (!!u.available && ['available', 'downloading', 'verifying', 'ready'].includes(u.status));
   const updateTag = u.ready?.tag ?? u.available?.tag;
@@ -888,5 +866,5 @@ export function SettingsView() {
       <button type="button" class="btn" onClick={() => setSection('about')}>{t('set.about.bannerView')}</button>
       <button type="button" class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setUpdateDismissedTag(updateTag ?? null)}><Icon name="x" /></button>
     </div>
-    <p id="notice" class="banner" hidden={!notice}>{notice ?? ''}</p>{Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><SettingsDialog request={dialog} onClose={() => setDialog(null)} /></>;
+    <p id="notice" class="banner" hidden={!notice}>{notice ?? ''}</p>{Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><Dialog request={dialog} onClose={() => setDialog(null)} /></>;
 }

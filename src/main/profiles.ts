@@ -1,8 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
-import { mkdir, readdir, readFile, writeFile, rename, rm, cp } from 'node:fs/promises';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import { chmod, copyFile, mkdir, readdir, readFile, realpath, writeFile, rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { accentValue, type Accent } from '../shared/appearance.ts';
 import { defaultProfile, normalizeProfile, type Profile } from '../shared/profile.ts';
 import {
@@ -11,6 +12,7 @@ import {
   type CreateProfileInput, type ProfileRegistryEntry, type ProfilesRegistry, type ProfileSummary,
 } from '../shared/profiles.ts';
 import { cacheDirs } from './storage-usage.ts';
+import { isProcessAlive, writtenBeforeBoot } from './update-installer.ts';
 
 export interface ProfileManagerOptions {
   baseDir: string;
@@ -22,19 +24,10 @@ export interface ProfileManagerOptions {
   spawnProcess?: (profileId: string, profileDir: string) => void;
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 function readLockPid(file: string): number | undefined {
   try {
     const pid = JSON.parse(readFileSync(file, 'utf8'))?.pid;
-    return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+    return Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff ? pid : undefined;
   } catch {
     return undefined;
   }
@@ -67,19 +60,48 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
-export function spawnProfileProcess(
-  profileId: string,
-  options: { execPath?: string; argv?: readonly string[]; appEntry?: string; env?: NodeJS.ProcessEnv } = {},
-): void {
-  const env = { ...(options.env ?? process.env) };
+function ignoreMissing(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== 'ENOENT') throw error;
+}
+
+// Read through SQLite: the latest writes may still be in the WAL, and the source may be open.
+async function copyDatabase(from: string, to: string): Promise<void> {
+  const file = await realpath(from).catch(ignoreMissing);
+  if (!file) return;
+  try {
+    const source = new DatabaseSync(file, { readOnly: true, timeout: 5_000 });
+    try { await backup(source, to, { rate: 0x7fffffff }); } finally { source.close(); }
+    forgetAccent(to);
+  } catch (error) {
+    // In a read-only folder SQLite cannot create the -shm index it reads a WAL database through.
+    // Without one nothing has the database open, so the files themselves are a consistent copy.
+    const code = ((error as { errcode?: number }).errcode ?? 0) & 0xff;
+    // A damaged database is copied as it is: the first launch sets it aside and starts a new one.
+    const damaged = code === 11 /* CORRUPT */ || code === 26 /* NOTADB */;
+    if (!damaged && ((code !== 8 /* READONLY */ && code !== 14 /* CANTOPEN */) || existsSync(file + '-shm'))) throw error;
+    for (const suffix of ['', '-wal']) {
+      await copyFile(file + suffix, to + suffix).then(() => chmod(to + suffix, 0o600), ignoreMissing);
+    }
+    if (!damaged) forgetAccent(to);
+  }
+}
+
+// A saved accent would win over the one this environment is listed with.
+function forgetAccent(file: string): void {
+  const database = new DatabaseSync(file);
+  try {
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'prefs'").get()) database.exec("DELETE FROM prefs WHERE key = 'accent'");
+  } finally { database.close(); }
+}
+
+function spawnProfileProcess(profileId: string, argv: readonly string[]): void {
+  const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.CAVE_PROFILE;
 
-  const args = (options.argv ?? process.argv.slice(1))
-    .filter(arg => !arg.startsWith('--profile-id=') && !/^https?:\/\//i.test(arg));
-  if (options.appEntry && args[0] !== options.appEntry) args.unshift(options.appEntry);
+  const args = argv.filter(arg => !arg.startsWith('--profile-id=') && !/^https?:\/\//i.test(arg));
   args.push(`--profile-id=${profileId}`);
-  const child = spawn(options.execPath ?? process.execPath, args, { env, detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, args, { env, detached: true, stdio: 'ignore' });
   child.unref();
 }
 
@@ -94,7 +116,6 @@ export class ProfileManager {
   private registry: ProfilesRegistry;
   private activeId = DEFAULT_PROFILE_ID;
   private customDefaultDir?: string;
-  private lockPid?: number;
 
   private constructor(options: ProfileManagerOptions) {
     this.baseDir = options.baseDir;
@@ -104,8 +125,8 @@ export class ProfileManager {
     const host = Intl.DateTimeFormat().resolvedOptions();
     this.fallback = defaultProfile(host.locale, host.timeZone);
     this.pid = options.pid ?? process.pid;
-    this.probePid = options.isPidAlive ?? isPidAlive;
-    this.spawnProcess = options.spawnProcess ?? (id => spawnProfileProcess(id, { argv: options.argv?.slice(1) }));
+    this.probePid = options.isPidAlive ?? isProcessAlive;
+    this.spawnProcess = options.spawnProcess ?? (id => spawnProfileProcess(id, (options.argv ?? process.argv).slice(1)));
   }
 
   static async open(options: ProfileManagerOptions): Promise<ProfileManager> {
@@ -144,16 +165,23 @@ export class ProfileManager {
       : join(this.baseDir, 'profiles', id);
   }
 
-  markCurrentRunning(pid = this.pid): void {
-    writeFileSync(join(this.currentDir, '.cave-lock.json'), JSON.stringify({ pid, startedAt: Date.now() }));
-    this.lockPid = pid;
+  // Every instance also leaves a marker in the folder they all share: one started with CAVE_PROFILE
+  // is in no list. Named after its profile folder, so the next launch replaces what a crash left.
+  private get runningMarker(): string {
+    return join(this.baseDir, 'running', createHash('sha256').update(this.currentDir).digest('hex').slice(0, 16));
+  }
+
+  markCurrentRunning(): void {
+    const lock = JSON.stringify({ pid: this.pid, startedAt: Date.now() });
+    writeFileSync(join(this.currentDir, '.cave-lock.json'), lock);
+    mkdirSync(dirname(this.runningMarker), { recursive: true });
+    writeFileSync(this.runningMarker, lock);
   }
 
   releaseCurrentLock(): void {
-    if (this.lockPid === undefined) return;
-    const file = join(this.currentDir, '.cave-lock.json');
-    if (readLockPid(file) === this.lockPid) rmSync(file, { force: true });
-    this.lockPid = undefined;
+    for (const file of [join(this.currentDir, '.cave-lock.json'), this.runningMarker]) {
+      if (readLockPid(file) === this.pid) rmSync(file, { force: true });
+    }
   }
 
   isRunning(id: string): boolean {
@@ -162,9 +190,16 @@ export class ProfileManager {
     return pid !== undefined && this.probePid(pid);
   }
 
-  async runningOtherIds(): Promise<string[]> {
-    const registry = await this.readRegistry();
-    return registry.entries.map(entry => entry.id).filter(id => id !== this.currentId && this.isRunning(id));
+  async otherInstanceCount(): Promise<number> {
+    const dir = dirname(this.runningMarker);
+    const markers = (await readdir(dir).catch(ignoreMissing) ?? []).map(name => join(dir, name));
+    // Up to 0.9.1 an instance leaves only the lock in its profile folder.
+    const locks = (await this.readRegistry()).entries.map(({ id }) => join(this.dirFor(id), '.cave-lock.json'));
+    const pids = new Set([...markers, ...locks].map(file => {
+      const written = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+      return written === undefined || writtenBeforeBoot(written) ? undefined : readLockPid(file);
+    }));
+    return [...pids].filter(pid => pid !== undefined && pid !== this.pid && this.probePid(pid)).length;
   }
 
   async list(currentProfileLive?: Profile): Promise<ProfileSummary[]> {
@@ -207,19 +242,18 @@ export class ProfileManager {
     });
   }
 
-  async rename(id: string, newName: string): Promise<ProfileSummary[]> {
+  async rename(id: string, newName: string): Promise<void> {
     const name = sanitizeProfileName(newName);
     if (!name) throw new Error('Invalid profile name');
     await this.updateRegistry(async () => {
       this.entryFor(id).name = name;
       await this.saveRegistry();
     });
-    return this.list();
   }
 
   // Deleting gigabytes would outlast the registry lock, which others break after 5 s, so the
   // lock only covers the renames and the slow delete happens afterwards.
-  async remove(id: string): Promise<ProfileSummary[]> {
+  async remove(id: string): Promise<void> {
     await this.updateRegistry(async () => {
       if (id === this.currentId) throw new Error('Cannot delete the current profile');
       if (this.isRunning(id)) throw new Error('Cannot delete a running profile');
@@ -243,7 +277,6 @@ export class ProfileManager {
       }
     });
     await this.sweepTrash();
-    return this.list();
   }
 
   /** Finishes deletes, including ones a quit interrupted. What is still locked waits for the next sweep. */
@@ -280,11 +313,11 @@ export class ProfileManager {
     if (failure) throw failure;
   }
 
-  async importDirectory(sourceDir: string, customName?: string): Promise<ProfileSummary> {
+  async importDirectory(sourceDir: string): Promise<ProfileSummary> {
     const raw = await readJson(join(sourceDir, 'profile.json'));
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid profile.json');
     const profile = normalizeProfile(raw, this.fallback);
-    const name = sanitizeProfileName(customName) ?? sanitizeProfileName(basename(sourceDir)) ?? 'Imported';
+    const name = sanitizeProfileName(basename(sourceDir)) ?? 'Imported';
     return this.updateRegistry(async () => {
       this.checkCapacity();
       return this.addProfile(name, pickNextAccent(this.registry.entries), profile, sourceDir);
@@ -319,10 +352,7 @@ export class ProfileManager {
       running: this.isRunning(entry.id),
       egressCountry: profile.egressCountry,
       timezone: profile.timezone,
-      locale: profile.locale,
-      connectionMode: profile.connectionMode,
       nodeCount: profile.proxy.sources.reduce((count, source) => count + source.nodes.length, 0),
-      setupFinished: profile.setup.finished,
     };
   }
 
@@ -337,15 +367,8 @@ export class ProfileManager {
     await mkdir(dir);
     try {
       await writeFile(join(dir, 'profile.json'), JSON.stringify(profile, null, 2) + '\n', { mode: 0o600 });
-      await writeFile(join(dir, 'ui.json'), JSON.stringify({ accent }));
       if (sourceDir) {
-        for (const file of ['cave.sqlite', 'ui.json']) {
-          try {
-            await cp(join(sourceDir, file), join(dir, file), { dereference: true });
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          }
-        }
+        await copyDatabase(join(sourceDir, 'cave.sqlite'), join(dir, 'cave.sqlite'));
       }
       this.registry.entries.push(entry);
       await this.saveRegistry();

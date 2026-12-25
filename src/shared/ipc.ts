@@ -10,8 +10,7 @@ import type { Profile, ProfilePatch, SubscriptionVia, NodeSelection, SetupChoice
 import type { CreateProfileInput, ProfileSummary } from './profiles.ts';
 import type { SetupStep } from './welcome.ts';
 import type { UaMode, UaOverrideEntry, UaPreference } from './ua.ts';
-import type { DownloadRoute, UpdateDownloadProgress, UpdateError, UpdateReadyInfo, UpdateState, UpdateStatus } from '../main/updater.ts';
-import type { SelectedUpdateAsset, UpdateAsset, UpdateInstallMode, UpdateRelease } from './updates.ts';
+import type { DownloadRoute, UpdateError, UpdateState } from '../main/updater.ts';
 
 export interface Shortcut { id: number; name: string; url: string; favicon?: string | null }
 
@@ -32,7 +31,7 @@ export interface SiteStorage { origin: string; bytes: number }
 export interface StorageReport { profiles: ProfileStorage[]; sites: SiteStorage[] }
 export interface ClearDataOptions { from: number; to: number; history: boolean; siteData: boolean; cache: boolean; downloads: boolean }
 export interface CertificateDetails { issuer: string; subject: string; validFrom: string; validTo: string }
-export interface HistoryRow { url: string; title: string; lastVisit: number; visits: number; favicon?: string | null }
+export interface HistoryRow { url: string; title: string; lastVisit: number; favicon?: string | null }
 
 export interface TabState {
   id: number;
@@ -50,13 +49,13 @@ export interface TabState {
   crashed: boolean;
   insecure: boolean;
   /** Why the last load of the page failed (a Chromium net error), until something else is loaded. */
-  error: { code: number; description: string; url: string; kind: 'network' | 'gate' | 'certificate'; generation: number } | null;
+  error: { code: number; url: string; kind: 'network' | 'gate' | 'certificate'; generation: number } | null;
 }
 export interface DownloadState { id: number; name: string; path: string; received: number; total: number; paused: boolean; started: number; ended: number | null; exists: boolean; trashing?: boolean; trashFailed?: boolean; state: 'progressing' | 'completed' | 'cancelled' | 'interrupted' }
 export type DownloadAction = 'pause' | 'resume' | 'cancel' | 'open' | 'reveal' | 'trash' | 'remove';
 export interface CheckItem { id: number; title: string; pass: boolean; detail: string }
-/** country: the egress last seen through that node in this run ('' until it has been checked) */
 export type DelayOutcome = { status: 'untested' } | { status: 'measured'; ms: number } | { status: 'timeout' };
+/** country: the egress last seen through that node in this run ('' until it has been checked) */
 export interface NodeState { nodes: { source: string; name: string; type: string; delay: DelayOutcome; country: string }[]; selected: NodeSelection | null }
 
 export type SearchPresetId = 'duckduckgo' | 'google' | 'bing';
@@ -69,10 +68,10 @@ export type TabLayout = 'top' | 'side';
 export type SettingsSection = 'overview' | 'nodes' | 'env' | 'privacy' | 'downloads' | 'appearance' | 'advanced' | 'about';
 /** In window coordinates (CSS pixels from the content area's top left). */
 export interface Rect { x: number; y: number; width: number; height: number }
-/** What can float above the page: each is an element of the overlay page, anchored to an element of the chrome. */
 export type Permission = 'media-camera' | 'media-microphone' | 'geolocation' | 'notifications' | 'clipboard-read';
+/** What can float above the page: each is an element of the overlay page, anchored to an element of the chrome. */
 export type SurfaceName = 'siteInfo' | 'status' | 'menu' | 'contextMenu' | 'suggestions' | 'permission' | 'httpAuth' | 'restoreSession' | 'downloads' | 'bookmarkEdit';
-export type MenuEntry = { separator: true } | { id: string; label: string; enabled: boolean; checked?: boolean; shortcut?: string };
+export type MenuEntry = { separator: true } | { id: string; label: string; enabled: boolean; shortcut?: string };
 
 export interface AddressSuggestion { id: string; kind: 'tab' | 'bookmark' | 'history' | 'search'; title: string; url: string; favicon?: string | null }
 export interface AddressQueryResult { session: string; sequence: number; items: AddressSuggestion[]; unavailable: boolean }
@@ -93,6 +92,7 @@ export interface ShellState {
   active: number | null;
   zoom: number;
   zoomError: boolean;
+  addressTooLong: boolean;
   /** Origin of the web tab most recently in front ('' when none): the site "this site" refers to. */
   site: string;
   gate: GateView;
@@ -116,7 +116,7 @@ export interface ShellState {
   surface: { name: SurfaceName; generation: number; anchor: Rect; viewport: { width: number; height: number } } | null;
   httpAuthPrompt: { id: string; origin: string; realm: string; error: boolean } | null;
   permissionPrompt: { id: string; origin: string; permissions: Permission[]; error: boolean } | null;
-  address: { session: string; initial: string } | null;
+  address: { session: string } | null;
   contextMenu: { token: string; items: MenuEntry[] } | null;
   /** Which of the window's pages has the keyboard: the chrome, the page in front, or the overlay. */
   focus: 'chrome' | 'page' | 'overlay';
@@ -124,18 +124,18 @@ export interface ShellState {
   /** First-run setup: the derived step ('normal' outside setup), and whether setup is still unfinished. */
   setup: { step: SetupStep; pending: boolean };
   /** Current profile summary and total profile count for the toolbar badge. */
-  currentProfile: { id: string; name: string; accent: Accent; egressCountry: string };
+  currentProfile: { id: string; name: string; accent: Accent };
   profiles: ProfileSummary[];
   update: UpdateState & { downloadRoute: DownloadRoute | null };
   updateMenuUnseen: boolean;
 }
 
 export interface PermissionEntry { origin: string; permission: Permission; decision: 'allow' | 'deny' }
-export interface SiteUaInfo { origin: string; preference: UaPreference; effective: UaMode; builtin: UaMode | null }
+export interface SiteUaInfo { origin: string; preference: UaPreference; builtin: UaMode | null }
 
 export type MonitorUrlTestResult =
   | { ok: true; ip: string; country: string }
-  | { ok: false; reason: 'not-trace' | 'network' | 'not-ready'; message: string };
+  | { ok: false; message: string };
 
 export interface PanelData {
   collapsedSources: string[];
@@ -161,7 +161,6 @@ export interface CaveCalls {
   selectAddress(session: string, sequence: number, active: number): void;
   chooseAddress(session: string, sequence: number, id: string): boolean;
   submitAddress(session: string, input: string): boolean;
-  testSuggestionMouse(x: number, y: number): void;
   testSuggestionBounds(): Rect;
   cancelAddress(session: string, focus: 'page' | 'chrome' | 'none'): void;
   getState(): ShellState;
@@ -183,7 +182,6 @@ export interface CaveCalls {
   removeShortcut(id: number): void;
   newTab(url?: string): void;
   closeTab(id: number): void;
-  reopenClosedTab(): void;
   pinTab(id: number, pinned: boolean): void;
   moveTab(id: number, index: number): void;
   duplicateTab(id: number): void;
@@ -217,7 +215,6 @@ export interface CaveCalls {
   discardSession(): void;
   setRestoreSession(enabled: boolean): void;
   setSearchEngine(engine: SearchEngine): boolean;
-  listDownloads(): DownloadState[];
   downloadAction(id: number, action: DownloadAction): void;
   chooseDownloadsDir(): string | null;
   resetDownloadsDir(): void;
@@ -250,7 +247,6 @@ export interface CaveCalls {
   storageReport(): StorageReport;
   /** Clears only rebuildable caches. Another environment must not be running. */
   clearProfileCache(id: string): void;
-  revealProfile(): void;
   setSaveDiagnosticLog(enabled: boolean): void;
   exportDiagnosticLog(): void;
   restart(): void;
@@ -262,7 +258,6 @@ export interface CaveCalls {
   restartSetup(): void;
   /** Whether something accepts connections at the configured local proxy port (loopback only). */
   localPortOpen(): boolean;
-  listProfiles(): ProfileSummary[];
   createProfile(input: CreateProfileInput): ProfileSummary;
   renameProfile(id: string, name: string): ProfileSummary[];
   deleteProfile(id: string): ProfileSummary[];
@@ -282,7 +277,7 @@ export interface CaveCalls {
 export interface CaveEvents {
   state: ShellState;
   addressResults: AddressQueryResult & { active: number };
-  found: { tabId: number; requestId: number; query: string; active: number; total: number; final: boolean };
+  found: { tabId: number; query: string; active: number; total: number };
   resetFind: { keepText: boolean };
   focusAddress: void;
   cancelAddressEdit: void;
@@ -294,16 +289,16 @@ export interface CaveEvents {
 /** The names at run time. A Record, so leaving one out (or adding a stray one) does not compile. */
 export const CALLS: Record<keyof CaveCalls, true> = {
   respondHttpAuth: true, respondPermission: true, retryTab: true, backFromError: true, recoveryStatus: true, continueCertificate: true,
-  testSuggestionMouse: true, testSuggestionBounds: true, beginAddress: true, suggestAddress: true, selectAddress: true, chooseAddress: true, submitAddress: true, cancelAddress: true,
+  testSuggestionBounds: true, beginAddress: true, suggestAddress: true, selectAddress: true, chooseAddress: true, submitAddress: true, cancelAddress: true,
   importBookmarks: true, bookmarkChildren: true, bookmarkMove: true, bookmarkAdd: true, bookmarkUpdate: true, bookmarkRemove: true,
-  clearData: true, historyDelete: true, historyList: true, shortcuts: true, saveShortcut: true, removeShortcut: true, getState: true, newTab: true, closeTab: true, reopenClosedTab: true, pinTab: true, moveTab: true, duplicateTab: true, setTabMuted: true, activate: true, navigate: true, run: true, find: true, stopFind: true, focusPage: true, closeFind: true,
-  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, listDownloads: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
+  clearData: true, historyDelete: true, historyList: true, shortcuts: true, saveShortcut: true, removeShortcut: true, getState: true, newTab: true, closeTab: true, pinTab: true, moveTab: true, duplicateTab: true, setTabMuted: true, activate: true, navigate: true, run: true, find: true, stopFind: true, focusPage: true, closeFind: true,
+  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
 
   siteInfo: true, removePermission: true, setSiteUa: true, panelData: true, updateProfile: true, importSubscriptionFile: true, importSubscriptionText: true, addSubscription: true, updateSource: true, updateSourceFile: true, updateSourceText: true, renameSource: true, removeSource: true,
   selectNode: true, testDelays: true, testMonitorUrl: true, setCollapsedSources: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,
-  clearSite: true, resetEnvironment: true, storageReport: true, clearProfileCache: true, revealProfile: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
+  clearSite: true, resetEnvironment: true, storageReport: true, clearProfileCache: true, restart: true, setSetup: true, continueSetup: true, restartSetup: true, localPortOpen: true,
   setSaveDiagnosticLog: true, exportDiagnosticLog: true,
-  listProfiles: true, createProfile: true, renameProfile: true, deleteProfile: true, launchProfile: true, switchProfile: true, importProfileDirectory: true, revealProfileDir: true,
+  createProfile: true, renameProfile: true, deleteProfile: true, launchProfile: true, switchProfile: true, importProfileDirectory: true, revealProfileDir: true,
   checkForUpdates: true, setAutoCheckUpdates: true, openUpdateUrl: true, downloadUpdate: true, cancelUpdateDownload: true, installUpdate: true,
 };
 export const EVENTS: Record<keyof CaveEvents, true> = { state: true, addressResults: true, found: true, resetFind: true, focusAddress: true, cancelAddressEdit: true, openFind: true, section: true, shortcutAction: true };
@@ -323,4 +318,4 @@ export type CaveApi = {
   on<E extends keyof CaveEvents>(event: E, listener: (data: CaveEvents[E]) => void): void;
 };
 
-export type { Profile, ProfilePatch, GateView, CreateProfileInput, ProfileSummary, UpdateError, UpdateState, UpdateStatus, UpdateDownloadProgress, UpdateReadyInfo, UpdateRelease, UpdateAsset, UpdateInstallMode, SelectedUpdateAsset };
+export type { GateView, UpdateError };

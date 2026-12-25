@@ -5,9 +5,8 @@
   --fs-cap: 11px; --fs-sm: 12px; --fs-body: 13px; --fs-title: 14px; --fs-page: 22px;
   --fw-label: 500; --fw-title: 600; --fw-page: 650; --lh: 1.45;
   --r-sm: 4px; --r-ctl: 8px; --r-tab: 10px; --r-card: 10px; --r-pop: 14px; --r-dlg: 14px; --r-pill: 999px;
-  --h-ctl: 28px; --h-icon: 30px; --h-field: 34px; --h-row: 34px; --h-ttab: 32px; --h-nav: 32px; --h-mi: 30px;
-  --sp-2: 2px; --sp-4: 4px; --sp-8: 8px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px; --sp-24: 24px; --sp-32: 32px; --sp-40: 40px;
-  --nav-w: 224px;
+  --h-field: 34px;
+  --sp-8: 8px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px; --sp-24: 24px; --sp-32: 32px; --sp-40: 40px;
   --dur-fast: 120ms; --dur: 160ms; --dur-tab: 180ms; --dur-page: 180ms;
   --ease-out: cubic-bezier(.2, 0, 0, 1); --ease-in-out: cubic-bezier(.4, 0, .2, 1);
 
@@ -15,7 +14,7 @@
   --field: #eeeff1; --field-focus: #ffffff; --surface: #ffffff; --sunken: #f4f5f6;
   /* Top layout: the toolbar band the active tab joins, and the address field on it. */
   --band: #f4f5f6; --band-field: #e6e7e9;
-  --pop: #f3f4f5; --pop-hover: rgb(27 28 30 / .065); --pop-btn: #ffffff;
+  --pop: #f3f4f5; --pop-hover: rgb(27 28 30 / .065);
   --text: #1b1c1e; --text-2: #5a5b5f; --text-3: #77797d;
   --sep: rgb(27 28 30 / .11); --line-strong: rgb(27 28 30 / .2); --line-control: rgb(27 28 30 / .5);
   --hover: rgb(27 28 30 / .045); --press: rgb(27 28 30 / .085);
@@ -29,7 +28,6 @@
   --shadow-raised: 0 0 0 1px rgb(27 28 30 / .06), 0 1px 2px rgb(27 28 30 / .1);
   --shadow-ctl: 0 1px 1px rgb(27 28 30 / .05);
   --shadow-pop: 0 0 0 1px rgb(27 28 30 / .09), 0 4px 10px -2px rgb(27 28 30 / .08), 0 22px 48px -12px rgb(27 28 30 / .3);
-  --shadow-pop-btn: inset 0 0 0 1px rgb(27 28 30 / .1), 0 1px 1px rgb(27 28 30 / .05);
   color-scheme: light;
   font: var(--fs-body)/var(--lh) var(--font);
   -webkit-font-smoothing: antialiased;
@@ -45,7 +43,7 @@
     --tab-frame-hover: #171718; --frame: #121213; --frame-hover: #1e1e20; --frame-press: #262628; --frame-raised: #2c2c2e;
     --field: #1e1e20; --field-focus: #2c2c2e; --surface: #232325; --sunken: #1b1b1d;
     --band: #1c1c1e; --band-field: #121213;
-    --pop: #1e1e20; --pop-hover: #2c2c2e; --pop-btn: #2c2c2e;
+    --pop: #1e1e20; --pop-hover: #2c2c2e;
     --text: #ececed; --text-2: #a6a7aa; --text-3: #76777a;
     --sep: rgb(255 255 255 / .09); --line-strong: rgb(255 255 255 / .16); --line-control: rgb(255 255 255 / .38);
     --hover: rgb(255 255 255 / .05); --press: rgb(255 255 255 / .09);
@@ -58,7 +56,6 @@
     --shadow-raised: inset 0 1px 0 rgb(255 255 255 / .05);
     --shadow-ctl: 0 1px 1px rgb(0 0 0 / .2);
     --shadow-pop: 0 0 0 1px rgb(255 255 255 / .09), 0 20px 50px -10px rgb(0 0 0 / .8);
-    --shadow-pop-btn: inset 0 1px 0 rgb(255 255 255 / .05);
     color-scheme: dark;
   }
   :root[data-accent=blue] { --accent: #7eaaff; }
@@ -135,20 +132,26 @@ input.switch:checked::after { transform: translateX(14px); }
 @keyframes breathe { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .checking .dot, .dot.checking { animation: none; } }
 
+/* A loading icon, on every page. */
+.spin { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
 /* Environment avatar: initials on the environment's swatch, tinted into a neutral fill. */
 :root { --avatar: #d9dadd; --avatar-tint: 18%; }
 .avatar { position: relative; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--swatch) var(--avatar-tint), var(--avatar)); color: var(--ink); font-size: 11.5px; font-weight: 600; line-height: 1; }
 .avatar.latin { font-size: 10px; letter-spacing: .01em; }
 .avatar.big { width: 34px; height: 34px; font-size: 15px; }
 .avatar.big.latin { font-size: 13px; }
-.avatar.teal { --swatch: #0b7479; --ink: #0b7479; } .avatar.blue { --swatch: #1d5fd0; --ink: #1d5fd0; } .avatar.indigo { --swatch: #4a46cf; --ink: #4a46cf; } .avatar.violet { --swatch: #7b3fc2; --ink: #7b3fc2; } .avatar.berry { --swatch: #b02f68; --ink: #b02f68; } .avatar.ochre { --swatch: #9c4f0c; --ink: #9c4f0c; } .avatar.moss { --swatch: #3b7629; --ink: #3b7629; }
+/* The accent colours; the settings page draws its swatches with them too. */
+:is(.avatar, .swatch, .swatch-dot).teal { --swatch: #0b7479; --ink: #0b7479; } :is(.avatar, .swatch, .swatch-dot).blue { --swatch: #1d5fd0; --ink: #1d5fd0; } :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: #4a46cf; --ink: #4a46cf; } :is(.avatar, .swatch, .swatch-dot).violet { --swatch: #7b3fc2; --ink: #7b3fc2; } :is(.avatar, .swatch, .swatch-dot).berry { --swatch: #b02f68; --ink: #b02f68; } :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: #9c4f0c; --ink: #9c4f0c; } :is(.avatar, .swatch, .swatch-dot).moss { --swatch: #3b7629; --ink: #3b7629; }
 @media (prefers-color-scheme: dark) {
   :root { --avatar: #3a3a3d; --avatar-tint: 30%; }
-  .avatar.teal { --swatch: oklch(from #4fc4c1 .52 calc(c * .9) h); --ink: #4fc4c1; }
-  .avatar.blue { --swatch: oklch(from #7eaaff .52 calc(c * .9) h); --ink: #7eaaff; }
-  .avatar.indigo { --swatch: oklch(from #a19dff .52 calc(c * .9) h); --ink: #a19dff; }
-  .avatar.violet { --swatch: oklch(from #c49dff .52 calc(c * .9) h); --ink: #c49dff; }
-  .avatar.berry { --swatch: oklch(from #ff8cbb .52 calc(c * .9) h); --ink: #ff8cbb; }
-  .avatar.ochre { --swatch: oklch(from #f0a75f .52 calc(c * .9) h); --ink: #f0a75f; }
-  .avatar.moss { --swatch: oklch(from #9fd27c .52 calc(c * .9) h); --ink: #9fd27c; }
+  :is(.avatar, .swatch, .swatch-dot).teal { --swatch: oklch(from #4fc4c1 .52 calc(c * .9) h); --ink: #4fc4c1; }
+  :is(.avatar, .swatch, .swatch-dot).blue { --swatch: oklch(from #7eaaff .52 calc(c * .9) h); --ink: #7eaaff; }
+  :is(.avatar, .swatch, .swatch-dot).indigo { --swatch: oklch(from #a19dff .52 calc(c * .9) h); --ink: #a19dff; }
+  :is(.avatar, .swatch, .swatch-dot).violet { --swatch: oklch(from #c49dff .52 calc(c * .9) h); --ink: #c49dff; }
+  :is(.avatar, .swatch, .swatch-dot).berry { --swatch: oklch(from #ff8cbb .52 calc(c * .9) h); --ink: #ff8cbb; }
+  :is(.avatar, .swatch, .swatch-dot).ochre { --swatch: oklch(from #f0a75f .52 calc(c * .9) h); --ink: #f0a75f; }
+  :is(.avatar, .swatch, .swatch-dot).moss { --swatch: oklch(from #9fd27c .52 calc(c * .9) h); --ink: #9fd27c; }
 }

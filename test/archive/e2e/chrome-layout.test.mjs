@@ -72,7 +72,7 @@ test('Windows side chrome places navigation below the caption band', async (t) =
   assert.equal(rects.sheet.y, 44);
   assert.equal(rects.band.bottom, 44);
   // Top layout: the caption band is the 40px tab strip; tabs stand on its bottom edge and the
-  // + shares their centre line; the page card starts below the 50px toolbar band.
+  // + shares their centre line; the page card starts below the 45px toolbar band.
   await shell("cave.setTabLayout('top')");
   await waitFor(() => shell("document.body.classList.contains('top')"));
   await waitFor(() => shell("!document.querySelector('.tab.entering')"));

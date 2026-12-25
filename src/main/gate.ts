@@ -22,6 +22,7 @@ export interface GateFacts {
 }
 
 export type GateEvent =
+  | { type: 'core-starting' }
   | { type: 'core-up'; hasNode: boolean }
   | { type: 'core-down' }
   | { type: 'node-changed'; hasNode: boolean }
@@ -50,6 +51,8 @@ const invalidate = (f: GateFacts, patch: Partial<GateFacts>): GateFacts => ({
 
 export function reduceGate(f: GateFacts, e: GateEvent): GateFacts {
   switch (e.type) {
+    case 'core-starting':
+      return invalidate(f, { core: 'starting' });
     case 'core-up':
       return invalidate(f, { core: 'up', hasNode: e.hasNode });
     case 'core-down':

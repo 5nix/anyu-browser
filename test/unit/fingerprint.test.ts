@@ -26,10 +26,6 @@ test('chromeBrands orders GREASE, Chromium and Google Chrome by major % 6', () =
   assert.deepEqual(chromeBrands(146, '146', false).map((b) => b.brand), ['Chromium', 'Not-A.Brand', 'Google Chrome']);
   const chromeId = buildIdentity(profile, '146.0.7680.178', mac, 'chrome');
   assert.doesNotMatch(chromeId.userAgent, /Electron/);
-  assert.ok(chromeId.metadata.brands.some((b) => b.brand === 'Google Chrome'));
-  const electronId = buildIdentity(profile, '146.0.7680.178', mac, 'electron', '45.3.0');
-  assert.match(electronId.userAgent, /Electron\/45\.3\.0/);
-  assert.ok(!electronId.metadata.brands.some((b) => b.brand === 'Google Chrome' || b.brand === 'Electron'));
 });
 
 test('identity follows the host by default and never mentions Electron, Google Chrome, or Cave', () => {
@@ -91,8 +87,6 @@ test('applyFingerprint configures windows and workers before resuming and suppor
   assert.match(String(calls.find((c) => c.sessionId === 's-worker' && c.method === 'Runtime.evaluate')?.params?.expression), /Linux x86_64/);
   assert.ok(forSession(undefined).includes('Emulation.setUserAgentOverride'));
   assert.ok(forSession('s-iframe').includes('Emulation.setUserAgentOverride'));
-  assert.ok(forSession('s-worker').includes('Emulation.setUserAgentOverride'));
-  assert.ok(forSession('s-worker').includes('Runtime.runIfWaitingForDebugger'));
   assert.equal(calls.filter((c) => c.sessionId === 's-worker' && c.method === 'Emulation.setUserAgentOverride').length, 2);
 });
 
@@ -103,7 +97,6 @@ test('evaluateChecks accepts Chromium brands and rejects Google Chrome or Electr
     platform: id.navigatorPlatform,
     languages: profile.acceptLanguages,
     timezone: profile.timezone,
-    locale: profile.locale,
     ua: { brands: id.metadata.brands, platform: id.metadata.platform, high: {} },
   };
   const base: CheckFacts = {

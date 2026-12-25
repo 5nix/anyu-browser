@@ -16,20 +16,16 @@ import { isLoopbackHost } from '../main/external-proxy.ts';
 import { cave } from './bridge.ts';
 import { ConditionList, regionName, type GateRow } from './gate-status.tsx';
 import { ExternalCredentials, ExternalEndpoint, NodeList, ThemePicker, type ExternalDraft, type NodeRow } from './proxy-controls.tsx';
-import { Icon, useCave } from './ui/index.tsx';
+import { Icon, Mark, useCave } from './ui/index.tsx';
 
 type Screen = 'welcome' | 'path' | 'source' | 'port' | 'node' | 'verify' | 'identity' | 'personalise' | 'done';
 type SourceTab = 'url' | 'file' | 'paste';
-type FetchState = { status: 'idle' } | { status: 'loading'; started: number } | { status: 'error'; kind: 'status' | 'empty' | 'other'; code?: string; message: string; tab: SourceTab };
-type Measure = { key: string; status: 'measuring' | 'done' | 'failed'; country: string; colo: string };
+type FetchState = { status: 'idle' } | { status: 'loading'; started: number } | { status: 'error'; kind: 'status' | 'empty' | 'other'; code?: string; message: string; tab: SourceTab } | { status: 'added'; id: string; message: string };
+type Measure = { key: string; status: 'measuring' | 'done' | 'failed'; country: string };
 
 const message = (err: unknown) => String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 const hostOf = (url: string) => { try { return new URL(url).host || url; } catch { return url; } };
 const EMPTY = [coreZh, coreEn].flatMap(c => [c['core.noProxies'], c['core.noUsableProxies'], c['core.invalidYaml'].split('{')[0]]);
-
-function Mark({ size }: { size: number }) {
-  return <svg class="mark" width={size} height={size} viewBox="179.36 173.36 665.28 665.28" aria-hidden="true"><path d="M228 540C332 560 430 430 512 296C594 430 692 560 796 540Q822 560 796 590C692 614 590 530 512 470C434 530 332 614 228 590Q202 560 228 540Z" fill="currentColor" /><path d="M438 642a74 74 0 1 0 148 0a74 74 0 1 0 -148 0Z" fill="currentColor" /></svg>;
-}
 
 /** What failed and the one next step, as on the settings page's condition-fix panel. */
 function Fix({ kind, icon, title, detail, children }: { kind: 'bad' | 'warn' | 'good'; icon: string; title: string; detail?: string; children?: ComponentChildren }) {
@@ -41,7 +37,7 @@ function Seg<T extends string>({ name, label, value, options, onChange }: { name
 }
 
 function Stepper({ step, done }: { step: Screen; done: boolean[] }) {
-  const phase = Math.min(phaseOf(step === 'path' || step === 'source' || step === 'port' ? 'connect' : step as SetupStep), 5);
+  const phase = phaseOf(step === 'path' || step === 'source' || step === 'port' ? 'connect' : step as SetupStep);
   const labels = PHASES.map(p => t(`welcome.phase.${p}`));
   return <>
     <ol class="steps" aria-label={t('welcome.steps')}>{labels.map((label, i) => { const cur = i === phase; return <li class={cur ? 'cur' : done[i] ? 'done' : ''} aria-current={cur ? 'step' : undefined}><span class="n">{!cur && done[i] ? <Icon name="check" /> : i + 1}</span>{label}</li>; })}</ol>
@@ -69,6 +65,8 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const derived = state.setup.step;
   const external = profile.connectionMode === 'external';
 
+  const [busy, setBusy] = useState<string | null>(null);
+
   // ---- where the user is: the derived step, or an earlier one they went back to ----
   const held = useRef<SetupStep | null>(null);
   const shown = useRef<SetupStep | null>(null);
@@ -76,7 +74,8 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const [, redraw] = useState(0);
   const hold = (step: SetupStep | null) => { held.current = step; redraw(n => n + 1); };
   if (derived !== 'normal') {
-    if (held.current && stepIndex(held.current) >= stepIndex(derived)) held.current = null;
+    // An import keeps the source screen: the new source alone already moves the derived step on.
+    if (held.current && busy !== 'import' && stepIndex(held.current) >= stepIndex(derived)) held.current = null;
     // A check that passes while it is on screen stays there until the user moves on.
     const passed = stepIndex(lastDerived.current) <= stepIndex('verify') && stepIndex(derived) > stepIndex('verify');
     if (!held.current && shown.current === 'verify' && passed) held.current = 'verify';
@@ -94,7 +93,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const [fetching, setFetching] = useState<FetchState>({ status: 'idle' });
   const [ext, setExt] = useState<ExternalDraft>(() => ({ ...profile.externalProxy, port: profile.externalProxy.port ? String(profile.externalProxy.port) : '' }));
   const [focusSource, setFocusSource] = useState<string | null>(null);
-  const [country, setCountry] = useState(profile.egressCountry);
+  const [picked, setPicked] = useState<string | null>(null);
   const [measure, setMeasure] = useState<Measure | null>(null);
   const [identityExit, setIdentityExit] = useState<{ country: string; colo: string } | null>(null);
   const [zone, setZone] = useState<string | null>(null);
@@ -104,16 +103,15 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const [tabs, setTabs] = useState<TabLayout>(state.tabLayout);
   const [search, setSearch] = useState<SearchEngine>(state.searchEngine);
   const [bookmarks, setBookmarks] = useState<number | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   const [checkStarted, setCheckStarted] = useState<number | null>(null);
-  const [portOpen, setPortOpen] = useState<{ reason: string; open: boolean } | null>(null);
+  const [portOpen, setPortOpen] = useState<{ failure: string; open: boolean } | null>(null);
 
   useEffect(() => {
     if (step !== 'welcome') return;
     setPath(external ? 'external' : 'source');
-    setCountry(profile.egressCountry);
+    setPicked(null);
     setExt({ ...profile.externalProxy, port: profile.externalProxy.port ? String(profile.externalProxy.port) : '' });
     setTheme(state.theme);
     setTabs(state.tabLayout);
@@ -134,6 +132,9 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const extAddr = `${profile.externalProxy.host}:${profile.externalProxy.port || '—'}`;
   const nodeKey = external ? (profile.externalProxy.port ? `external\n${extAddr}` : '') : selected ? `${selected.source}\n${selected.node}` : '';
 
+  // A measurement only fills in for a country the user has not picked.
+  const country = picked ?? (profile.egressCountry || (measure?.key === nodeKey ? measure.country : ''));
+
   // A node in use gets its exit measured (the gate stays as it is) to fill in the country. Once a
   // country is set the gate checks every node itself, so a second measurement would only race it.
   const measured = useRef('');
@@ -141,11 +142,9 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
     if (step !== 'node' || !nodeKey || measured.current === nodeKey || profile.egressCountry) return;
     measured.current = nodeKey;
     const key = nodeKey;
-    setMeasure({ key, status: 'measuring', country: '', colo: '' });
-    cave.measureExit().then(r => {
-      setMeasure(m => m?.key === key ? { key, status: 'done', ...r } : m);
-      if (measured.current === key) setCountry(r.country);
-    }, () => setMeasure(m => m?.key === key ? { ...m, status: 'failed' } : m));
+    setMeasure({ key, status: 'measuring', country: '' });
+    cave.measureExit().then(r => setMeasure(m => m?.key === key ? { key, status: 'done', country: r.country } : m),
+      () => setMeasure(m => m?.key === key ? { ...m, status: 'failed' } : m));
   }, [step, nodeKey, profile.egressCountry]);
 
   // The check's own clock, from the moment the gate reports it running.
@@ -156,13 +155,13 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [fetching.status, phase0, measure?.status]);
-  // In external mode a failed check may mean nothing listens on the port: ask, once per failure.
+  // In external mode a failed check may mean nothing listens on the port: ask once per failure and address.
+  const failure = external && (phase0 === 'failed' || phase0 === 'timeout') ? `${extAddr}\n${gate.checkedAt}` : null;
   useEffect(() => {
-    if (!external || (phase0 !== 'failed' && phase0 !== 'timeout') || portOpen?.reason === gate.reason) return;
-    const reason = gate.reason;
-    void cave.localPortOpen().then(open => setPortOpen({ reason, open }), () => {});
-  }, [external, phase0, gate.reason]);
-  const phase: VerifyPhase | 'port' = external && (phase0 === 'failed' || phase0 === 'timeout') && portOpen?.reason === gate.reason && !portOpen.open ? 'port' : phase0;
+    if (!failure || portOpen?.failure === failure) return;
+    void cave.localPortOpen().then(open => setPortOpen({ failure, open }), () => {});
+  }, [failure]);
+  const phase: VerifyPhase | 'port' = failure && portOpen?.failure === failure && !portOpen.open ? 'port' : phase0;
 
   // Identity follows the verified exit; the site's city is measured once for it.
   const exitCountry = gate.state === 'open' && gate.egress ? gate.egress.country : profile.egressCountry;
@@ -190,32 +189,42 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   const keepSource = () => act('keep-source', async () => {
     if (external) await cave.updateProfile({ connectionMode: 'system' });
     if (!selected) {
-      const targetSource = source ?? sources[0];
-      const first = targetSource?.nodes[0];
-      if (targetSource && first) await cave.selectNode(targetSource.id, String(first.name));
+      const first = source?.nodes[0];
+      if (first) await cave.selectNode(source.id, String(first.name));
     }
+    setFetching({ status: 'idle' });
     hold('node');
   });
   const importSource = () => {
     const before = new Set(sources.map(s => s.id));
-    const run = tab === 'url' ? () => cave.addSubscription(url.trim(), 'direct') : tab === 'paste' ? () => cave.importSubscriptionText(paste) : () => cave.importSubscriptionFile();
+    const run = tab === 'url' ? () => cave.addSubscription(url.trim(), gate.state === 'open' ? 'proxy' : 'direct') : tab === 'paste' ? () => cave.importSubscriptionText(paste) : () => cave.importSubscriptionFile();
+    const newSource = async () => (await cave.panelData()).profile.proxy.sources.find(s => !before.has(s.id))?.id;
+    // A source that was added but not put to use is finished, never imported a second time.
+    let id = fetching.status === 'added' ? fetching.id : undefined;
     setNotice(null);
-    setFetching(tab === 'url' ? { status: 'loading', started: Date.now() } : { status: 'idle' });
+    hold('connect');
+    setFetching(tab === 'url' && !id ? { status: 'loading', started: Date.now() } : { status: 'idle' });
     setBusy('import');
-    void run().then(async (picked) => {
-      if (picked === false) { setFetching({ status: 'idle' }); return; }
-      const next = await cave.panelData();
-      const added = next.profile.proxy.sources.find(s => !before.has(s.id));
+    void (async () => {
+      if (!id) {
+        if (await run() === false) { setFetching({ status: 'idle' }); return; }
+        id = await newSource();
+      }
+      const next = (await cave.panelData()).profile;
+      const added = next.proxy.sources.find(s => s.id === id);
       setFetching({ status: 'idle' });
       if (!added) return;
       setFocusSource(added.id);
-      if (next.profile.connectionMode === 'external') await cave.updateProfile({ connectionMode: 'system' });
+      if (next.connectionMode === 'external') await cave.updateProfile({ connectionMode: 'system' });
       const first = added.nodes[0];
       if (first) await cave.selectNode(added.id, String(first.name));
       hold('node');
-    }, (err) => {
+    })().catch(async (err) => {
       const text = message(err), code = /HTTP (\d{3})/.exec(text)?.[1];
-      setFetching({ status: 'error', kind: code ? 'status' : EMPTY.some(e => text.startsWith(e)) ? 'empty' : 'other', code, message: text, tab });
+      // The import itself can fail after it has saved the source.
+      id ??= await newSource();
+      if (id) { setFocusSource(id); setFetching({ status: 'added', id, message: text }); }
+      else setFetching({ status: 'error', kind: code ? 'status' : EMPTY.some(e => text.startsWith(e)) ? 'empty' : 'other', code, message: text, tab });
     }).finally(() => { setBusy(null); void refresh(); });
   };
   const savePort = () => act('port', async () => {
@@ -254,7 +263,8 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       case 'path': hold('welcome'); break;
       case 'source': case 'port': setConnect('path'); break;
       case 'node': setConnect(external ? 'port' : 'source'); hold('connect'); break;
-      case 'verify': if (phase === 'running' || phase === 'starting') void act('stop', () => cave.updateProfile({ egressCountry: '' })); else hold('node'); break;
+      // Stopping clears the saved country; it stays in the field unless the measurement gives it.
+      case 'verify': if (phase === 'running' || phase === 'starting') { if (measure?.key !== nodeKey) setPicked(country); void act('stop', () => cave.updateProfile({ egressCountry: '' })); } else hold('node'); break;
       case 'identity': hold('node'); break;
       case 'personalise': hold('identity'); break;
       case 'done': hold('personalise'); break;
@@ -286,16 +296,17 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       body = <>
         <Seg name="tab" label={t('welcome.source.label')} value={tab} onChange={v => { setTab(v); setFetching({ status: 'idle' }); }} options={[['url', t('welcome.source.url'), 'link'], ['file', t('welcome.source.file'), 'file'], ['paste', t('welcome.source.paste'), 'clipboard-paste']]} />
         {tab === 'url' && <><label class="field"><span>{t('welcome.source.urlLabel')}</span><input id="sub-url" value={url} placeholder="https://…" spellcheck={false} disabled={loading} onInput={e => { setUrl(e.currentTarget.value); setFetching({ status: 'idle' }); }} />{urlReason && <small id="sub-url-reason">{urlReason}</small>}</label>
-          <p class="note"><Icon name="info" /><span>{t('welcome.source.direct')}</span></p></>}
+          <p class="note"><Icon name="info" /><span>{t(gate.state === 'open' ? 'welcome.source.proxy' : 'welcome.source.direct')}</span></p></>}
         {tab === 'file' && <div class="drop"><Icon name="file-up" /><div class="label"><b>{t('welcome.source.fileLabel')}</b></div><button id="choose-file" class="btn" disabled={busy !== null} onClick={importSource}>{t('welcome.source.choose')}</button></div>}
         {tab === 'paste' && <label class="field"><span>{t('welcome.source.pasteLabel')}</span><textarea id="paste" rows={6} spellcheck={false} value={paste} onInput={e => { setPaste(e.currentTarget.value); setFetching({ status: 'idle' }); }} /></label>}
         {fetching.status === 'loading' && <div class="live" role="status"><span class="dot checking" /><span>{t('welcome.source.loading', { host: hostOf(url.trim()), s: secs(fetching.started) })}</span></div>}
         {fetching.status === 'error' && fetching.kind === 'status' && <Fix kind="bad" icon="circle-x" title={t('welcome.source.status', { host: hostOf(url.trim()), status: fetching.code! })} detail={t('welcome.source.statusHint')}><button class="btn primary" onClick={importSource}>{t('welcome.retry')}</button></Fix>}
         {fetching.status === 'error' && fetching.kind === 'empty' && <Fix kind="warn" icon="triangle-alert" title={t(fetching.tab === 'url' ? 'welcome.source.emptyUrl' : 'welcome.source.emptyText')} detail={t(fetching.tab === 'url' ? 'welcome.source.emptyUrlHint' : 'welcome.source.emptyTextHint')} />}
         {fetching.status === 'error' && fetching.kind === 'other' && <Fix kind="bad" icon="circle-x" title={fetching.tab === 'url' ? t('welcome.source.failed', { host: hostOf(url.trim()) }) : fetching.message} detail={fetching.tab === 'url' ? fetching.message : undefined}><button class="btn primary" onClick={importSource}>{t('welcome.retry')}</button></Fix>}
+        {fetching.status === 'added' && <Fix kind="bad" icon="circle-x" title={t('welcome.source.unused')} detail={fetching.message}><button class="btn primary" onClick={importSource}>{t('welcome.retry')}</button></Fix>}
       </>;
       if (sources.length > 0) secondary = <button id="keep-source" class="btn quiet" disabled={busy !== null} onClick={keepSource}>{t('welcome.source.keep')}</button>;
-      primaryButton = P(tab === 'url' ? t('welcome.source.fetch') : tab === 'file' ? t('welcome.source.choose') : t('welcome.source.import'), importSource, ready, 'import');
+      primaryButton = P(tab === 'url' ? t('set.nodes.fetchNodes') : tab === 'file' ? t('welcome.source.choose') : t('welcome.source.import'), importSource, ready, 'import');
       break;
     }
     case 'port': {
@@ -316,10 +327,10 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       body = <>
         {external
           ? <div class="srcline"><Icon name="plug" /><div class="label"><b>{t('welcome.node.external')}</b><small>{`${profile.externalProxy.protocol === 'http' ? 'HTTP' : 'SOCKS5'} · ${extAddr}`}</small></div><button class="btn link" onClick={() => { setConnect('port'); hold('connect'); }}>{t('welcome.node.edit')}</button></div>
-          : <><div class="listhead"><span class="src"><Icon name={source?.origin.kind === 'subscription' ? 'rss' : source?.origin.kind === 'file' ? 'file' : 'clipboard-paste'} /><b>{source?.name}</b><span>{t('welcome.node.count', { count: rows.length })}</span></span><span class="acts"><button class="btn link" onClick={() => { setConnect('source'); hold('connect'); }}>{t('welcome.node.changeSource')}</button><button id="delays" class="btn quiet" disabled={busy !== null || !rows.length} onClick={() => act('delays', () => cave.testDelays())}><Icon name="zap" />{t('welcome.node.delays')}</button></span></div>
+          : <><div class="listhead"><span class="src"><Icon name={source?.origin.kind === 'subscription' ? 'rss' : source?.origin.kind === 'file' ? 'file' : 'clipboard-paste'} /><b>{source?.name}</b><span>{t('set.nodes.count', { count: rows.length })}</span></span><span class="acts"><button class="btn link" onClick={() => { setConnect('source'); hold('connect'); }}>{t('welcome.node.changeSource')}</button><button id="delays" class="btn quiet" disabled={busy !== null || !rows.length} onClick={() => act('delays', () => cave.testDelays())}><Icon name="zap" />{t('set.nodes.delays')}</button></span></div>
             <NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={selectNode} className="nodes compact one bounded" label={t('welcome.node.list')} /></>}
         <label class="field"><span>{t('welcome.country.label')}</span>
-          <select id="country" value={country} onChange={e => setCountry(e.currentTarget.value)}><option value="">{t('welcome.country.choose')}</option>{countries.map(([code, name]) => <option value={code}>{name}</option>)}</select>
+          <select id="country" value={country} onChange={e => setPicked(e.currentTarget.value)}><option value="">{t('welcome.country.choose')}</option>{countries.map(([code, name]) => <option value={code}>{name}</option>)}</select>
           {measuring ? <small class="live"><span class="dot checking" />{t('welcome.country.measuring')}</small> : fromMeasure ? <small>{t('welcome.country.measured')}</small> : null}</label>
       </>;
       primaryButton = P(t('welcome.checkExit'), checkExit, !!country && (external || !!selected), 'check-exit');
@@ -329,7 +340,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       const e = gate.egress;
       const running = phase === 'running' || phase === 'starting' || phase === 'waiting';
       heading = running ? t('welcome.verify.running') : phase === 'ok' ? t('welcome.verify.ok') : t('welcome.verify.failed');
-      const coreRow: GateRow = { id: 'core', icon: 'cpu', label: t('welcome.cond.core'), ...(phase === 'starting' ? { value: t('welcome.cond.starting'), condition: 'running' } : phase === 'core' ? { value: t('welcome.cond.stopped'), condition: 'failed' } : phase === 'paused' ? { value: t('welcome.cond.waiting'), condition: 'pending' } : { value: t('welcome.cond.running'), condition: 'ok' }) };
+      const coreRow: GateRow = { id: 'core', icon: 'cpu', label: t('set.conditions.core'), ...(phase === 'starting' ? { value: t('welcome.cond.starting'), condition: 'running' } : phase === 'core' ? { value: t('set.conditions.stopped'), condition: 'failed' } : phase === 'paused' ? { value: t('welcome.cond.waiting'), condition: 'pending' } : { value: t('set.conditions.running'), condition: 'ok' }) };
       const linkPending = phase === 'starting' || phase === 'core' || phase === 'paused';
       const linkRow: GateRow = external
         ? { id: 'node', icon: 'plug', label: t('welcome.cond.port'), value: phase === 'port' ? t('welcome.cond.noAnswer', { addr: extAddr }) : extAddr, condition: phase === 'port' ? 'failed' : linkPending ? 'pending' : 'ok' }
@@ -337,17 +348,18 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       const expected = country$(profile.egressCountry);
       const exitRow: GateRow = { id: 'exit', icon: 'map-pin', label: t('welcome.cond.exit'), ...(phase === 'running' ? { value: t('welcome.cond.checking', { s: secs(checkStarted) }), condition: 'running' }
         : phase === 'ok' ? { value: `${country$(e?.country ?? profile.egressCountry)} · ${e?.ip ?? ''}`, condition: 'ok' }
-        : phase === 'timeout' ? { value: t('welcome.cond.timedOut'), condition: 'failed' }
+        : phase === 'timeout' ? { value: t('set.nodes.timeout'), condition: 'failed' }
         : phase === 'mismatch' && e ? { value: t('welcome.cond.mismatch', { actual: country$(e.country), ip: e.ip, expected }), condition: 'failed' }
         : phase === 'failed' ? { value: t('welcome.cond.set', { country: expected }), condition: 'failed' }
         : { value: t('welcome.cond.set', { country: expected }), condition: 'pending' }) };
       body = <>
         <ConditionList st={gate.state} rows={[coreRow, linkRow, exitRow]} className="condition-list conds" live />
-        {phase === 'ok' && <Fix kind="good" icon="shield-check" title={t('welcome.verify.allowed', { country: country$(e?.country ?? profile.egressCountry) })} />}
-        {phase === 'mismatch' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.mismatch')}><button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>{e && /^[A-Z]{2}$/.test(e.country) && <button id="use-observed" class="btn" disabled={busy !== null} onClick={() => { setCountry(e.country); void act('use', () => cave.updateProfile({ egressCountry: e.country })); }}>{t('welcome.verify.useObserved', { country: country$(e.country) })}</button>}</Fix>}
+        {phase === 'ok' && <Fix kind="good" icon="shield-check" title={t('set.conditions.allowed', { country: country$(e?.country ?? profile.egressCountry) })} />}
+        {phase === 'mismatch' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.mismatch')}><button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>{e && /^[A-Z]{2}$/.test(e.country) && <button id="use-observed" class="btn" disabled={busy !== null} onClick={() => { setPicked(e.country); void act('use', () => cave.updateProfile({ egressCountry: e.country })); }}>{t('welcome.verify.useObserved', { country: country$(e.country) })}</button>}</Fix>}
         {phase === 'timeout' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.timeout', { s: EXIT_CHECK_TIMEOUT_S })}>{!external && <button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>}<button class={external ? 'btn primary' : 'btn'} disabled={busy !== null} onClick={retry}>{t('welcome.retry')}</button></Fix>}
         {phase === 'core' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.core')}><button class="btn primary" disabled={busy !== null} onClick={retry}>{t('welcome.verify.restartCore')}</button></Fix>}
         {phase === 'port' && <Fix kind="bad" icon="circle-x" title={t('welcome.verify.port', { addr: extAddr })}><button class="btn primary" disabled={busy !== null} onClick={retry}>{t('welcome.retry')}</button><button class="btn" onClick={() => { setConnect('port'); hold('connect'); }}>{t('welcome.verify.changePort')}</button></Fix>}
+        {phase === 'paused' && busy === null && <Fix kind="warn" icon="circle-pause" title={gate.reason}><button class="btn primary" onClick={retry}>{t('set.overview.resume')}</button></Fix>}
         {phase === 'failed' && <Fix kind="bad" icon="circle-x" title={gate.reason}>{!external && <button class="btn primary" onClick={() => hold('node')}>{t('welcome.verify.otherNode')}</button>}<button class={external ? 'btn primary' : 'btn'} disabled={busy !== null} onClick={retry}>{t('welcome.retry')}</button></Fix>}
       </>;
       if (phase === 'ok') primaryButton = P(t('welcome.next'), () => hold(null), true, 'next');
@@ -403,13 +415,13 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
       break;
     case 'done':
       center = true;
-      body = <div class="done-screen"><span class="badge open"><Icon name="shield-check" /></span><h1 ref={title} tabIndex={-1}>{t('welcome.done.title')}</h1><p class="fact">{t('welcome.verify.allowed', { country: country$(exitCountry) })}</p><p class="note"><Icon name="shield" /><span>{t('welcome.done.note')}</span></p></div>;
+      body = <div class="done-screen"><span class="badge open"><Icon name="shield-check" /></span><h1 ref={title} tabIndex={-1}>{t('welcome.done.title')}</h1><p class="fact">{t('set.conditions.allowed', { country: country$(exitCountry) })}</p><p class="note"><Icon name="shield" /><span>{t('welcome.done.note')}</span></p></div>;
       primaryButton = P(t('welcome.done.start'), startBrowsing, gate.state === 'open', 'start-browsing');
       break;
   }
 
   const done = phasesDone(profile, gate);
-  const bar = <header class="setup-bar"><span class="brand"><Mark size={18} /><span>Anyu</span></span><div class="grow"><Stepper step={screen} done={done} /></div>{screen !== 'done' && <button id="later" class="btn quiet later" disabled={busy !== null} onClick={later}>{t('welcome.later')}</button>}</header>;
+  const bar = <header class="setup-bar"><span class="brand"><Mark className="mark" size={18} /><span>Anyu</span></span><div class="grow"><Stepper step={screen} done={done} /></div>{screen !== 'done' && <button id="later" class="btn quiet later" disabled={busy !== null} onClick={later}>{t('welcome.later')}</button>}</header>;
   const onKey = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement;
     if (e.key !== 'Enter' || e.isComposing || target.closest('textarea, button, a, summary, select, label.choice, .seg, .theme-picker, .nodes')) return;
@@ -418,7 +430,7 @@ function Setup({ state, data, refresh }: { state: ShellState; data: PanelData; r
   return <div class="setup" data-step={screen} onKeyDown={onKey}>
     {bar}
     {screen === 'welcome'
-      ? <main class="welcome"><Mark size={56} /><h1 class="name" ref={title} tabIndex={-1}>Anyu</h1><p class="line">{t('welcome.line')}</p>
+      ? <main class="welcome"><Mark className="mark" size={56} /><h1 class="name" ref={title} tabIndex={-1}>Anyu</h1><p class="line">{t('welcome.line')}</p>
         <div class="ctl"><Seg name="lang" label={t('welcome.language')} value={state.locale} onChange={v => void cave.setLocale(v)} options={[['zh', '中文'], ['en', 'English']]} />
           <button ref={primary} id="start" class="btn primary lg" disabled={busy !== null} onClick={start}>{t('welcome.start')}<Icon name="arrow-right" /></button></div></main>
       : <>

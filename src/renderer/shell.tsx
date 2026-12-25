@@ -2,15 +2,16 @@ import { gateReason } from '../shared/gate-conditions.ts';
 import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Rect, ShellState, SurfaceName, TabState } from '../shared/ipc.ts';
-import { setLocale, t } from '../shared/i18n/index.ts';
+import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
 import { LIGHTS_WIDTH, METRICS } from '../shared/layout.ts';
 import { canBookmarkTab } from '../shared/url.ts';
 import { cave } from './bridge.ts';
 import { STATUS_TITLE, status } from './gate.ts';
 import { Icon } from './ui/index.tsx';
-import { addressDisplay, addressSecurity } from './address-display.ts';
+import { addressDisplay } from '../shared/address-display.ts';
+import { addressSecurity } from './address-display.ts';
 import { completion } from './address-completion.ts';
-import { clockTime, useMinute } from './clock.ts';
+import { useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
 
 document.body.classList.add(cave.platform === 'darwin' ? 'mac' : 'win');
@@ -329,7 +330,8 @@ function Tab({ tab, active, leaving, dragging, settling, canScroll, remove }: { 
   const [entering, setEntering] = useState(true);
   return <div data-tab-id={tab.id} class={`tab${tab.pinned ? ' pinned' : ''}${entering ? ' entering' : ''}${active ? ' active' : ''}${leaving ? ' leaving' : ''}${dragging ? ' dragging' : ''}${settling ? ' settling' : ''}`} role="tab" tabIndex={0} aria-selected={active} title={tab.title}
     onContextMenu={(e) => { e.preventDefault(); if (!leaving) void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}
-    onKeyDown={(e) => { if (!leaving && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const x = Math.max(0, r.x), y = Math.max(0, r.y); void cave.openTabMenu(tab.id, { x, y, width: Math.max(0, Math.min(innerWidth, r.right) - x), height: Math.max(0, Math.min(innerHeight, r.bottom) - y) }); } }}
+    onKeyDown={(e) => { if (!leaving && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const x = Math.max(0, r.x), y = Math.max(0, r.y); void cave.openTabMenu(tab.id, { x, y, width: Math.max(0, Math.min(innerWidth, r.right) - x), height: Math.max(0, Math.min(innerHeight, r.bottom) - y) }); }
+      else if (!leaving && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cave.activate(tab.id); } }}
     onAnimationEnd={(e) => { if (e.target !== e.currentTarget) return; if (leaving) remove(); else { setEntering(false); if (active && canScroll()) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }}
     onClick={() => cave.activate(tab.id)} onAuxClick={(e) => { if (e.button === 1) cave.closeTab(tab.id); }}>
     <span class="fav">{tab.kind === 'web' && tab.loading ? <Icon name="loader-circle" className="spin" /> : tab.kind === 'web' && tab.favicon ? <img src={tab.favicon} alt="" /> : <Icon name={tab.kind === 'settings' ? 'settings' : tab.kind === 'history' ? 'history' : tab.kind === 'bookmarks' ? 'bookmark' : 'globe'} />}</span>
@@ -350,7 +352,6 @@ function App() {
   const queryVersion = useRef(0);
   const results = useRef<import('../shared/ipc.ts').AddressSuggestion[]>([]);
   const selected = useRef(-1);
-  const draft = useRef('');
   const composing = useRef(false);
   const addressMenuOpen = useRef(false);
   const mayComplete = useRef(false);
@@ -361,7 +362,7 @@ function App() {
     const n = ++sequence.current; results.current = []; selected.current = -1;
     const result = await cave.suggestAddress(token, n, text);
     if (version !== queryVersion.current || token !== session.current || composing.current || address.current?.value !== text) return;
-    results.current = result.items; selected.current = -1; draft.current = text;
+    results.current = result.items; selected.current = -1;
     const el = address.current;
     if (mayComplete.current && el && el.selectionStart === text.length && el.selectionEnd === text.length) {
       const completed = completion(text, result.items);
@@ -428,7 +429,7 @@ function App() {
   const [indicatorIcon, indicatorLabel] = indicator[security];
   const st = state && status(state.gate);
   const unchecked = st === 'closed' && !['checkFailed', 'mismatch'].includes(gateReason(state!.gate));
-  const label = state && st ? [state.currentProfile?.name, STATUS_TITLE[st], state.gate.egress?.node].filter(Boolean).join(' · ') : undefined;
+  const label = state && st ? [state.currentProfile.name, STATUS_TITLE[st], state.gate.egress?.node].filter(Boolean).join(' · ') : undefined;
   const running = state?.downloads.filter((d) => d.state === 'progressing').length ?? 0;
   return <>
     <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" />
@@ -467,7 +468,7 @@ function App() {
       <span id="address-view" aria-hidden="true">{!settings && display.sub && <span id="address-sub"><span class="address-sub-inner">{display.sub}</span></span>}<b id="address-domain">{settings ? t('caveSettings') : display.domain}</b><span id="address-rest">{display.rest}</span></span>
       {state && state.zoom !== 100 && <button id="zoom-reset" type="button" title={t('zoomReset', { percent: state.zoom })} aria-label={t('zoomReset', { percent: state.zoom })} onClick={() => cave.run('zoom.reset')}>{state.zoom}%</button>}
       {canBookmarkTab(active) && <button id="bookmark" type="button" class={`icon-btn${state?.bookmarked ? ' bookmarked' : ''}`} title={t('command_bookmark_toggle')} aria-label={t('command_bookmark_toggle')} data-anchor="bookmarkEdit" onClick={() => cave.run('bookmark.toggle')}><Icon name="star" /></button>}
-      {state?.zoomError && <span id="zoom-error" role="status">{t('zoomSaveFailed')}</span>}
+      {(state?.addressTooLong || state?.zoomError) && <span id="zoom-error" role="status">{t(state.addressTooLong ? 'addressTooLong' : 'zoomSaveFailed')}</span>}
     </form>
     <div id="find" ref={findBox} hidden onKeyDown={e => { if (e.key === 'Escape') void cave.closeFind(); }}><input id="find-input" ref={findInput} placeholder={t('findPlaceholder')} spellcheck={false}
       onKeyDown={(e) => { if (e.key === 'Enter') stepFind(!e.shiftKey); }}
@@ -478,8 +479,8 @@ function App() {
     <div id="tools">
       <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
       <button id="status" class={`icon-btn${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
-        <Avatar name={state?.currentProfile?.name ?? ''} accent={state?.currentProfile?.accent ?? state?.accent}><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></Avatar>
-        {state?.showTime && <span class="status-time">{clockTime(now, state.locale, state.timezone, state.clock24Hour)}</span>}
+        <Avatar name={state?.currentProfile.name ?? ''} accent={state?.currentProfile.accent}><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></Avatar>
+        {state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
       </button>
       <button id="menu-button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
     </div>

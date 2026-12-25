@@ -46,7 +46,7 @@ export function rankSuggestions(input: string, tabs: LocalTab[], bookmarks: Book
   return result;
 }
 
-export function localSuggestions(input: string, tabs: LocalTab[], bookmarks: Pick<{ search(text: string, limit: number): Bookmark[] }, 'search'>, history: Pick<{ search(text: string, limit: number): HistoryEntry[] }, 'search'>): { items: LocalSuggestion[]; unavailable: boolean } {
+export function localSuggestions(input: string, tabs: LocalTab[], bookmarks: { search(text: string, limit: number): Bookmark[] }, history: { search(text: string, limit: number): HistoryEntry[] }): { items: LocalSuggestion[]; unavailable: boolean } {
   if (!input.trim()) return { items: [], unavailable: false };
   let unavailable = false, saved: Bookmark[] = [], visited: HistoryEntry[] = [];
   try { saved = bookmarks.search(input.trim(), 10); } catch { unavailable = true; }

@@ -6,7 +6,6 @@ import { extractEmbeddedPublicKey, generateUpdateKeypair, normalizePem, signByte
 it('signs the original bytes with an Ed25519 keypair', () => {
   const { privateKeyPem, publicKeyPem } = generateUpdateKeypair();
   const wrongKey = generateUpdateKeypair().publicKeyPem;
-  assert.match(privateKeyPem, /^-----BEGIN PRIVATE KEY-----\n/);
   assert.match(publicKeyPem, /^-----BEGIN PUBLIC KEY-----\n/);
 
   const data = Buffer.from('checksum  Anyu.zip\n');

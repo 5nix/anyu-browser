@@ -5,6 +5,12 @@ import { migrations } from './migrations.ts';
 
 export type Store = { db: DatabaseSync; recovered: string | null; prepare(sql: string): StatementSync; close(): void };
 
+export function transaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec('BEGIN');
+  try { const result = fn(); db.exec('COMMIT'); return result; }
+  catch (error) { db.exec('ROLLBACK'); throw error; }
+}
+
 function initialize(file: string): DatabaseSync {
   const db = new DatabaseSync(file);
   try {
@@ -14,13 +20,11 @@ function initialize(file: string): DatabaseSync {
     if (version > (migrations.at(-1)?.version ?? 0)) throw new Error('Unknown database version');
     db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON');
     for (const migration of migrations.filter(m => m.version > version)) {
-      db.exec('BEGIN');
-      try {
+      transaction(db, () => {
         db.exec(migration.up);
         migration.migrate?.(db);
         db.exec(`PRAGMA user_version = ${migration.version}`);
-        db.exec('COMMIT');
-      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      });
     }
     return db;
   } catch (error) { db.close(); throw error; }

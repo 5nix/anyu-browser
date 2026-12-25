@@ -4,16 +4,16 @@ import { trustworthyPermissionOrigin } from './permission-origin.ts';
 // over the rest; the overlay page comes on top while a surface is open (surfaces.ts).
 import { BaseWindow, BrowserWindow, View, WebContentsView, nativeTheme, clipboard, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
-import type { SavedTab, SavedWindow } from './session-snapshot.ts';
+import { restorableUrl, type SavedTab, type SavedWindow } from './session-snapshot.ts';
 import { ClosedTabs } from './closed-tabs.ts';
 import { moveOrder, pinOrder } from './tab-order.ts';
 import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
-import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, type ChromeMode } from '../../shared/layout.ts';
+import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
-import { mac, titleBar, trafficLightPosition } from '../platform.ts';
+import { mac, titleBar } from '../platform.ts';
 import { addressMenu, pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
@@ -22,10 +22,17 @@ import type { AddressQueryResult } from '../../shared/ipc.ts';
 import { PermissionQueue } from '../permission-queue.ts';
 import { Surfaces } from './surfaces.ts';
 import { displayFailureUrl } from './recovery.ts';
-import { Tab, WEB, originOf, type TabHost } from './tab.ts';
+import { Tab, WEB, type TabHost } from './tab.ts';
+import { originOf } from '../../shared/content-blocker.ts';
 
+/** Chromium's own URL limit; anything longer from a page of ours is refused. */
+const MAX_ADDRESS = 2 * 1024 * 1024;
 const backgroundE2e = process.env.CAVE_E2E_BACKGROUND === '1';
 const theme = () => (nativeTheme.shouldUseDarkColors ? FRAME.dark : FRAME.light);
+
+/** Whether a rectangle sent by a page is well formed and inside the given area. */
+const fits = (r: Rect, area: { width: number; height: number }): boolean => !!r && typeof r === 'object'
+  && [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.x >= 0 && r.y >= 0 && r.width >= 0 && r.height >= 0 && r.x + r.width <= area.width && r.y + r.height <= area.height;
 
 /** What a window needs from the browser it belongs to. */
 export interface WindowHost {
@@ -35,7 +42,7 @@ export interface WindowHost {
   activateSuggestion(target: LocalTab): boolean;
   favicon(url: string): string | null;
   fetchFavicon(tab: Tab, url: string, icons: string[], chrome: WebContents, active: () => boolean, cache: boolean): Promise<string | null>;
-  historyVisit(url: string, title: string): void;
+  historyVisit(url: string, title: string, typed: boolean): void;
   historyTitle(url: string, title: string): void;
   rendererDir: string;
   preload: string;
@@ -95,7 +102,7 @@ export class ShellWindow implements TabHost {
   readonly recovery: WebContentsView;
   private recoveryVisible = false;
   readonly surfaces: Surfaces;
-  private addressSession: { session: string; initial: string; tab: number | null; sequence: number; items: LocalSuggestion[]; unavailable: boolean; active: number } | null = null;
+  private addressSession: { session: string; tab: number | null; sequence: number; items: LocalSuggestion[]; unavailable: boolean; active: number } | null = null;
   private keepingAddress = false;
   private suggestionPress = false;
   private pendingAddressCancel: ReturnType<typeof setTimeout> | null = null;
@@ -112,6 +119,7 @@ export class ShellWindow implements TabHost {
   private visibleHome: number | null = null;
   private active: number | null = null;
   private zoomError = false;
+  private addressTooLong = false;
   private fullscreen = false;
   private fullscreenTarget: boolean | null = null;
   private chromeHidden = false;
@@ -125,10 +133,11 @@ export class ShellWindow implements TabHost {
   /** Which of the window's pages has the keyboard. */
   private focus: ShellState['focus'] = 'chrome';
   private settingsSection: SettingsSection = 'overview';
-  private closingPermission = false;
   private permissionQueue = new PermissionQueue<Prompt, boolean | AuthCredentials>();
-  private get permission() { const p = this.permissionQueue.head; return p?.kind === 'permission' ? p : null; }
-  private get auth() { const p = this.permissionQueue.head; return p?.kind === 'auth' ? p : null; }
+  /** The request the tab in front is waiting on; other tabs' requests wait for their tab. */
+  private get prompt() { const wc = this.tabs.find(t => t.id === this.active)?.wc; return wc ? this.permissionQueue.find(p => p.wc === wc) : null; }
+  private get permission() { const p = this.prompt; return p?.kind === 'permission' ? p : null; }
+  private get auth() { const p = this.prompt; return p?.kind === 'auth' ? p : null; }
   private suppressed = new Map<WebContents, Set<string>>();
   private grantedOnce = new Map<WebContents, Set<string>>();
   private bookmarkTarget: { tab: number | null; url: string } | null = null;
@@ -222,7 +231,8 @@ export class ShellWindow implements TabHost {
       this.overlay,
       () => [this.chrome.webContents, this.recovery.webContents, ...this.tabs.map((tab) => tab.wc)].find((wc) => wc.isFocused()) ?? null,
       () => this.broadcast(),
-      () => { if (!this.closingPermission) { if (this.auth) this.cancelAuth(); else this.cancelPermission(); } this.menu = null; if (!this.keepingAddress) this.addressSession = null; },
+      // Closing a surface answers nothing: a waiting prompt returns once nothing else is in front.
+      () => { queueMicrotask(() => this.showPermission()); this.menu = null; if (!this.keepingAddress) this.addressSession = null; },
       () => this.focusPage(),
       () => this.win.getContentBounds(),
       (card) => this.castShadow(card),
@@ -243,7 +253,8 @@ export class ShellWindow implements TabHost {
       const hadAddress = !!this.addressSession;
       this.addressSession = null;
       if (hadAddress && !this.surfaces.state) this.broadcast();
-      if (this.surfaces.state?.name !== 'httpAuth' && this.surfaces.state?.name !== 'restoreSession') this.surfaces.close(false);
+      // A prompt waiting behind another card would open now and pull the focus back to this window.
+      if (!this.prompt && this.surfaces.state?.name !== 'restoreSession') this.surfaces.close(false);
     });
     // Windows routes right-clicks on drag regions to the system menu, never to the page.
     this.win.on('system-context-menu', (event, point) => {
@@ -321,6 +332,7 @@ export class ShellWindow implements TabHost {
       zoom: this.zoomValue,
       settingsSection: this.settingsSection,
       zoomError: this.zoomError,
+      addressTooLong: this.addressTooLong,
       site: web ? originOf(web.wc.getURL()) : '',
       fullscreen: this.fullscreen,
       chromeHidden: this.chromeHidden,
@@ -328,12 +340,12 @@ export class ShellWindow implements TabHost {
       tabLayout,
       sidebarWidth: this.host.sidebarWidth(),
       surface: this.surfaces.state,
-      address: this.addressSession && { session: this.addressSession.session, initial: this.addressSession.initial },
+      address: this.addressSession && { session: this.addressSession.session },
       httpAuthPrompt: this.auth && { id: this.auth.id, origin: this.auth.origin, realm: this.auth.realm, error: this.auth.error },
       permissionPrompt: this.permission && { id: this.permission.id, origin: this.permission.origin, permissions: this.permission.permissions, error: this.permission.error },
       contextMenu: this.menu && { token: this.menu.token, items: this.menu.items },
       focus: this.focus,
-      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLightPosition(tabLayout)) : null,
+      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLights(tabLayout)) : null,
     };
   }
 
@@ -409,10 +421,9 @@ export class ShellWindow implements TabHost {
     } catch {}
     if (!tab || !details.isRequestForNavigation || !wc.isLoadingMainFrame() || tab.recoveryTarget !== details.url || !origin) return callback();
     const item: Prompt = { kind: 'auth', id: randomUUID(), wc, key: randomUUID(), origin, realm: info.realm.replace(/[\x00-\x1f\x7f-\x9f]/g, '').slice(0, 256), error: false };
-    const empty = !this.permissionQueue.head;
-    if (empty && this.surfaces.state) this.surfaces.close(false);
+    const first = !this.prompt;
     this.permissionQueue.enqueue(item, result => { if (typeof result === 'object') callback(result.username, result.password); else callback(); });
-    if (empty) this.showPermission();
+    if (first) { this.surfaces.close(false); this.showPermission(); }
   }
 
   respondHttpAuth(id: string, credentials: AuthCredentials | null): void {
@@ -420,15 +431,15 @@ export class ShellWindow implements TabHost {
     if (!p || p.id !== id || this.surfaces.state?.name !== 'httpAuth') return;
     if (credentials !== null && (!credentials || typeof credentials.username !== 'string' || typeof credentials.password !== 'string' || credentials.username.length > 1024 || credentials.password.length > 1024)) { p.error = true; this.broadcast(); return; }
     this.permissionQueue.finish(p, credentials ?? false);
-    this.closePermissionSurface(true);
-    this.showPermission();
+    this.closePromptSurface(true);
   }
 
-  private cancelAuth(): void {
-    const p = this.auth;
-    if (!p) return;
-    this.permissionQueue.finish(p, false);
-    queueMicrotask(() => this.showPermission());
+  /** The user closed the surface in front: Escape or a press beside the card refuses a prompt. */
+  dismissSurface(): void {
+    const name = this.surfaces.state?.name;
+    if (name === 'permission') this.finishPermission(false);
+    else if (name === 'httpAuth' && this.auth) this.permissionQueue.finish(this.auth, false);
+    this.surfaces.close();
   }
 
   notificationPermission(wc: WebContents, origin: string): NotificationPermission {
@@ -468,22 +479,20 @@ export class ShellWindow implements TabHost {
     if (decisions.includes('deny')) return callback(false);
     if (decisions.every(d => d === 'allow')) return callback(true);
     const item = { kind: 'permission' as const, error: false, id: randomUUID(), wc, key: `${origin}:${[...permissions].sort().join(',')}`, origin, permissions, valid };
-    const wasEmpty = !this.permissionQueue.head;
-    if (wasEmpty && this.surfaces.state) this.surfaces.close(false);
+    const first = !this.prompt;
     this.permissionQueue.enqueue(item, result => callback(result === true));
-    if (wasEmpty) this.showPermission();
+    if (first) { this.surfaces.close(false); this.showPermission(); }
   }
 
   respondPermission(id: string, decision: 'once' | 'allow' | 'deny'): void {
     const p = this.permission;
     if (!p || p.id !== id || (decision !== 'once' && decision !== 'allow' && decision !== 'deny')) return;
-    if (!p.valid() || p.permissions.some(item => this.host.permissionDecision(p.origin, item) === 'deny')) { this.finishPermission(false); this.closePermissionSurface(); this.showPermission(); return; }
+    if (!p.valid() || p.permissions.some(item => this.host.permissionDecision(p.origin, item) === 'deny')) { this.finishPermission(false); this.closePromptSurface(); return; }
     if (decision !== 'once') { try { this.host.savePermissions(p.origin, p.permissions, decision); } catch { p.error = true; this.broadcast(); return; } }
     const allow = decision !== 'deny';
     if (decision === 'once') { const set = this.grantedOnce.get(p.wc) ?? new Set<string>(); for (const item of p.permissions) set.add(`${p.origin}:${item}`); this.grantedOnce.set(p.wc, set); }
     this.finishPermission(allow);
-    this.closePermissionSurface(true);
-    this.showPermission();
+    this.closePromptSurface(true);
   }
 
   private finishPermission(allow: boolean): void {
@@ -512,30 +521,25 @@ export class ShellWindow implements TabHost {
   }
 
   private dropTabPermissions(wc: WebContents): void {
-    const visible = this.permissionQueue.head?.wc === wc;
+    const visible = this.prompt?.wc === wc;
     this.permissionQueue.removeTab(wc);
-    if (visible) { this.closePermissionSurface(); queueMicrotask(() => this.showPermission()); }
+    if (visible) this.closePromptSurface();
     this.suppressed.delete(wc);
     this.grantedOnce.delete(wc);
   }
 
-  cancelAllPermissions(): void { this.permissionQueue.clear(); if (this.surfaces.state?.name === 'permission' || this.surfaces.state?.name === 'httpAuth') this.closePermissionSurface(); this.suppressed.clear(); this.grantedOnce.clear(); }
+  cancelAllPermissions(): void { this.permissionQueue.clear(); this.closePromptSurface(); this.suppressed.clear(); this.grantedOnce.clear(); }
 
-  private closePermissionSurface(restore = false): void {
-    this.closingPermission = true;
-    this.surfaces.close(restore && this.win.isFocused());
-    this.closingPermission = false;
-  }
-
-  private cancelPermission(): void {
-    if (!this.permission) return;
-    this.finishPermission(false);
-    queueMicrotask(() => this.showPermission());
+  private closePromptSurface(restore = false): void {
+    const name = this.surfaces.state?.name;
+    if (name === 'permission' || name === 'httpAuth') this.surfaces.close(restore && this.win.isFocused());
   }
 
   private showPermission(): void {
+    const open = this.surfaces.state?.name;
+    if (!this.alive || (open && open !== 'permission' && open !== 'httpAuth')) return;
     const p = this.permission;
-    if (!p || !this.alive) { if (this.auth && this.alive) this.surfaces.open('httpAuth'); return; }
+    if (!p) { if (this.auth) this.surfaces.open('httpAuth'); return; }
     const decisions = p.permissions.map(item => this.host.permissionDecision(p.origin, item));
     if (!p.valid() || decisions.includes('deny') || p.permissions.some(item => this.suppressed.get(p.wc)?.has(`${p.origin}:${item}`))) { this.finishPermission(false); return this.showPermission(); }
     if (decisions.every(decision => decision === 'allow')) { this.finishPermission(true); return this.showPermission(); }
@@ -572,10 +576,7 @@ export class ShellWindow implements TabHost {
   }
 
   sessionSnapshot(): SavedWindow | null {
-    const eligible = this.tabs.filter(t => {
-      if (t.kind !== 'web' || t.wc.isDestroyed()) return false;
-      try { const u = new URL(t.state.url); return (u.protocol === 'http:' || u.protocol === 'https:') && !u.username && !u.password; } catch { return false; }
-    });
+    const eligible = this.tabs.filter(t => t.kind === 'web' && !t.wc.isDestroyed() && restorableUrl(t.state.url));
     if (!eligible.length) return null;
     const active = eligible.findIndex(t => t.id === this.active);
     return { tabs: eligible.map(t => ({ url: t.state.url, title: t.state.title.slice(0, 4096), pinned: t.pinned })), active: Math.max(0, active) };
@@ -596,7 +597,8 @@ export class ShellWindow implements TabHost {
     this.surfaces.close(false);
     let initial = this.tabs.find(t => t.id === this.active)?.state.url ?? '';
     try { const url = new URL(initial); url.username = ''; url.password = ''; initial = url.href; } catch { /* empty or internal */ }
-    this.addressSession = { session: randomUUID(), initial, tab: this.active, sequence: 0, items: [], unavailable: false, active: -1 };
+    this.addressTooLong = false;
+    this.addressSession = { session: randomUUID(), tab: this.active, sequence: 0, items: [], unavailable: false, active: -1 };
     this.broadcast(); return { session: this.addressSession.session, initial };
   }
 
@@ -607,7 +609,7 @@ export class ShellWindow implements TabHost {
     a.sequence = sequence; a.active = -1;
     const found = input.length <= 2048 ? this.host.suggest(this, input) : { items: [], unavailable: true };
     a.items = found.items; a.unavailable = found.unavailable;
-    if (a.items.length && this.surfaces.hasAnchor('suggestions')) this.surfaces.open('suggestions');
+    if (a.items.length && this.surfaces.anchor('suggestions')) this.surfaces.open('suggestions');
     else if (this.surfaces.state?.name === 'suggestions') { this.keepingAddress = true; this.surfaces.close(false); this.keepingAddress = false; }
     const result = { session, sequence, items: a.items.map(({ id, kind, title, url }) => ({ id, kind, title, url, favicon: kind === 'search' ? null : this.host.favicon(url) })), unavailable: a.unavailable };
     if (a.items.length) this.send(this.overlay, 'addressResults', { ...result, active: -1 });
@@ -636,15 +638,15 @@ export class ShellWindow implements TabHost {
     if (!item) return false;
     this.clearPendingAddressCancel();
     this.addressSession = null; this.surfaces.close(false);
-    if (item.kind === 'tab' && typeof item.target !== 'string') return this.host.activateSuggestion(item.target);
-    if (typeof item.target === 'string') { this.navigate(item.target); return true; }
-    return false;
+    // A suggested tab that has closed or moved on since is opened as an address instead.
+    if (typeof item.target !== 'string' && this.host.activateSuggestion(item.target)) return true;
+    this.navigate(typeof item.target === 'string' ? item.target : item.url, true); return true;
   }
 
   submitAddress(session: string, input: string): boolean {
     const a = this.addressSession;
-    if (!a || a.session !== session || a.tab !== this.active || typeof input !== 'string' || input.length > 2048) return false;
-    this.addressSession = null; this.surfaces.close(false); this.navigate(input); return true;
+    if (!a || a.session !== session || a.tab !== this.active || typeof input !== 'string') return false;
+    this.addressSession = null; this.surfaces.close(false); this.navigate(input, true); return true;
   }
 
   private clearPendingAddressCancel(): void {
@@ -746,7 +748,7 @@ export class ShellWindow implements TabHost {
     const tab = this.tabs.find(t => t.id === id && t.kind === 'web');
     if (!tab || tab.pinned === pinned) return;
     tab.pinned = pinned;
-    this.tabs = pinOrder(this.tabs, tab, pinned);
+    this.tabs = pinOrder(this.tabs, tab);
     this.broadcast();
   }
 
@@ -787,6 +789,7 @@ export class ShellWindow implements TabHost {
       this.exitHtmlFullscreen();
       this.resetFind();
       this.zoomError = false;
+      this.addressTooLong = false;
       const previous = this.tabs.find((t) => t.id === this.active);
       if (previous?.state.error || previous?.state.crashed) { this.host.forget(previous.wc); previous.retryPending = false; previous.invalidateRecovery(); }
     }
@@ -806,6 +809,7 @@ export class ShellWindow implements TabHost {
     this.layout();
     // The visible tab needs focus, including for modal dialog close events.
     this.focusPage();
+    this.showPermission();
     this.broadcast();
   }
 
@@ -818,9 +822,9 @@ export class ShellWindow implements TabHost {
     if (this.active !== null) this.closeTab(this.active);
   }
 
-  /** The active web page; null while the settings tab is in front. */
   get currentCertificate() { return this.tabs.find(t => t.id === this.active && t.kind === 'web')?.certificateDetails ?? null; }
 
+  /** The active web page; null while the settings tab is in front. */
   get current(): WebContents | null {
     const tab = this.tabs.find((t) => t.id === this.active);
     return tab?.kind === 'web' ? tab.wc : null;
@@ -856,37 +860,32 @@ export class ShellWindow implements TabHost {
     this.broadcast();
   }
 
-  /** Brings up the one settings tab, opening it next to the active tab if it is not open yet. */
+  /** Brings up the one tab of a built-in page, opening it next to the active tab if it is not open yet. */
+  private showPageTab(tab: Tab): void {
+    if (!this.tabs.includes(tab)) {
+      this.tabs = moveOrder([...this.tabs, tab], tab, this.tabs.findIndex((t) => t.id === this.active) + 1);
+    }
+    this.activate(tab.id);
+  }
+
   openSettings(section?: SettingsSection): void {
     if (section) this.settingsSection = section;
-    if (!this.tabs.includes(this.settingsTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.settingsTab);
-    }
-    this.activate(this.settingsTab.id);
+    this.showPageTab(this.settingsTab);
     if (section) this.send(this.settings, 'section', section);
   }
 
   openProfiles(): void {
     this.host.refreshProfiles();
-    if (this.surfaces.hasAnchor('status')) this.surfaces.toggle('status');
+    if (this.surfaces.anchor('status')) this.surfaces.toggle('status');
     else this.openSettings('env');
   }
 
   openBookmarks(): void {
-    if (!this.tabs.includes(this.bookmarksTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.bookmarksTab);
-    }
-    this.activate(this.bookmarksTab.id);
+    this.showPageTab(this.bookmarksTab);
   }
 
   openHistory(): void {
-    if (!this.tabs.includes(this.historyTab)) {
-      const i = this.tabs.findIndex((t) => t.id === this.active);
-      this.tabs.splice(i + 1, 0, this.historyTab);
-    }
-    this.activate(this.historyTab.id);
+    this.showPageTab(this.historyTab);
   }
 
   clearClosedTabs(): void { this.closedTabs.clear(); this.host.closedTabsChanged(); }
@@ -911,11 +910,15 @@ export class ShellWindow implements TabHost {
     } finally { this.resetting = false; this.host.closedTabsChanged(); }
   }
 
-  navigate(input: string): void {
+  navigate(input: string, typed = false): void {
     this.host.sessionResume();
     if (this.addressSession) { this.addressSession = null; this.surfaces.close(false); this.broadcast(); }
-    if (!input.trim()) { this.focusPage(); return; }
-    this.host.load(this.current ?? this.newTab(), toUrl(input, this.host.shared().searchEngine));
+    this.addressTooLong = input.length > MAX_ADDRESS;
+    if (this.addressTooLong || !input.trim()) { this.focusPage(); this.broadcast(); return; }
+    const wc = this.current ?? this.newTab();
+    const url = toUrl(input, this.host.shared().searchEngine);
+    if (typed) this.tabs.find(t => t.wc === wc)!.typedTarget = url;
+    this.host.load(wc, url);
     this.focusPage();
   }
 
@@ -925,7 +928,7 @@ export class ShellWindow implements TabHost {
   fetchFavicon(tab: Tab, url: string, icons: string[], active: () => boolean, cache: boolean): Promise<string | null> {
     return this.host.fetchFavicon(tab, url, icons, this.chrome.webContents, active, cache);
   }
-  historyVisit(url: string, title: string): void { this.host.historyVisit(url, title); }
+  historyVisit(url: string, title: string, typed: boolean): void { this.host.historyVisit(url, title, typed); }
   historyTitle(url: string, title: string): void { this.host.historyTitle(url, title); }
 
   changed(tab: Tab): void {
@@ -939,10 +942,6 @@ export class ShellWindow implements TabHost {
     if (visible === this.recoveryVisible) return;
     this.recoveryVisible = visible;
     if (visible) {
-      if (this.addressSession || this.surfaces.state?.name === 'suggestions') {
-        this.addressSession = null;
-        this.surfaces.close(false);
-      }
       this.root.addChildView(this.recovery);
       this.root.addChildView(this.overlay);
       this.layout();
@@ -1050,7 +1049,7 @@ export class ShellWindow implements TabHost {
 
   found(tab: Tab, result: Electron.Result): void {
     if ((result.matches > 0 || result.finalUpdate) && tab.id === this.active && this.findRequest?.tab === tab && this.findRequest.requestId === result.requestId)
-      this.send(this.chrome, 'found', { tabId: tab.id, requestId: result.requestId, query: this.findRequest.text, active: result.activeMatchOrdinal, total: result.matches, final: result.finalUpdate });
+      this.send(this.chrome, 'found', { tabId: tab.id, query: this.findRequest.text, active: result.activeMatchOrdinal, total: result.matches });
   }
 
   opened(wc: WebContents, foreground: boolean): WebContents {
@@ -1061,11 +1060,28 @@ export class ShellWindow implements TabHost {
     return this.newTab(undefined, wc, foreground);
   }
 
-  navigated(tab: Tab): void {
+  navigated(tab: Tab, sameDocument: boolean): void {
     if (!this.alive) return;
-    this.dropTabPermissions(tab.wc);
+    if (!sameDocument) this.dropAuth(tab);
     this.generations.set(tab.id, (this.generations.get(tab.id) ?? 0) + 1);
-    if (this.menu?.tab === tab || this.addressSession?.tab === tab.id) { this.addressSession = null; this.surfaces.close(false); }
+    if (this.menu?.tab === tab) this.surfaces.close(false);
+  }
+
+  loadStopped(tab: Tab): void {
+    if (this.alive && !tab.wc.isLoadingMainFrame()) this.dropAuth(tab);
+  }
+
+  /** An HTTP auth challenge belongs to the navigation that raised it, not to the document. */
+  private dropAuth(tab: Tab): void {
+    const auth = this.permissionQueue.find(p => p.kind === 'auth' && p.wc === tab.wc);
+    if (!auth) return;
+    const visible = this.auth === auth;
+    this.permissionQueue.finish(auth, false);
+    if (visible) this.closePromptSurface();
+  }
+
+  replaced(tab: Tab): void {
+    if (this.alive) this.dropTabPermissions(tab.wc);
   }
 
   private showMenu(kind: 'toolbar' | 'tab' | 'tabStrip' | 'page' | 'address' | 'shortcut', items: MenuEntry[] | (() => MenuEntry[]), anchor?: Rect, tab?: Tab, params?: Electron.ContextMenuParams): void {
@@ -1088,18 +1104,13 @@ export class ShellWindow implements TabHost {
   }
 
   openTabMenu(id: number, anchor: Rect): void {
-    if (!Number.isInteger(id) || !anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor;
-    const bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || width < 0 || height < 0 || x < 0 || y < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!Number.isInteger(id) || !fits(anchor, this.win.getContentBounds())) return;
     const tab = this.tabs.find(t => t.id === id);
     if (tab) this.showMenu('tab', tabMenu(tab.kind === 'web', tab.pinned, tab.state.muted, this.canReopenTab), anchor, tab);
   }
 
   openTabStripMenu(anchor: Rect): void {
-    if (!anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor, bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!fits(anchor, this.win.getContentBounds())) return;
     this.showMenu('tabStrip', () => tabStripMenu(this.host.tabLayout(), this.chromeHidden, this.htmlFullscreenTabId === null), anchor);
   }
 
@@ -1107,18 +1118,16 @@ export class ShellWindow implements TabHost {
 
   openShortcutMenu(id: number, anchor: Rect): void {
     const home = this.visibleHome === null ? undefined : this.homes.get(this.visibleHome);
-    if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id) || !anchor) return;
-    const page = home.getBounds(), { x, y, width, height } = anchor;
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > page.width || y + height > page.height) return;
+    if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id)) return;
+    const page = home.getBounds();
+    if (!fits(anchor, page)) return;
     if (this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
-    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + x, y: page.y + y, width, height });
+    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
     if (this.menu) this.menu.shortcutId = id;
   }
 
   openAddressMenu(anchor: Rect): void {
-    if (!anchor || typeof anchor !== 'object') return;
-    const { x, y, width, height } = anchor, bounds = this.win.getContentBounds();
-    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 || width < 0 || height < 0 || x + width > bounds.width || y + height > bounds.height) return;
+    if (!fits(anchor, this.win.getContentBounds())) return;
     this.showMenu('address', addressMenu(), anchor);
   }
 
@@ -1152,7 +1161,7 @@ export class ShellWindow implements TabHost {
         const active = this.active;
         void Promise.resolve().then(() => clipboard.readText()).catch(() => '').then(value => {
           if (!this.alive || this.active !== active) return;
-          const text = value.trim(); if (text) this.navigate(text); else this.focusPage();
+          const text = value.trim(); if (text) this.navigate(text, true); else this.focusPage();
         });
       } else {
         const wc = this.chrome.webContents;
@@ -1168,7 +1177,7 @@ export class ShellWindow implements TabHost {
       return;
     }
     if (menu.kind === 'toolbar') {
-      if (['tab.new', 'window.new', 'history.open', 'bookmarks.open', 'downloads.open', 'zoom.out', 'zoom.reset', 'zoom.in', 'window.hideChrome', 'window.fullscreen', 'page.print', 'settings.open', 'settings.about'].includes(id) && (!['zoom.out', 'zoom.reset', 'zoom.in', 'page.print'].includes(id) || this.current)) this.host.run(id as CommandId, this);
+      this.host.run(id as CommandId, this);
       return;
     }
     if (!tab || !this.tabs.includes(tab) || tab.wc.isDestroyed()) return;
@@ -1406,7 +1415,7 @@ export class ShellWindow implements TabHost {
     const compact = chromeMode === 'compact';
     const fill = chromeMode !== 'shown';
     const caption = captionHeight(layout, compact);
-    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLightPosition(layout));
+    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLights(layout));
     else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
     this.chrome.setVisible(!htmlFullscreen);
     // The edge is the entire native hit area while hidden. In other modes the page

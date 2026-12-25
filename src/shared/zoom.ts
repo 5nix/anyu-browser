@@ -10,7 +10,4 @@ export function zoomStep(value: number, direction: 1 | -1): number {
   return ZOOM_STEPS[Math.max(0, Math.min(ZOOM_STEPS.length - 1, index + direction))];
 }
 
-export function zoomOrigin(url: string): string | null {
-  try { const parsed = new URL(url); return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null' ? parsed.origin : null; }
-  catch { return null; }
-}
+export { normalizeSiteOrigin as zoomOrigin } from './ua.ts';

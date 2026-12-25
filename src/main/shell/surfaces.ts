@@ -1,5 +1,5 @@
-// What floats above the page. Every surface is an element of the window's overlay page: one
-// Modal surfaces cover the window; non-modal suggestions occupy only their measured bounds.
+// What floats above the page. Every surface is an element of the window's overlay page. A card
+// with a measured size bounds the view to itself; the prompt cards cover the window.
 import type { View, WebContents, WebContentsView } from 'electron';
 import type { Rect, ShellState, SurfaceName } from '../../shared/ipc.ts';
 
@@ -39,8 +39,6 @@ export class Surfaces {
     return this.open_ && { name: this.open_, generation: this.generation, anchor: this.anchors[this.open_] ?? { x: 0, y: 0, width: 0, height: 0 }, viewport: this.windowSize() };
   }
 
-  hasAnchor(name: SurfaceName): boolean { return !!this.anchors[name]; }
-
   anchor(name: SurfaceName): Rect | undefined { return this.anchors[name]; }
 
   toggle(name: SurfaceName): void {
@@ -56,10 +54,7 @@ export class Surfaces {
     if (anchor) this.anchors[name] = anchor;
     if (name !== 'permission' && name !== 'httpAuth' && name !== 'restoreSession') this.park();
     if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
-    if (!this.open_) {
-      this.focusBefore = this.focusedPage();
-      if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
-    }
+    if (!this.open_) this.focusBefore = this.focusedPage();
     this.generation++;
     this.open_ = name;
     if (name === 'permission' || name === 'httpAuth' || name === 'restoreSession') this.fullBounds();
@@ -125,7 +120,7 @@ export class Surfaces {
     this.overlay.setBounds({ x: 0, y: 0, width, height });
   }
 
-  setBounds(r: Rect, name: SurfaceName = 'suggestions', generation: number): boolean {
+  setBounds(r: Rect, name: SurfaceName, generation: number): boolean {
     if (this.disposed || this.open_ !== name || this.generation !== generation || !r || ![r.x, r.y, r.width, r.height].every(Number.isFinite)) return false;
     const { width, height } = this.windowSize();
     const anchor = name === 'suggestions' ? this.anchors.suggestions : undefined;

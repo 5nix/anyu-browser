@@ -4,7 +4,7 @@
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { startWorld } from './harness.mjs';
 import { click as cdpClick, devtoolsPort, evaluate, waitFor, withTarget } from './cdp.mjs';
@@ -200,30 +200,4 @@ test('set up later lands in the normal window; continue setup returns to the der
   await waitFor(async () => (await state()).setup.step === 'verify');
   await atStep('verify');
   assert.equal(await page("document.querySelector('#ext-port') === null && document.querySelector('[data-condition=node] small').textContent.includes('127.0.0.1:1')"), true);
-
-  // One overview of the built flow, composed in the page from the pictures above.
-  const files = (await readdir(shots)).filter((f) => /-light-1280\.png$/.test(f)).sort();
-  const images = await Promise.all(files.map(async (f) => [f.replace(/-light-1280\.png$/, ''), (await readFile(join(shots, f))).toString('base64')]));
-  const overview = await page(`(async () => {
-    const images = ${JSON.stringify(images)};
-    const cols = 4, w = 400, h = 250, gap = 16, label = 22;
-    const rows = Math.ceil(images.length / cols);
-    const canvas = new OffscreenCanvas(cols * (w + gap) + gap, rows * (h + label + gap) + gap);
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#e5e6e8'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.font = '13px system-ui'; ctx.fillStyle = '#1b1c1e';
-    for (const [i, [name, b64]] of images.entries()) {
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const x = gap + (i % cols) * (w + gap), y = gap + Math.floor(i / cols) * (h + label + gap);
-      ctx.drawImage(bitmap, x, y, w, h);
-      ctx.strokeStyle = 'rgb(0 0 0 / .15)'; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
-      ctx.fillText(name, x, y + h + 16);
-    }
-    const blob = await canvas.convertToBlob({ type: 'image/png' });
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    let s = ''; for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-    return btoa(s);
-  })()`);
-  await writeFile(join(shots, 'overview.png'), Buffer.from(overview, 'base64'));
 });

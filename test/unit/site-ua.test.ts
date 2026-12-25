@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { builtinUa, defaultUa, effectiveUa, isUaMode, isUaPreference, normalizeSiteOrigin } from '../../src/shared/ua.ts';
+import { builtinUa, effectiveUa, isUaMode, normalizeSiteOrigin } from '../../src/shared/ua.ts';
 import { buildIdentity, type PlatformHints } from '../../src/main/fingerprint.ts';
 import { applyUaHeaders, resolveRequestUaMode } from '../../src/main/site-ua.ts';
 import { defaultProfile } from '../../src/shared/profile.ts';
@@ -12,15 +12,11 @@ test('built-in defaults cover Google and YouTube sign-in origins while defaultin
   assert.equal(builtinUa('https://accounts.google.com'), 'electron');
   assert.equal(builtinUa('https://accounts.youtube.com'), 'electron');
   assert.equal(builtinUa('https://www.youtube.com'), null);
-  assert.equal(defaultUa('https://accounts.google.com'), 'electron');
-  assert.equal(defaultUa('https://accounts.youtube.com'), 'electron');
-  assert.equal(defaultUa('https://example.com'), 'chromium');
+  assert.equal(effectiveUa('https://example.com', null), 'chromium');
   assert.equal(effectiveUa('https://accounts.google.com', null), 'electron');
   assert.equal(effectiveUa('https://accounts.google.com', 'chromium'), 'chromium');
   assert.equal(effectiveUa('https://example.com', 'chrome'), 'chrome');
-  assert.equal(isUaMode('chrome'), true);
   assert.equal(isUaMode('custom'), false);
-  assert.equal(isUaPreference('default'), true);
 });
 
 test('normalizeSiteOrigin only accepts http and https origins', () => {
@@ -66,7 +62,6 @@ test('resolveRequestUaMode respects main-frame origin, explicit subresource over
   const tabModeOf = (id: number) => tabModes.get(id);
 
   assert.equal(resolveRequestUaMode({ url: 'https://accounts.google.com/signin', resourceType: 'mainFrame', webContentsId: 2 }, overrideOf, tabModeOf), 'electron');
-  assert.equal(resolveRequestUaMode({ url: 'https://accounts.youtube.com/accounts/SetSID', resourceType: 'mainFrame', webContentsId: 2 }, overrideOf, tabModeOf), 'electron');
   assert.equal(resolveRequestUaMode({ url: 'https://cdn.example/app.js', resourceType: 'script', webContentsId: 1 }, overrideOf, tabModeOf), 'chrome');
   assert.equal(resolveRequestUaMode({ url: 'https://accounts.google.com/gsi/client', resourceType: 'subFrame', webContentsId: 2 }, overrideOf, tabModeOf), 'electron');
   assert.equal(resolveRequestUaMode({ url: 'https://cdn.example/app.js', resourceType: 'script', webContentsId: 2 }, overrideOf, tabModeOf), 'chromium');

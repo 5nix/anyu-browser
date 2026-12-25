@@ -2,14 +2,13 @@
 import type { PermissionEntry, Permission } from '../../shared/ipc.ts';
 import { isUaMode, isUaPreference, normalizeSiteOrigin, type UaMode, type UaOverrideEntry, type UaPreference } from '../../shared/ua.ts';
 import { isZoom } from '../../shared/zoom.ts';
-import type { Store } from './db.ts';
+import { transaction, type Store } from './db.ts';
 export class SiteSettings {
   store: Store;
   constructor(store: Store) { this.store = store; }
   get<T>(origin: string, key: string, fallback: T): T { const row = this.store.prepare('SELECT value FROM site_settings WHERE origin=? AND key=?').get(origin,key); try { return row ? JSON.parse(String(row.value)) as T : fallback; } catch { return fallback; } }
   set(origin: string, key: string, value: unknown): void { this.store.prepare('INSERT INTO site_settings VALUES(?,?,?) ON CONFLICT(origin,key) DO UPDATE SET value=excluded.value').run(origin,key,JSON.stringify(value)); }
   delete(origin: string, key: string): void { this.store.prepare('DELETE FROM site_settings WHERE origin=? AND key=?').run(origin,key); }
-  all(origin: string): Record<string, unknown> { const result: Record<string, unknown> = Object.create(null); for (const row of this.store.prepare('SELECT key,value FROM site_settings WHERE origin=?').all(origin)) { try { result[String(row.key)] = JSON.parse(String(row.value)); } catch { /* Ignore malformed settings. */ } } return result; }
   getZoom(origin: string): number { try { const value = this.get<unknown>(origin, 'zoom', 100); return isZoom(value) ? value : 100; } catch { return 100; } }
   setZoom(origin: string, value: number): void { if (!isZoom(value)) throw new RangeError('Invalid zoom'); if (value === 100) this.delete(origin, 'zoom'); else this.set(origin, 'zoom', value); }
   getUa(origin: string): UaMode | null { try { const value = this.get<unknown>(origin, 'ua', null); return isUaMode(value) ? value : null; } catch { return null; } }
@@ -37,11 +36,7 @@ export class SiteSettings {
   }
   getPermission(origin: string, permission: string): 'allow' | 'deny' | null { const value = this.get<unknown>(origin, `permission:${permission}`, null); return value === 'allow' || value === 'deny' ? value : null; }
   setPermissions(origin: string, permissions: string[], decision: 'allow' | 'deny'): void {
-    this.store.db.exec('BEGIN');
-    try { for (const permission of permissions) this.set(origin, `permission:${permission}`, decision); this.store.db.exec('COMMIT'); }
-    catch (error) { this.store.db.exec('ROLLBACK'); throw error; }
+    transaction(this.store.db, () => { for (const permission of permissions) this.set(origin, `permission:${permission}`, decision); });
   }
   clearSiteData(origin: string): void { this.store.prepare("DELETE FROM site_settings WHERE origin=? AND key!='ua'").run(origin); }
-  clearOrigin(origin: string): void { this.store.prepare('DELETE FROM site_settings WHERE origin=?').run(origin); }
-  clearAll(): void { this.store.prepare('DELETE FROM site_settings').run(); }
 }

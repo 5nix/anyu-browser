@@ -39,7 +39,7 @@ async function world(t: import('node:test').TestContext) {
   profile.egressCountry = 'JP';
   profile.proxy.sources.push({ id: 's', name: 's', origin: { kind: 'text' }, nodes: [{ name: 'A', type: 'socks5' }, { name: 'B', type: 'socks5' }], updatedAt: null });
   profile.proxy.selected = { source: 's', node: 'A' };
-  const gk = new Gatekeeper({ binary: 'none', dir, ports: { browser: 1, probe: 2, controller: 3 }, secret: 'x', profile: () => profile, saveProxy: async () => {} });
+  const gk = new Gatekeeper({ binary: 'none', dir, ports: { browser: 1, probe: 2, controller: 3 }, secret: 'x', profile: () => profile, saveProxy: async (patch) => void Object.assign(profile.proxy, patch) });
   let inCore = selectedCoreName(profile.proxy);
   Object.defineProperty(gk, 'core', { value: { running: true } });
   (gk.controller as unknown as { selected: () => Promise<string> }).selected = async () => inCore;
@@ -117,7 +117,7 @@ test('per-node latency uses only the named proxies and caps requests in flight',
   assert.equal(calls.length, names.length);
 });
 
-test('testing one source preserves other delays and closes only for a timeout on its active node', async t => {
+test('testing one source preserves other delays and rechecks only for a timeout on its active node', async t => {
   const { gk, profile } = await world(t);
   profile.proxy.sources.push({
     id: 'other', name: 'other', origin: { kind: 'text' },
@@ -139,5 +139,53 @@ test('testing one source preserves other delays and closes only for a timeout on
   await gk.delays('s');
   assert.deepEqual(perNode.mock.calls[1].arguments, [[active, coreNodeName('s', 'B')], HEALTH_URL]);
   assert.deepEqual((await gk.nodes()).nodes.find(row => row.source === 'other')?.delay, { status: 'timeout' });
+  assert.equal(gk.open, false);
+  // The timeout is not sticky: the exit check that follows reopens the gate.
+  g.__traceFetch = async () => new Response('ip=198.51.100.9\nloc=jp\n');
+  for (let i = 0; i < 100 && !gk.open; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(gk.open, true);
+});
+
+test('a source the core rejects is not saved and leaves the gate open', async t => {
+  const { gk, profile } = await world(t);
+  Object.defineProperty(gk, 'core', { value: { running: true, check: async () => { throw new Error('rejected'); } } });
+  const before = structuredClone({ facts: gk.facts, proxy: profile.proxy });
+  await assert.rejects(gk.importSubscription('proxies: [{ name: X, type: nope }]', { kind: 'text' }, 'bad'), /rejected/);
+  assert.deepEqual({ facts: gk.facts, proxy: profile.proxy }, before);
+});
+
+test('choosing a node while paused saves it without calling the stopped core', async t => {
+  const { gk, profile } = await world(t);
+  Object.defineProperty(gk, 'core', { value: { running: false } });
+  gk.facts = reduceGate(gk.facts, { type: 'pause' });
+  t.mock.method(gk.controller, 'select', async () => { throw new Error('fetch failed'); });
+  await gk.select('s', 'B');
+  assert.deepEqual(profile.proxy.selected, { source: 's', node: 'B' });
+  assert.equal(gk.open, false);
+});
+
+test('pausing does not wait for the restart backoff of a crashed core', async t => {
+  const { gk } = await world(t);
+  Object.defineProperty(gk, 'core', { value: { running: false, stop: async () => {} } });
+  t.after(() => gk.quit());
+  const internals = gk as unknown as { backoff: number; onCoreExit: () => void };
+  internals.backoff = 3000;
+  internals.onCoreExit();
+  const started = Date.now();
+  await gk.pause();
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(gk.facts.core, 'down');
+});
+
+test('a periodic re-check that never ends closes the gate when the next one is due', async t => {
+  const { gk } = await world(t);
+  t.mock.method(gk.controller, 'reload', async () => {});
+  t.mock.method(gk.controller, 'closeConnections', async () => {});
+  const internals = gk as unknown as { reverify: () => void };
+  g.__traceFetch = () => new Promise(() => {});
+  internals.reverify();
+  assert.equal(gk.open, true);
+  internals.reverify();
+  for (let i = 0; i < 100 && gk.open; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(gk.open, false);
 });

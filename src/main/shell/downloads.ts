@@ -8,8 +8,6 @@ import type { Downloads as DownloadRepository } from '../store/downloads.ts';
 import type { DownloadAction, DownloadState } from '../../shared/ipc.ts';
 import { ensureDownloadsDirectory } from './downloads-dir.ts';
 
-export type DownloadFileActions = Pick<typeof electronShell, 'openPath' | 'showItemInFolder' | 'trashItem'>;
-
 function pathKey(path: string): string {
   const key = normalize(path);
   return process.platform === 'win32' ? key.toLowerCase() : key;
@@ -25,14 +23,10 @@ export class Downloads {
   private items = new Map<number, Electron.DownloadItem>();
   private trashing = new Set<string>();
 
-  constructor(private dir: string, private changed: () => void, private repo: DownloadRepository, private files: DownloadFileActions = electronShell, private fallbackDir?: string) {
+  constructor(private dir: string, private changed: () => void, private repo: DownloadRepository, private fallbackDir?: string) {
     repo.interruptUnfinished();
-    this.list = repo.list(-1).map(d => ({ id: d.id, name: d.name, path: d.path, paused: false, started: d.started, ended: d.ended, exists: existsSync(d.path), received: d.state === 'completed' ? d.total : 0, total: d.total, state: d.state === 'progressing' ? 'interrupted' : d.state as DownloadState['state'] }));
+    this.list = repo.list(-1).map(d => ({ id: d.id, name: d.name, path: d.path, paused: false, started: d.started, ended: d.ended, exists: false, received: d.state === 'completed' ? d.total : 0, total: d.total, state: d.state === 'progressing' ? 'interrupted' : d.state as DownloadState['state'] }));
     browserSession().on('will-download', (_e, item) => this.track(item));
-  }
-
-  get directory(): string {
-    return this.dir;
   }
 
   setDir(dir: string): void {
@@ -68,7 +62,6 @@ export class Downloads {
       this.items.delete(id);
       d.paused = false;
       d.state = state;
-      d.exists = existsSync(d.path);
       d.received = item.getReceivedBytes();
       d.total = item.getTotalBytes();
       d.ended = Date.now();
@@ -105,8 +98,8 @@ export class Downloads {
         return;
       }
       if (action === 'trash') return this.trashFile(d, key);
-      if (action === 'open') void this.files.openPath(d.path);
-      else this.files.showItemInFolder(d.path);
+      if (action === 'open') void electronShell.openPath(d.path);
+      else electronShell.showItemInFolder(d.path);
       return;
     }
     if (!item || d.state !== 'progressing') return;
@@ -125,7 +118,7 @@ export class Downloads {
     download.trashFailed = false;
     this.changed();
     try {
-      await this.files.trashItem(download.path);
+      await electronShell.trashItem(download.path);
     } catch {
       download.trashFailed = isFile(download.path);
     } finally {
@@ -136,13 +129,14 @@ export class Downloads {
   }
 
   clearRange(from: number, to: number): void {
-    const removed = this.list.filter(d => d.started >= from && d.started <= to);
-    for (const d of removed) { this.items.delete(d.id); this.repo.remove(d.id); }
-    this.list = this.list.filter(d => d.started < from || d.started > to);
+    const removed = new Set(this.list.filter(d => d.started >= from && d.started <= to && !this.items.has(d.id)));
+    for (const d of removed) this.repo.remove(d.id);
+    this.list = this.list.filter(d => !removed.has(d));
     this.changed();
   }
 
   clear(): void {
+    for (const item of this.items.values()) item.cancel();
     this.list = [];
     this.items.clear();
     this.changed();

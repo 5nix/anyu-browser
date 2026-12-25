@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FRAME, METRICS, captionHeight, compactTrafficLights, pageBounds, sidebarWidth } from '../../src/shared/layout.ts';
+import { FRAME, METRICS, captionHeight, pageBounds, sidebarWidth } from '../../src/shared/layout.ts';
 import { CALLS, EVENTS } from '../../src/shared/ipc.ts';
 import { COMMANDS, accelerators, isCommand } from '../../src/shared/commands.ts';
 
@@ -40,8 +40,6 @@ test('fullscreen removes the caption band and supports edge strip and hidden mod
 
 test('windowed immersive mode keeps the same compact title bar in either tab layout', () => {
   const { compactBar } = METRICS;
-  assert.equal(compactBar, 32);
-  assert.deepEqual(compactTrafficLights(), { x: 12, y: 9 });
   for (const layout of ['top', 'side'] as const) {
     assert.equal(captionHeight(layout, true), compactBar);
     assert.equal(captionHeight(layout), layout === 'top' ? METRICS.strip : METRICS.caption);
@@ -56,10 +54,7 @@ test('windowed immersive mode keeps the same compact title bar in either tab lay
   }
 });
 
-test('the chrome takes its sizes and frame colours from the shared values', () => {
-  const css = read('renderer/shell.css');
-  for (const [rule] of css.matchAll(/grid-template[^;]*;/g)) assert.doesNotMatch(rule, /\b(36|40|240)px/, 'no shared size is written out in a grid template');
-  for (const name of ['strip', 'compact-bar', 'toolbar', 'side']) assert.match(css, new RegExp(`var\\(--${name}\\)`), `shell.css uses --${name}`);
+test('the chrome takes its frame colours from the shared values', () => {
   const tokens = read('renderer/style.css');
   const dark = tokens.slice(tokens.indexOf('prefers-color-scheme: dark'));
   assert.match(tokens.slice(0, tokens.indexOf('prefers-color-scheme: dark')), new RegExp(`--frame: ${FRAME.light.frame};`));

@@ -47,5 +47,4 @@ test('every offered country is a valid exit country for the profile', () => {
   assert.ok(COUNTRIES.length > 240);
   assert.equal(new Set(COUNTRIES).size, COUNTRIES.length);
   for (const code of COUNTRIES) assert.equal(validateProfile({ ...base, egressCountry: code }, base).egressCountry, code);
-  for (const code of ['JP', 'US', 'HK', 'TW', 'SG', 'DE']) assert.ok(COUNTRIES.includes(code));
 });

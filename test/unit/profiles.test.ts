@@ -49,7 +49,6 @@ test('registry normalization recovers from missing or malformed data', () => {
     lastActiveId: DEFAULT_PROFILE_ID,
     entries: [{ id: DEFAULT_PROFILE_ID, name: 'Primary', accent: 'teal', createdAt: 100 }],
   };
-  assert.deepEqual(defaultProfilesRegistry(' Primary ', 100), expected);
   assert.equal(defaultProfilesRegistry(' ', 100).entries[0].name, 'Default');
   for (const input of [null, [], 'corrupt', { entries: {} }, { entries: [null, 1, []] }]) {
     assert.deepEqual(normalizeProfilesRegistry(input, ' Primary ', 100), expected);

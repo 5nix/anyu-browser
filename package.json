@@ -2,14 +2,13 @@
   "name": "anyu-browser",
   "productName": "Anyu",
   "private": true,
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "A privacy-isolated desktop browser whose only route out is a bundled proxy core.",
   "license": "MPL-2.0",
   "desktopName": "anyu-browser.desktop",
   "type": "module",
   "main": "dist/main.mjs",
   "scripts": {
-    "core": "node scripts/fetch-core.mjs",
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p .",
     "start": "npm run build && electron .",
@@ -21,21 +20,20 @@
     "electron": "45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "preact": "^11.2.0",
+    "tldts": "^7.6.4",
     "typescript": "^7.0.2",
     "yaml": "^2.9.1"
   },
   "build": {
     "appId": "app.anyu.browser",
-    "productName": "Anyu",
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "directories": {
       "output": "release"
     },
     "files": [
-      "dist/**",
-      "package.json"
+      "dist/**"
     ],
-    "asar": true,
     "extraResources": [
       {
         "from": "resources/proxy-core",
@@ -133,9 +131,5 @@
       ]
     },
     "publish": null
-  },
-  "dependencies": {
-    "preact": "^11.2.0",
-    "tldts": "^7.6.4"
   }
 }

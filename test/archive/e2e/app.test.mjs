@@ -89,7 +89,7 @@ test('fingerprint: profile values reach the main thread and every worker; nothin
   }
 });
 
-test('leak: with a host proxy present, the process tree only uses its own core; killing the core locks the gate', { skip: process.platform === 'darwin' ? 'strace is Linux-only' : false }, async (t) => {
+test('leak: with a host proxy present, the process tree only uses its own core; killing the core locks the gate', { skip: process.platform === 'linux' ? false : 'strace is Linux-only' }, async (t) => {
   // A host proxy client is "running": something listens on 7890. Cave must not use it.
   const decoy = await listenDecoy(7890);
   t.after(() => decoy.close());
@@ -393,11 +393,14 @@ test('closed gate queues search', async (t) => {
   const port = await devtoolsPort(w.log);
   const shell = (expr) => evaluate(port, (u) => u.endsWith('/shell.html'), expr);
   await shell('cave.pause()');
-  const count = w.fixture.requests.length;
   await shell("cave.navigate('red fox')");
-  assert.equal((await shell('cave.getState()')).gate.state, 'closed');
-  assert.equal(w.fixture.requests.length, count);
-  assert.ok(!(await shell('cave.getState()')).tabs.some(t => t.url.includes('duckduckgo.com')));
+  const state = await shell('cave.getState()');
+  assert.equal(state.gate.state, 'closed');
+  assert.ok(!state.tabs.some(t => t.url.includes('duckduckgo.com')));
+  assert.match(state.notice, /duckduckgo\.com/);
+  await shell('cave.resume()');
+  // The queued search now reaches the test node, which refuses every host outside .test.
+  await waitFor(() => w.socks.targets.some((target) => target.host === 'duckduckgo.com'), 45000);
 });
 
 test('new tab shortcuts persist and web content cannot open shell pages', async (t) => {
@@ -456,11 +459,10 @@ test('recovery: failed load retries through the proxy and internal page stays pr
   await waitFor(async () => !(await shell('cave.getState()')).recovery);
   await waitFor(() => evaluate(port, (u) => u.startsWith('http://retry.cave.test/'), 'document.body.textContent'));
   assert.ok(w.socks.targets.some((target) => target.host === 'retry.cave.test'));
-  const result = await evaluate(port, (u) => u.startsWith('http://retry.cave.test/'), `(() => { const f = document.createElement('iframe'); f.src = ${JSON.stringify(new URL('../../dist/renderer/internal-error.html', import.meta.url).href)}; document.body.append(f); return typeof window.cave; })()`);
-  assert.equal(result, 'undefined');
-  const frames = await withTarget(port, (u) => u.startsWith('http://retry.cave.test/'), (send) => send('Page.getFrameTree'));
-  assert.ok(!(frames.frameTree.childFrames ?? []).some((frame) => frame.frame.url.startsWith('file:')));
-  await evaluate(port, (u) => u.startsWith('http://retry.cave.test/'), `location.href = ${JSON.stringify(new URL('../../dist/renderer/internal-error.html', import.meta.url).href)}`);
+  // A blocked frame stays on about:blank; a loaded file: document is cross-origin and has no contentDocument.
+  const framed = await evaluate(port, (u) => u.startsWith('http://retry.cave.test/'), `new Promise((resolve) => { const f = document.createElement('iframe'); f.src = ${JSON.stringify(new URL('../../../dist/renderer/internal-error.html', import.meta.url).href)}; document.body.append(f); setTimeout(() => resolve(f.contentDocument?.URL ?? 'loaded'), 500); })`);
+  assert.equal(framed, 'about:blank');
+  await evaluate(port, (u) => u.startsWith('http://retry.cave.test/'), `location.href = ${JSON.stringify(new URL('../../../dist/renderer/internal-error.html', import.meta.url).href)}`);
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.match((await shell('cave.getState()')).tabs.find((tab) => tab.id === state.active).url, /^http:\/\/retry\.cave\.test\//);
   await shell(`cave.retryTab(${state.recovery.tabId}, ${state.recovery.generation})`);

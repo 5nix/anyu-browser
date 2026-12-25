@@ -39,7 +39,7 @@ function Status({ state, open }: { state: ShellState; open: boolean }) {
         {st !== 'open' && st !== 'paused' && <div class="status-reason" id="detail"><span>{state.gate.reason}</span><button id="restart" class="btn primary" disabled={st === 'checking'} onClick={() => cave.restartAndCheck()}><Icon name={st === 'checking' ? 'loader-circle' : 'refresh-cw'} className={st === 'checking' ? 'spin' : undefined} />{t(st === 'checking' ? 'statusCard.checking' : failed ? 'statusCard.recheck' : 'welcome.checkExit')}</button></div>}</div>
     </div>
     <ConditionList st={st} rows={cardRows} switchControl={{ busy, toggle }} />
-    <div class="status-clock"><span>{clockTime(now, state.locale, state.timezone, state.clock24Hour, true)}</span><span>{state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div>
+    <div class="status-clock"><span>{clockTime(now, state.locale, state.timezone, state.clock24Hour)}</span><span>{state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div>
     {others.length > 0 && <ul class="profiles-list">{others.map(p => <li key={p.id} class="profile-item">
       <Avatar name={p.name} accent={p.accent} />
       <div class="profile-meta">

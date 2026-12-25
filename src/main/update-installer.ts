@@ -1,7 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import { createHash, createPublicKey, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { accessSync, constants, createReadStream, lstatSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { access, chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { uptime } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parseSha256Sums, type UpdateInstallMode, type UpdateTarget } from '../shared/updates.ts';
 
@@ -15,11 +16,13 @@ export interface UpdateEnvironment extends UpdateTarget {
 }
 
 export interface PreparedUpdateInstall {
-  mode: UpdateInstallMode;
-  filePath: string;
   requiresQuit: boolean;
   launch: () => void | Promise<void>;
+  /** Removes the staged copy of an install that will not be launched. */
+  discard?: () => Promise<void>;
 }
+
+const STAGING_PREFIX = 'anyu-tx-';
 
 function findMacApp(execPath: string): string | null {
   const executable = resolve(execPath);
@@ -51,16 +54,13 @@ export function inspectUpdateEnvironment(overrides?: {
   execPath?: string;
   isPackaged?: boolean;
   runningUnderArm64Translation?: boolean;
-  publicKeyPem?: string | null;
 }): UpdateEnvironment {
-  const publicKeyPem = overrides?.publicKeyPem === undefined ? UPDATE_SIGNING_PUBLIC_KEY_PEM : overrides.publicKeyPem;
   const env: UpdateEnvironment = {
     platform: overrides?.platform ?? process.platform,
     arch: overrides?.arch ?? process.arch,
     execPath: overrides?.execPath ?? process.execPath,
     isPackaged: overrides?.isPackaged ?? false,
     runningUnderArm64Translation: overrides?.runningUnderArm64Translation,
-    signatureEnforced: publicKeyPem !== null,
     macAppPath: null,
   };
   if (env.platform === 'darwin') {
@@ -100,12 +100,6 @@ export async function sha256File(filePath: string): Promise<string> {
   return hash.digest('hex');
 }
 
-export function verifyChecksumHex(actualHex: string, expectedHex: string): boolean {
-  const sha256Hex = /^[0-9a-fA-F]{64}$/;
-  return sha256Hex.test(actualHex) && sha256Hex.test(expectedHex)
-    && timingSafeEqual(Buffer.from(actualHex, 'hex'), Buffer.from(expectedHex, 'hex'));
-}
-
 export async function verifyUpdatePackage(opts: {
   filePath: string;
   assetName: string;
@@ -122,14 +116,14 @@ export async function verifyUpdatePackage(opts: {
   const expected = parseSha256Sums(Buffer.from(opts.checksumsBytes).toString('utf8')).get(opts.assetName);
   if (!expected) return { ok: false, kind: 'checksum' };
   const sha256 = await sha256File(opts.filePath);
-  if (!verifyChecksumHex(sha256, expected)) return { ok: false, kind: 'checksum' };
+  if (sha256 !== expected) return { ok: false, kind: 'checksum' };
   return { ok: true, sha256, verifiedSignature };
 }
 
 const MALFORMED_INSTALL_LOCK_TTL_MS = 10 * 60 * 1000;
 
 function installLockContents(pid: number): string {
-  return JSON.stringify({ pid, startedAt: Date.now() });
+  return JSON.stringify({ pid });
 }
 
 function readInstallLockPid(contents: string): number | null {
@@ -141,13 +135,18 @@ function readInstallLockPid(contents: string): number | null {
   }
 }
 
-function isProcessAlive(pid: number): boolean {
+export function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
+}
+
+/** After a restart another process, often one that never ends, can have the PID in a file an earlier session left. */
+export function writtenBeforeBoot(mtimeMs: number): boolean {
+  return mtimeMs < Date.now() - uptime() * 1000;
 }
 
 const WINDOWS_FS_CONTENTION = new Set(['EPERM', 'EBUSY', 'EACCES']);
@@ -236,7 +235,8 @@ export async function acquireInstallLock(updatesDir: string, pid = process.pid):
   try {
     const entry = await lstat(lockPath);
     const owner = entry.isFile() ? readInstallLockPid(await readFile(lockPath, 'utf8')) : null;
-    const stale = owner === null ? Date.now() - entry.mtimeMs > MALFORMED_INSTALL_LOCK_TTL_MS : !isProcessAlive(owner);
+    const stale = owner === null ? Date.now() - entry.mtimeMs > MALFORMED_INSTALL_LOCK_TTL_MS
+      : !isProcessAlive(owner) || writtenBeforeBoot(entry.mtimeMs);
     if (!stale) return null;
     const current = await lstat(lockPath);
     if (entry.dev !== current.dev || entry.ino !== current.ino || entry.mtimeMs !== current.mtimeMs) return null;
@@ -254,39 +254,78 @@ export async function releaseInstallLock(lockPath: string): Promise<void> {
   await rm(lockPath, { force: true });
 }
 
+/**
+ * Removes the staged copies that installs which never finished left behind. A running install holds
+ * the lock, through the app and then through its helper, so nothing is removed while one is alive.
+ */
+export async function removeStaleStaging(updatesDir: string, macAppPath: string | null): Promise<void> {
+  const lockPath = await acquireInstallLock(updatesDir);
+  if (!lockPath) return;
+  try {
+    const stagingRoot = join(updatesDir, 'staging');
+    // On another volume than the updates directory, a macOS install is staged next to the app.
+    for (const dir of macAppPath ? [stagingRoot, dirname(macAppPath)] : [stagingRoot]) {
+      for (const name of await readdir(dir).catch(() => [])) {
+        const path = join(dir, name);
+        if (dir !== stagingRoot && !name.startsWith(STAGING_PREFIX)) continue;
+        // The old app, opened by hand from the backup of a failed swap, must not delete itself.
+        if (macAppPath?.startsWith(path + sep)) continue;
+        await rm(path, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+  } finally {
+    await releaseInstallLock(lockPath);
+  }
+}
+
 export function buildMacSwapScript(): string {
   return `#!/bin/sh
-trap 'rm -f "$0" \${7:+"$7"}' 0
+# Named: inside a function, which give_up exits from, the script's arguments are not visible.
+lock=$7
+trap 'rm -f "$0" \${lock:+"$lock"}' 0
+
+target=$2
+backup=$4
+profile=$5
+tx=$6
+open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
+
+open_app() {
+  if [ -n "$profile" ]; then
+    "$open_cmd" -n "$target" --args "--profile-id=$profile"
+  else
+    "$open_cmd" -n "$target"
+  fi
+}
+
+# Anyu has quit by now: bring the old app back. The staging goes unless it holds its only copy.
+give_up() {
+  [ ! -d "$target" ] || open_app
+  [ -e "$backup" ] || rm -rf "$tx"
+  exit 1
+}
 
 waited=0
 while kill -0 "$1" 2>/dev/null; do
-  [ "$waited" -lt 150 ] || exit 1
+  [ "$waited" -lt 150 ] || give_up
   sleep 0.2
   waited=$((waited + 1))
 done
 
-[ -d "$2" ] && [ -d "$3" ] || exit 1
-[ ! -e "$4" ] || exit 1
-mv "$2" "$4" || exit 1
-if ! mv "$3" "$2"; then
-  mv "$4" "$2"
-  exit 1
+[ -d "$target" ] && [ -d "$3" ] || give_up
+[ ! -e "$backup" ] || give_up
+mv "$target" "$backup" || give_up
+if ! mv "$3" "$target"; then
+  mv "$backup" "$target"
+  give_up
 fi
 
-xattr -dr com.apple.quarantine "$2" 2>/dev/null || true
-if [ "$ANYU_UPDATE_NO_RELAUNCH" != 1 ]; then
-  open_cmd=\${ANYU_UPDATE_OPEN_CMD:-open}
-  if [ -n "$5" ]; then
-    "$open_cmd" -n "$2" --args "--profile-id=$5"
-  else
-    "$open_cmd" -n "$2"
-  fi
-  if [ "$?" -ne 0 ]; then
-    rm -rf "$2" && mv "$4" "$2" && rm -rf "$6"
-    exit 1
-  fi
+xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+if ! open_app; then
+  rm -rf "$target" && mv "$backup" "$target"
+  give_up
 fi
-rm -rf "$4" "$6"
+rm -rf "$backup" "$tx"
 `;
 }
 
@@ -335,8 +374,12 @@ try {
     }
   }
 
-  $installer = Start-Process -FilePath $InstallerPath -ArgumentList "$scope /S /D=$installDir" -Wait -PassThru
-  if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
+  $exitCode = 1
+  try {
+    $exitCode = (Start-Process -FilePath $InstallerPath -ArgumentList "$scope /S /D=$installDir" -Wait -PassThru).ExitCode
+  } catch {
+    # A refused permission prompt lands here: the old version is still in place and is reopened below.
+  }
   if (!(Test-Path -LiteralPath $ExecPath -PathType Leaf)) { exit 1 }
 
   if ($ProfileId) {
@@ -344,6 +387,7 @@ try {
   } else {
     Start-Process -FilePath $ExecPath
   }
+  exit $exitCode
 } finally {
   if ($TxDir) {
     Remove-Item -LiteralPath $TxDir -Recurse -Force -ErrorAction SilentlyContinue
@@ -386,7 +430,7 @@ async function extractMacApp(filePath: string, stageDir: string, appName: string
 }
 
 async function verifyInstallChecksum(filePath: string, expectedSha256: string): Promise<void> {
-  if (!verifyChecksumHex(await sha256File(filePath), expectedSha256)) {
+  if (await sha256File(filePath) !== expectedSha256) {
     throw Object.assign(new Error('Update package checksum mismatch at install time'), { code: 'UPDATE_CHECKSUM_MISMATCH' });
   }
 }
@@ -423,11 +467,9 @@ export async function prepareUpdateInstall(opts: {
   filePath: string;
   expectedSha256: string;
   verifiedSignature?: boolean;
-  tag: string;
   stagingRoot: string;
   env: UpdateEnvironment;
   profileId: string;
-  pid?: number;
   lockPath?: string;
   openPath?: (path: string) => Promise<string> | void;
   showItemInFolder?: (path: string) => void;
@@ -438,7 +480,7 @@ export async function prepareUpdateInstall(opts: {
   if (mode !== 'mac-app' && mode !== 'win-nsis') {
     await verifyInstallChecksum(filePath, opts.expectedSha256);
     return {
-      mode, filePath, requiresQuit: false,
+      requiresQuit: false,
       launch: mode === 'mac-dmg' ? async () => {
         const error = await opts.openPath?.(filePath);
         if (typeof error === 'string' && error.trim()) throw new Error(error);
@@ -451,7 +493,7 @@ export async function prepareUpdateInstall(opts: {
   }
 
   const stagingRoot = resolve(opts.stagingRoot);
-  const pid = String(opts.pid ?? process.pid);
+  const pid = String(process.pid);
   const lockPath = opts.lockPath ?? '';
   const { macAppPath, macCanReplace } = opts.env;
   if (mode === 'mac-app' && (!macAppPath || !macCanReplace)) throw new Error('The current app bundle cannot be replaced');
@@ -464,7 +506,8 @@ export async function prepareUpdateInstall(opts: {
     if ((await stat(stagingRoot)).dev !== (await stat(appParent)).dev) baseDir = appParent;
   }
 
-  const txDir = await mkdtemp(join(baseDir, 'tx-'));
+  const txDir = await mkdtemp(join(baseDir, STAGING_PREFIX));
+  const discard = () => rm(txDir, { recursive: true, force: true }).catch(() => {});
   try {
     await chmod(txDir, 0o700);
     const txFile = join(txDir, basename(filePath));
@@ -482,7 +525,8 @@ export async function prepareUpdateInstall(opts: {
       const scriptPath = join(txDir, 'apply-update.sh');
       await writeFile(scriptPath, buildMacSwapScript(), { flag: 'wx', mode: 0o700 });
       return {
-        mode, filePath, requiresQuit: true,
+        requiresQuit: true,
+        discard,
         launch: () => launchInstallHelper('/bin/sh', [
           scriptPath, pid, macAppPath, stagedApp, backupApp, opts.profileId, txDir, lockPath,
         ], txDir, lockPath),
@@ -492,7 +536,8 @@ export async function prepareUpdateInstall(opts: {
     const scriptPath = join(txDir, 'apply-update.ps1');
     await writeFile(scriptPath, buildWindowsInstallScript(), { flag: 'wx', mode: 0o700 });
     return {
-      mode, filePath, requiresQuit: true,
+      requiresQuit: true,
+      discard,
       launch: () => launchInstallHelper('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
         '-File', scriptPath, '-TargetPid', pid, '-InstallerPath', txFile,
@@ -500,7 +545,7 @@ export async function prepareUpdateInstall(opts: {
       ], txDir, lockPath),
     };
   } catch (error) {
-    await rm(txDir, { recursive: true, force: true }).catch(() => {});
+    await discard();
     throw error;
   }
 }

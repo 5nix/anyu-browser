@@ -1,4 +1,5 @@
 import type { Bookmarks } from '../store/bookmarks.ts';
+import { transaction } from '../store/db.ts';
 
 export type ImportNode = { kind: 'folder' | 'link'; title: string; url: string | null; children: ImportNode[] };
 export const MAX_BOOKMARK_FILE = 5 * 1024 * 1024;
@@ -38,9 +39,7 @@ export function parseBookmarks(html: string): { nodes: ImportNode[]; skipped: nu
 }
 
 export function insertBookmarks(bookmarks: Bookmarks, nodes: ImportNode[], title: string): number {
-  const db = bookmarks.store.db;
-  db.exec('BEGIN');
-  try {
+  return transaction(bookmarks.store.db, () => {
     const insert = bookmarks.store.prepare('INSERT INTO bookmarks(parent,position,kind,title,url,created) VALUES(?,?,?,?,?,?)');
     const root = Number(insert.run(null, bookmarks.children(null).length, 'folder', title, null, Date.now()).lastInsertRowid);
     let added = 0;
@@ -50,6 +49,6 @@ export function insertBookmarks(bookmarks: Bookmarks, nodes: ImportNode[], title
       if (node.kind === 'folder') append(node.children, id);
     });
     append(nodes, root);
-    db.exec('COMMIT'); return added;
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    return added;
+  });
 }

@@ -9,6 +9,5 @@
 - `anyu-mark.svg` / `anyu-mark-small.svg`：标准和小尺寸单色标志，使用 `currentColor`。
 - `anyu-mark-white.svg`：深色背景使用的白色标志。
 - `anyu-lockup.svg` / `anyu-lockup-white.svg`：浅色和深色背景使用的标志与字标组合。
-- `anyu-preview.html`：本地静态预览，无外部依赖。
 
 全部 SVG 为纯矢量，不含位图、滤镜、渐变或文字节点。标准版用于较大尺寸，小尺寸版用于 16 / 32px 图标。

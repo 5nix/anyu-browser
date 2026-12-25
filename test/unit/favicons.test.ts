@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { openStore, Favicons, faviconOrigin, faviconType, FAVICON_CACHE_BYTES, FAVICON_MAX_BYTES, migrations, FAVICON_MAX_AGE, clearBrowsingData } from '../../src/main/store/index.ts';
+import { openStore, Favicons, faviconOrigin, faviconType, FAVICON_CACHE_BYTES, FAVICON_MAX_BYTES, migrations, FAVICON_MAX_AGE, Sessions, clearBrowsingData } from '../../src/main/store/index.ts';
 
 test('favicon URLs and types accept web image inputs only', () => {
   assert.equal(faviconOrigin('https://example.com/a'), 'https://example.com');
@@ -99,7 +99,7 @@ test('favicon cap counts shared blobs once and evicts the oldest mappings', () =
   } finally { store.close(); }
 });
 
-test('migration v5 preserves v4 origin icons and deduplicates identical content', () => {
+test('migration v5 preserves v4 sessions and origin icons and deduplicates identical content', () => {
   const dir = mkdtempSync(join(tmpdir(), 'anyu-favicons-'));
   try {
     const file = join(dir, 'store.db');
@@ -110,12 +110,14 @@ test('migration v5 preserves v4 origin icons and deduplicates identical content'
       const insert = legacy.prepare('INSERT INTO favicons VALUES(?,?,?)');
       insert.run('https://example.com', Buffer.from('legacy'), 1);
       insert.run('https://www.example.com', Buffer.from('legacy'), 2);
+      legacy.exec(`INSERT INTO sessions(saved,data) VALUES(1,'{"version":1}')`);
     } finally { legacy.close(); }
 
     const store = openStore(file);
     try {
       const cache = new Favicons(store);
       assert.equal(store.prepare('PRAGMA user_version').get()?.user_version, 5);
+      assert.deepEqual(new Sessions(store).latest(), { version: 1 });
       assert.equal(cache.get('https://example.com/app', 2), icon('legacy'));
       assert.equal(cache.get('https://example.com/app', 1 + FAVICON_MAX_AGE), null);
       assert.equal(store.prepare('SELECT COUNT(*) AS count FROM favicon_blobs').get()?.count, 1);

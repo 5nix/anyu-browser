@@ -1,24 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ProfileStore } from '../../src/main/profile.ts';
-
-test('store migrates the legacy profile and definitions together and persists the new shape', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'cave-profile-'));
-  try {
-    await writeFile(join(dir, 'profile.json'), JSON.stringify({ proxy: { subscriptionUrl: 'https://example.test/sub', subscriptionVia: 'proxy', selectedNode: 'Node 01' } }));
-    await writeFile(join(dir, 'subscription.yaml'), 'proxies:\n  - name: Node 01\n    type: ss\n    server: example.test\n');
-    const store = await ProfileStore.open(dir);
-    assert.deepEqual(store.current.proxy.selected, { source: 'legacy', node: 'Node 01' });
-    assert.equal(store.current.proxy.sources[0].nodes[0].server, 'example.test');
-    const reopened = await ProfileStore.open(dir);
-    assert.deepEqual(reopened.current.proxy, store.current.proxy);
-    assert.deepEqual(JSON.parse(await readFile(join(dir, 'profile.json'), 'utf8')).proxy, store.current.proxy);
-    await assert.rejects(readFile(join(dir, 'subscription.yaml')));
-  } finally { await rm(dir, { recursive: true, force: true }); }
-});
 
 test('existing sources, external ports and exit countries complete setup only during migration', async () => {
   const { defaultProfile, normalizeProfile } = await import('../../src/shared/profile.ts');
@@ -41,5 +26,21 @@ test('a configured profile from before setup is written back with setup finished
     const store = await ProfileStore.open(dir);
     assert.equal(store.current.setup.finished, true);
     assert.equal(JSON.parse(await readFile(join(dir, 'profile.json'), 'utf8')).setup.finished, true);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('saves made at the same moment all succeed and the file keeps every one', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'cave-save-'));
+  try {
+    const store = await ProfileStore.open(dir);
+    await chmod(store.file, 0o644);
+    await Promise.all([store.update({ egressCountry: 'JP' }), store.update({ notifications: true })]);
+    const saved = JSON.parse(await readFile(store.file, 'utf8'));
+    assert.deepEqual([saved.egressCountry, saved.notifications], ['JP', true]);
+    if (process.platform !== 'win32') assert.equal((await stat(store.file)).mode & 0o777, 0o600);
+    // A directory in the way of the temp file makes the save fail.
+    await mkdir(store.file + '.tmp');
+    await assert.rejects(store.update({ egressCountry: 'US' }));
+    assert.equal(store.current.egressCountry, 'JP');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

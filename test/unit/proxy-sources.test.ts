@@ -4,13 +4,6 @@ import { normalizeProxySources } from '../../src/shared/profile.ts';
 
 const node = { name: 'Node 01', type: 'ss', server: 'example.invalid' };
 
-test('legacy subscription retains its definitions and selected node', () => {
-  const result = normalizeProxySources({ subscriptionUrl: 'https://example.invalid/sub', subscriptionVia: 'proxy', selectedNode: 'Node 01' }, [node]);
-  assert.deepEqual(result.sources[0], { id: 'legacy', name: 'example.invalid', origin: { kind: 'subscription', url: 'https://example.invalid/sub', via: 'proxy' }, nodes: [node], updatedAt: null });
-  assert.deepEqual(result.selected, { source: 'legacy', node: 'Node 01' });
-  assert.equal(normalizeProxySources({ selectedNode: 'missing' }, [node]).selected, null);
-});
-
 test('new source selections distinguish identical names', () => {
   const source = (id: string) => ({ id, name: id, origin: { kind: 'text' }, nodes: [node], updatedAt: 42 });
   const result = normalizeProxySources({ sources: [source('a'), source('b')], selected: { source: 'b', node: 'Node 01' } });

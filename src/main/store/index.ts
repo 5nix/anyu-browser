@@ -9,8 +9,8 @@ export * from './site-settings.ts';
 export * from './downloads.ts';
 export * from './shortcuts.ts';
 export * from './favicons.ts';
-import type { Store } from './db.ts';
-export function clearBrowsingData(store: Store): void { store.db.exec('BEGIN'); try { store.db.exec('DELETE FROM history_visits; DELETE FROM history; DELETE FROM closed_tabs; DELETE FROM sessions; DELETE FROM downloads; DELETE FROM shortcuts; DELETE FROM site_settings; DELETE FROM favicon_blobs'); store.db.exec('COMMIT'); } catch (e) { store.db.exec('ROLLBACK'); throw e; } }
+import { transaction, type Store } from './db.ts';
+export function clearBrowsingData(store: Store): void { transaction(store.db, () => store.db.exec('DELETE FROM history_visits; DELETE FROM history; DELETE FROM closed_tabs; DELETE FROM sessions; DELETE FROM downloads; DELETE FROM shortcuts; DELETE FROM site_settings; DELETE FROM favicon_blobs')); }
 // SQLite keeps freed pages in the file, and the full-text index keeps deleted terms until its
 // segments are merged. Optional work: a busy or full disk leaves the data as it was.
 export function compact(store: Store): void {

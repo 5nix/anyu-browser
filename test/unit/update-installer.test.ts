@@ -12,7 +12,7 @@ import {
   inspectUpdateEnvironment,
   prepareUpdateInstall,
   releaseInstallLock,
-  verifyChecksumHex,
+  removeStaleStaging,
   verifyChecksumsSignature,
   verifyUpdatePackage,
 } from '../../src/main/update-installer.ts';
@@ -41,15 +41,16 @@ function tempDir(t: TestContext): string {
 }
 
 test('allows release assets and official HTTPS download redirects', () => {
-  const assetUrl = `${downloadUrl}Anyu-0.7.1-mac-arm64.zip`;
-  assert.equal(isAllowedGithubAssetUrl(assetUrl), true);
+  const name = 'Anyu-0.7.1-mac-arm64.zip';
+  const assetUrl = `${downloadUrl}${name}`;
+  assert.equal(isAllowedGithubAssetUrl(assetUrl, tag, name), true);
   assert.equal(isAllowedGithubDownloadUrl(assetUrl), true);
   assert.equal(isAllowedGithubDownloadUrl(releaseRecord.html_url), true);
-  assert.equal(isAllowedGithubAssetUrl(releaseRecord.html_url), false);
+  assert.equal(isAllowedGithubAssetUrl(releaseRecord.html_url, tag, name), false);
   for (const host of ['objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com']) {
     const url = `https://${host}/asset?token=example`;
     assert.equal(isAllowedGithubDownloadUrl(url), true);
-    assert.equal(isAllowedGithubAssetUrl(url), false);
+    assert.equal(isAllowedGithubAssetUrl(url, tag, name), false);
   }
   for (const url of [
     undefined, 'not a URL', assetUrl.replace('https:', 'http:'),
@@ -57,7 +58,7 @@ test('allows release assets and official HTTPS download redirects', () => {
     assetUrl.replace('anyu-browser/', 'anyu-browser-copy/'),
     'http://objects.githubusercontent.com/asset', 'https://github.com/other/project/releases/download/v1/file.zip',
   ]) {
-    assert.equal(isAllowedGithubAssetUrl(url), false);
+    assert.equal(isAllowedGithubAssetUrl(url, tag, name), false);
     assert.equal(isAllowedGithubDownloadUrl(url), false);
   }
 });
@@ -100,12 +101,6 @@ test('parses valid release assets and their checksum metadata', () => {
   assert.deepEqual(release.assets, [checksums, signature, empty]);
   assert.equal(release.checksumsUrl, checksums.url);
   assert.equal(release.checksumsSigUrl, signature.url);
-
-  const legacyRelease = pickLatestRelease([releaseRecord], '0.7.0');
-  assert.ok(legacyRelease);
-  assert.deepEqual(legacyRelease.assets, []);
-  assert.equal(legacyRelease.checksumsUrl, null);
-  assert.equal(legacyRelease.checksumsSigUrl, null);
 });
 
 test('selects artifacts by platform, effective architecture, and installation mode', () => {
@@ -127,41 +122,41 @@ test('selects artifacts by platform, effective architecture, and installation mo
   const macArm = { platform: 'darwin', arch: 'arm64', macCanReplace: true };
   const macIntel = { platform: 'darwin', arch: 'x64', macCanReplace: true };
   const windows = { platform: 'win32', arch: 'x64' };
-  assert.deepEqual(selectUpdateAsset(release, macArm), { asset: armZip, fallbackAsset: armDmg, installMode: 'mac-app' });
-  assert.deepEqual(selectUpdateAsset(release, macIntel), { asset: intelZip, fallbackAsset: intelDmg, installMode: 'mac-app' });
+  assert.deepEqual(selectUpdateAsset(release, macArm), { asset: armZip, installMode: 'mac-app' });
+  assert.deepEqual(selectUpdateAsset(release, macIntel), { asset: intelZip, installMode: 'mac-app' });
   assert.deepEqual(selectUpdateAsset(release, { ...macIntel, runningUnderArm64Translation: true }), {
-    asset: armZip, fallbackAsset: armDmg, installMode: 'mac-app',
+    asset: armZip, installMode: 'mac-app',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...macArm, macCanReplace: false }), {
-    asset: armDmg, fallbackAsset: armZip, installMode: 'mac-dmg',
+    asset: armDmg, installMode: 'mac-dmg',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [armDmg] }, macArm), {
-    asset: armDmg, fallbackAsset: null, installMode: 'mac-dmg',
+    asset: armDmg, installMode: 'mac-dmg',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [armZip] }, { ...macArm, macCanReplace: false }), {
-    asset: armZip, fallbackAsset: null, installMode: 'manual',
+    asset: armZip, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...windows, winInstallKind: 'nsis' }), {
-    asset: winExe, fallbackAsset: winZip, installMode: 'win-nsis',
+    asset: winExe, installMode: 'win-nsis',
   });
   assert.deepEqual(selectUpdateAsset(release, { ...windows, winInstallKind: 'portable' }), {
-    asset: winZip, fallbackAsset: winExe, installMode: 'win-portable',
+    asset: winZip, installMode: 'win-portable',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [winExe] }, { ...windows, winInstallKind: 'portable' }), {
-    asset: winExe, fallbackAsset: null, installMode: 'manual',
+    asset: winExe, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [winZip] }, windows), {
-    asset: winZip, fallbackAsset: null, installMode: 'win-portable',
+    asset: winZip, installMode: 'win-portable',
   });
   const linux = { platform: 'linux', arch: 'x64' };
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [linuxDeb, amd64Deb, arm64Deb] }, linux), {
-    asset: amd64Deb, fallbackAsset: null, installMode: 'manual',
+    asset: amd64Deb, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset({ ...release, assets: [amd64Deb, arm64Deb] }, { ...linux, arch: 'arm64' }), {
-    asset: arm64Deb, fallbackAsset: null, installMode: 'manual',
+    asset: arm64Deb, installMode: 'manual',
   });
   assert.deepEqual(selectUpdateAsset(release, linux), {
-    asset: linuxDeb, fallbackAsset: null, installMode: 'manual',
+    asset: linuxDeb, installMode: 'manual',
   });
   assert.equal(selectUpdateAsset({ ...release, assets: decoys }, macArm), null);
   assert.equal(selectUpdateAsset(release, { ...windows, arch: 'arm64' }), null);
@@ -193,8 +188,6 @@ test('verifies the exact package checksum and requires an Ed25519 signature when
     ok: false, kind: 'checksum',
   });
   assert.deepEqual(await verifyUpdatePackage({ ...options, assetName: 'anyu.zip' }), { ok: false, kind: 'checksum' });
-  assert.equal(verifyChecksumHex(sha256, sha256.toUpperCase()), true);
-  assert.equal(verifyChecksumHex(sha256, sha256.slice(1)), false);
 
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
   const publicKeyPem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
@@ -248,7 +241,7 @@ function installFixture(t: TestContext) {
   writeFileSync(filePath, stagedBytes);
   const expectedSha256 = createHash('sha256').update(stagedBytes).digest('hex');
   const env = inspectUpdateEnvironment({ platform: 'win32' });
-  return { root, name, stagedBytes, opts: { env, filePath, expectedSha256, verifiedSignature: true, tag, stagingRoot: join(root, 'staging'), profileId: 'default' } };
+  return { root, name, stagedBytes, opts: { env, filePath, expectedSha256, verifiedSignature: true, stagingRoot: join(root, 'staging'), profileId: 'default' } };
 }
 
 test('refuses automatic installation modes when Ed25519 signature was not verified', async t => {
@@ -274,7 +267,7 @@ test('prepares each NSIS install in a distinct directory with its own package an
   const dirs = readdirSync(opts.stagingRoot);
   assert.equal(dirs.length, 2);
   for (const dir of dirs) {
-    assert.match(dir, /^tx-/);
+    assert.match(dir, /^anyu-tx-/);
     const txDir = join(opts.stagingRoot, dir);
     if (process.platform !== 'win32') assert.equal(statSync(txDir).mode & 0o777, 0o700);
     assert.equal(readFileSync(join(txDir, name), 'utf8'), stagedBytes);
@@ -327,8 +320,10 @@ test('install locks reject a live owner and let only one contender recover a dea
   assert.ok(lockPath);
   const owner = JSON.parse(readFileSync(lockPath, 'utf8'));
   assert.equal(owner.pid, process.pid);
-  assert.ok(Number.isFinite(owner.startedAt));
   assert.equal(await acquireInstallLock(root), null);
+  // Left by a session before the last restart: the PID now belongs to another process.
+  utimesSync(lockPath, 0, 0);
+  assert.equal(await acquireInstallLock(root), lockPath);
   await releaseInstallLock(lockPath);
   assert.equal(existsSync(lockPath), false);
 
@@ -353,10 +348,30 @@ test('install locks reject a live owner and let only one contender recover a dea
   await releaseInstallLock(lockPath);
 });
 
-for (const { name, stagedAppExists, noRelaunch, succeeds } of [
-  { name: 'renames the staged macOS app into place', stagedAppExists: true, noRelaunch: true, succeeds: true },
-  { name: 'preserves the current macOS app when staging is missing', stagedAppExists: false, noRelaunch: true, succeeds: false },
-  { name: 'restores the original macOS app when relaunch fails', stagedAppExists: true, noRelaunch: false, succeeds: false },
+test('removes left-over staging only while no install holds the lock', async t => {
+  const root = tempDir(t);
+  const updatesDir = join(root, 'updates');
+  const staged = join(updatesDir, 'staging', 'anyu-tx-a');
+  const besideApp = join(root, 'anyu-tx-b');
+  const unrelated = join(root, 'tx-other');
+  for (const dir of [staged, besideApp, unrelated]) mkdirSync(dir, { recursive: true });
+  const app = join(root, 'Anyu.app');
+
+  const lockPath = await acquireInstallLock(updatesDir);
+  assert.ok(lockPath);
+  await removeStaleStaging(updatesDir, app);
+  assert.deepEqual([staged, besideApp].map(dir => existsSync(dir)), [true, true]);
+
+  await releaseInstallLock(lockPath);
+  await removeStaleStaging(updatesDir, app);
+  assert.deepEqual([staged, besideApp, unrelated].map(dir => existsSync(dir)), [false, false, true]);
+  assert.equal(existsSync(lockPath), false);
+});
+
+for (const { name, stagedAppExists, relaunchFails, succeeds } of [
+  { name: 'renames the staged macOS app into place', stagedAppExists: true, relaunchFails: false, succeeds: true },
+  { name: 'preserves the current macOS app when staging is missing', stagedAppExists: false, relaunchFails: false, succeeds: false },
+  { name: 'restores the original macOS app when relaunch fails', stagedAppExists: true, relaunchFails: true, succeeds: false },
 ]) {
   test(name, { skip: process.platform === 'win32' }, t => {
     const root = tempDir(t);
@@ -375,14 +390,17 @@ for (const { name, stagedAppExists, noRelaunch, succeeds } of [
     }
     const expectedInode = statSync(succeeds ? stagedApp : targetApp).ino;
     writeFileSync(scriptPath, buildMacSwapScript(), { mode: 0o700 });
-    if (!noRelaunch) writeFileSync(lockPath, 'held');
+    if (relaunchFails) writeFileSync(lockPath, 'held');
 
     const exited = spawnSync(process.execPath, ['-e', ''], { timeout: 5000 });
     assert.equal(exited.status, 0);
     assert.ok(exited.pid > 0);
-    const swap = spawnSync('/bin/sh', [scriptPath, String(exited.pid), targetApp, stagedApp, backupApp, 'default', txDir, noRelaunch ? '' : lockPath], {
+    const openLog = join(root, 'opened');
+    const openCmd = join(root, 'open');
+    writeFileSync(openCmd, `#!/bin/sh\necho "$2" >> '${openLog}'\nexit ${relaunchFails ? 1 : 0}\n`, { mode: 0o700 });
+    const swap = spawnSync('/bin/sh', [scriptPath, String(exited.pid), targetApp, stagedApp, backupApp, 'default', txDir, relaunchFails ? lockPath : ''], {
       encoding: 'utf8',
-      env: { ...process.env, ANYU_UPDATE_NO_RELAUNCH: noRelaunch ? '1' : '0', ANYU_UPDATE_OPEN_CMD: 'false' },
+      env: { ...process.env, ANYU_UPDATE_OPEN_CMD: openCmd },
       timeout: 5000,
     });
     assert.equal(swap.status, succeeds ? 0 : 1, swap.stderr);
@@ -391,6 +409,26 @@ for (const { name, stagedAppExists, noRelaunch, succeeds } of [
     assert.equal(existsSync(backupApp), false);
     assert.equal(existsSync(scriptPath), false);
     assert.equal(existsSync(lockPath), false);
-    if (stagedAppExists) assert.equal(existsSync(txDir), false);
+    assert.equal(existsSync(txDir), false);
+    // Whatever happened, the app at its place was opened again.
+    assert.equal(readFileSync(openLog, 'utf8'), `${targetApp}\n`.repeat(relaunchFails ? 2 : 1));
   });
 }
+
+test('the Windows script reopens the old version when the installer fails', { skip: process.platform !== 'win32' }, async t => {
+  const root = tempDir(t);
+  const txDir = join(root, 'tx');
+  mkdirSync(txDir);
+  const [script, installer, app, lock, opened] = [join(txDir, 'apply-update.ps1'), join(txDir, 'setup.cmd'), join(root, 'Anyu.cmd'), join(root, 'lock'), join(root, 'opened')];
+  writeFileSync(script, buildWindowsInstallScript());
+  writeFileSync(installer, '@exit 3\r\n');
+  writeFileSync(app, `@echo %*> "${opened}"\r\n`);
+  writeFileSync(lock, '');
+  const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script,
+    '-TargetPid', '999999', '-InstallerPath', installer, '-ExecPath', app, '-ProfileId', 'prof_1', '-TxDir', txDir, '-LockPath', lock], { encoding: 'utf8' });
+  assert.equal(run.status, 3, run.stderr);
+  for (let i = 0; i < 250 && !(existsSync(opened) && readFileSync(opened, 'utf8').trim()); i++) await new Promise(r => setTimeout(r, 20));
+  assert.match(readFileSync(opened, 'utf8'), /--profile-id.prof_1/);
+  assert.equal(existsSync(txDir), false);
+  assert.equal(existsSync(lock), false);
+});

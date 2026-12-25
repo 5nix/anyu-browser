@@ -29,10 +29,10 @@ export const PROFILE = {
   platform: 'host',
   allowPrivateNetwork: false,
   notifications: false,
-  proxy: { subscriptionUrl: '', selectedNode: 'Test Node' },
+  proxy: { selected: { source: 'legacy', node: 'Test Node' } },
 };
 
-export async function startWorld({ profile = PROFILE, fresh = false, wrap = [], extra = [], dir: existingDir, blank = false, keepDir = false, tls = false, downloadLog = false, bookmarkFile, foreground = false } = {}) {
+export async function startWorld({ profile = PROFILE, fresh = false, wrap = [], extra = [], dir: existingDir, blank = false, keepDir = false, tls = false, foreground = false } = {}) {
   const dir = existingDir ?? await mkdtemp(join(tmpdir(), 'cave-e2e-'));
   await mkdir(dir, { recursive: true });
   const trusted = tls ? await certificate(dir, 'secure', 'secure.cave.test') : null;
@@ -50,11 +50,10 @@ export async function startWorld({ profile = PROFILE, fresh = false, wrap = [], 
     },
   });
   if (!fresh) {
-    await writeFile(join(dir, 'profile.json'), JSON.stringify(profile, null, 2));
-    await writeFile(
-      join(dir, 'subscription.yaml'),
-      `proxies:\n  - { name: Test Node, type: socks5, server: 127.0.0.1, port: ${socks.port}, udp: false }\n`,
-    );
+    const nodes = [{ name: 'Test Node', type: 'socks5', server: '127.0.0.1', port: socks.port, udp: false }];
+    const sources = [{ id: 'legacy', name: 'Test source', origin: { kind: 'text' }, nodes, updatedAt: null }];
+    const proxy = profile.proxy && { sources, ...profile.proxy };
+    await writeFile(join(dir, 'profile.json'), JSON.stringify({ ...profile, proxy }, null, 2));
   }
   const url = 'http://fp.cave.test/fp.html';
   const env = {
@@ -63,8 +62,6 @@ export async function startWorld({ profile = PROFILE, fresh = false, wrap = [], 
     CAVE_PROFILE: dir,
     CAVE_TEST_HARNESS: '1',
     CAVE_E2E_BACKGROUND: foreground ? '0' : '1',
-    ...(bookmarkFile ? { CAVE_TEST_BOOKMARK_FILE: bookmarkFile } : {}),
-    ...(downloadLog ? { CAVE_TEST_DOWNLOAD_LOG: join(dir, 'download-actions.log') } : {}),
     CAVE_TRACE_URL: 'http://trace.cave.test/cdn-cgi/trace',
     ELECTRON_ENABLE_LOGGING: '1',
   };

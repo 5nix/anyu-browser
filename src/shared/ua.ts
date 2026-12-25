@@ -32,12 +32,8 @@ export function builtinUa(origin: string): UaMode | null {
   return Object.hasOwn(BUILTIN_SITE_UA, origin) ? BUILTIN_SITE_UA[origin] : null;
 }
 
-export function defaultUa(origin: string): UaMode {
-  return builtinUa(origin) ?? 'chromium';
-}
-
 export function effectiveUa(origin: string, override: UaMode | null): UaMode {
-  return override ?? defaultUa(origin);
+  return override ?? builtinUa(origin) ?? 'chromium';
 }
 
 export function uaModeLabel(mode: UaMode): string {

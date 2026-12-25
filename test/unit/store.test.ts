@@ -10,13 +10,11 @@ import { openStore, migrations, Prefs, History, Bookmarks, Sessions, SiteSetting
 test('migration, persistence and damaged files', () => {
   const dir = mkdtempSync(join(tmpdir(),'cave-store-')); const file = join(dir,'store.db');
   try {
-    let store = openStore(file); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,5); new Prefs(store).set('a',42); store.close();
-    store = openStore(file); assert.equal(new Prefs(store).get('a',0),42); store.close();
+    let store = openStore(file); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,5); new Prefs(store).set('a',42); new Prefs(store).set('cleanExit',false); store.close();
+    store = openStore(file); assert.equal(new Prefs(store).get('a',0),42); assert.equal(new Prefs(store).get('cleanExit',true),false); store.close();
     writeFileSync(file,'garbage'); store = openStore(file); assert.ok(store.recovered && existsSync(store.recovered)); store.close();
     const db = new DatabaseSync(file); db.exec('PRAGMA user_version=999'); db.close();
     assert.throws(() => openStore(file), /Unknown database version/);
-    const old = join(dir, 'old.db'); const oldDb = new DatabaseSync(old); oldDb.exec('PRAGMA user_version=0'); oldDb.close();
-    store = openStore(old); assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version,5); store.close();
   } finally { rmSync(dir,{ recursive:true, force:true }); }
 });
 
@@ -24,12 +22,12 @@ test('repositories and browsing data', () => {
   const store = openStore(':memory:');
   try {
     const prefs = new Prefs(store); prefs.set('x',{ a:1 }); assert.deepEqual(prefs.get('x',{}),{ a:1 }); store.db.prepare('INSERT INTO prefs VALUES (?,?)').run('bad','{'); assert.equal(prefs.get('bad',7),7);
-    const history = new History(store); history.visit('https://example.com','Example',true,1); history.visit('https://example.com','Example',true,2); history.visit('https://example.org','Example',false,3); assert.equal(history.recent(5)[1].visits,2); assert.equal(history.search('example',5)[0].url,'https://example.com'); for (const text of ['"', '*', 'OR', 'NEAR', '中文', '']) assert.doesNotThrow(() => history.search(text,10));
-    history.setTitle('https://example.org','Renamed'); assert.equal(history.search('renamed',5)[0].url, 'https://example.org'); assert.equal(history.search('Example',5).length,2); history.removeRange(3,3); assert.equal(history.search('renamed',5).length,0); history.remove('https://example.com'); assert.equal(history.search('example',5).length,0); history.visit('https://example.com','Again',false,4);
+    const history = new History(store); history.visit('https://example.com','Example',true,1); history.visit('https://example.com','Example',true,2); history.visit('https://example.org','Example',false,3); assert.equal(history.list('',null,5)[1].visits,2); assert.equal(history.search('example',5)[0].url,'https://example.com'); for (const text of ['"', '*', 'OR', 'NEAR', '中文', '']) assert.doesNotThrow(() => history.search(text,10));
+    history.setTitle('https://example.org','Renamed'); assert.equal(history.search('renamed',5)[0].url, 'https://example.org'); assert.equal(history.search('Example',5).length,2); history.removeRange(3,3); assert.equal(history.search('renamed',5).length,0); history.removeMany(['https://example.com']); assert.equal(history.search('example',5).length,0); history.visit('https://example.com','Again',false,4);
     const bookmarks = new Bookmarks(store); const folder = bookmarks.add({ parent:null,kind:'folder',title:'folder' }); const a = bookmarks.add({ parent:null,kind:'link',title:'a',url:'a' }); const b = bookmarks.add({ parent:null,kind:'link',title:'b',url:'b' }); bookmarks.move(b,null,0); assert.deepEqual(bookmarks.children(null).map(x => x.id),[b,folder,a]); bookmarks.move(a,folder,0); assert.equal(bookmarks.children(folder)[0].id,a); bookmarks.move(a,null,2); assert.equal(bookmarks.find('a')[0].id,a); assert.equal(bookmarks.search('a',10)[0].id,a); bookmarks.remove(folder); assert.deepEqual(bookmarks.children(null).map(x => x.position),[0,1]); const nested = bookmarks.add({ parent:null,kind:'folder',title:'nested' }); const child = bookmarks.add({ parent:nested,kind:'folder',title:'child' }); assert.throws(() => bookmarks.move(nested,child,0)); assert.throws(() => bookmarks.move(nested,nested,0));
-    const sessions = new Sessions(store); for (let i=0;i<30;i++) sessions.pushClosed(i); for (let i=29;i>=5;i--) assert.equal(sessions.popClosed(),i); assert.equal(sessions.popClosed(),null); sessions.save({ tabs:[] }); assert.deepEqual(sessions.latest(),{ tabs:[] }); sessions.pushClosed('clear me');
-    const settings = new SiteSettings(store); settings.set('https://a','zoom',1.5); assert.equal(settings.get('https://a','zoom',1),1.5); assert.equal(settings.all('https://a').zoom,1.5); settings.delete('https://a','zoom'); settings.set('https://a','zoom',2);
-    const downloads = new Downloads(store); const download = downloads.insert({ url:'u',path:'p',name:'n',state:'progressing',started:1 }); downloads.update(download,{ state:'done', ended:2 }); assert.equal(downloads.list(1)[0].state,'done'); const other = downloads.insert({ url:'v',path:'q',name:'m',state:'done',started:2 }); downloads.remove(other); assert.equal(downloads.list(10).length,1); clearBrowsingData(store); assert.equal(history.recent(10).length,0); assert.equal(sessions.latest(),null); assert.equal(sessions.popClosed(),null); assert.equal(new Downloads(store).list(10).length,0); assert.equal(settings.get('https://a','zoom',0),0); assert.deepEqual(prefs.get('x',{}),{ a:1 }); assert.ok(bookmarks.children(null).length);
+    const sessions = new Sessions(store); sessions.save({ tabs:[] }); assert.deepEqual(sessions.latest(),{ tabs:[] });
+    const settings = new SiteSettings(store); settings.set('https://a','zoom',1.5); assert.equal(settings.get('https://a','zoom',1),1.5); settings.delete('https://a','zoom'); settings.set('https://a','zoom',2);
+    const downloads = new Downloads(store); const download = downloads.insert({ url:'u',path:'p',name:'n',state:'progressing',started:1 }); downloads.update(download,{ state:'done', ended:2 }); assert.equal(downloads.list(1)[0].state,'done'); const other = downloads.insert({ url:'v',path:'q',name:'m',state:'done',started:2 }); downloads.remove(other); assert.equal(downloads.list(10).length,1); clearBrowsingData(store); assert.equal(store.prepare('SELECT count(*) AS n FROM history').get()?.n,0); assert.equal(sessions.latest(),null); assert.equal(new Downloads(store).list(10).length,0); assert.equal(settings.get('https://a','zoom',0),0); assert.deepEqual(prefs.get('x',{}),{ a:1 }); assert.ok(bookmarks.children(null).length);
   } finally { store.close(); }
 });
 
@@ -65,7 +63,7 @@ test('site zoom validates values and removes defaults without disturbing other s
   } finally { try { store.close(); } catch {} }
 });
 
-test('permission decisions are atomic, validated and cleared by origin', () => {
+test('permission decisions are atomic and validated', () => {
   const store = openStore(':memory:');
   try {
     const settings = new SiteSettings(store);
@@ -76,8 +74,6 @@ test('permission decisions are atomic, validated and cleared by origin', () => {
     store.db.exec("CREATE TRIGGER reject_permission BEFORE INSERT ON site_settings WHEN NEW.key='permission:geolocation' BEGIN SELECT RAISE(ABORT, 'failure'); END");
     assert.throws(() => settings.setPermissions('https://b', ['media-camera', 'geolocation'], 'deny'));
     assert.equal(settings.getPermission('https://b', 'media-camera'), null);
-    settings.clearOrigin('https://a');
-    assert.equal(settings.getPermission('https://a', 'media-camera'), null);
   } finally { store.close(); }
 });
 
@@ -116,45 +112,16 @@ test('session snapshots skip corruption and transaction rollback preserves earli
   } finally { store.close(); }
 });
 
-
-test('version one database upgrades without losing sessions', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cave-session-upgrade-')); const file = join(dir, 'store.db');
-  try {
-    const db = new DatabaseSync(file);
-    db.exec(migrations[0].up); db.exec('PRAGMA user_version=1');
-    db.prepare('INSERT INTO sessions(saved,data) VALUES(?,?)').run(1, JSON.stringify({ version: 1 })); db.close();
-    const store = openStore(file);
-    try { assert.equal(store.db.prepare('PRAGMA user_version').get()?.user_version, 5); assert.deepEqual(new Sessions(store).latest(), { version: 1 }); }
-    finally { store.close(); }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-
-test('clean quit removes snapshots when restore is off, preserving closed tabs', () => {
+test('clean quit removes snapshots when restore is off', () => {
   const store = openStore(':memory:');
   try {
     const sessions = new Sessions(store);
-    sessions.save({ version: 1 }); sessions.pushClosed('closed');
+    sessions.save({ version: 1 });
     sessions.cleanQuit(true); assert.ok(sessions.latest());
     sessions.cleanQuit(false); assert.equal(sessions.latest(), null);
     assert.equal(store.prepare('SELECT count(*) AS count FROM sessions').get()?.count, 0);
-    assert.equal(sessions.popClosed(), 'closed');
   } finally { store.close(); }
 });
-
-test('clean-exit marker persists across store reopen', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'cave-exit-')); const file = join(dir, 'store.db');
-  try {
-    let store = openStore(file); let prefs = new Prefs(store);
-    assert.equal(prefs.get('cleanExit', true), true);
-    prefs.set('cleanExit', false); store.close();
-    store = openStore(file); prefs = new Prefs(store);
-    assert.equal(prefs.get('cleanExit', true), false);
-    prefs.set('cleanExit', true); store.close();
-    store = openStore(file); assert.equal(new Prefs(store).get('cleanExit', false), true); store.close();
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
 
 test('history visits upgrade, range deletion, FTS and rollback', () => {
   const dir = mkdtempSync(join(tmpdir(), 'cave-history-upgrade-')); const file = join(dir, 'store.db');
@@ -168,7 +135,7 @@ test('history visits upgrade, range deletion, FTS and rollback', () => {
       history.visit('https://example.com','Original',false,20); history.visit('https://example.com','Original',true,30);
       assert.deepEqual(history.list('Original', null, 10).map(row => row.last_visit), [30, 20, 10]);
       assert.deepEqual(history.list('', 30, 10).map(row => row.last_visit), [20, 10]);
-      assert.equal(history.recent(1)[0].visits, 3);
+      assert.equal(history.list('', null, 1)[0].visits, 3);
       history.removeRange(20,20);
       assert.deepEqual(store.prepare('SELECT visits,typed,last_visit FROM history').get(), Object.assign(Object.create(null), { visits: 2, typed: 2, last_visit: 30 }));
       assert.equal(history.search('Original',10).length,1);

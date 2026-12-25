@@ -6,4 +6,4 @@ nav [aria-current] { color: var(--text); overflow-wrap: anywhere; }
 nav .icon { --i: 14; }
 .manager-heading .actions { margin-left: auto; }
 .row-menu .ui-menu { max-width: 320px; max-height: min(360px, 100vh - 16px); }
-.row-menu .ui-menu button > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-menu .ui-menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

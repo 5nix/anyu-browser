@@ -648,7 +648,8 @@ export class ShellWindow implements TabHost {
 
   beginAddress(): { session: string; initial: string } {
     this.clearPendingAddressCancel();
-    this.surfaces.close(false);
+    // A right click that also gives the address the keyboard reports the focus after its menu has opened.
+    if (this.menu?.kind !== 'address') this.surfaces.close(false);
     let initial = this.tabs.find(t => t.id === this.active)?.state.url ?? '';
     try { const url = new URL(initial); url.username = ''; url.password = ''; initial = url.href; } catch { /* empty or internal */ }
     this.addressTooLong = false;

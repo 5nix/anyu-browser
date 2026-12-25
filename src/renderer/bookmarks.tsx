@@ -96,7 +96,7 @@ function Manager() {
             { label: t('bookmarks_down'), icon: 'arrow-down', disabled: busy || i === rows.length - 1, action: () => move(parent, i + 1) },
             { label: t('bookmarks_move'), icon: 'folder-input', disabled: busy || !targets.length, action: choose },
             { separator: true },
-            { label: t('bookmarks_delete'), icon: 'trash-2', disabled: busy, action: () => remove(row) },
+            { label: t('bookmarks_delete'), icon: 'trash', disabled: busy, action: () => remove(row) },
           ]} />
         </span>
       </Row>;

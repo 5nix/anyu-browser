@@ -281,6 +281,12 @@ body.letting-go :is(#nav, #address-form, #find, #tabs, #tools) { opacity: .4; }
 .tab .fav img, #site-icon img { width: 16px; height: 16px; object-fit: contain; }
 
 
+/* Less motion: tabs and the peeking chrome take their place at once. */
+@media (prefers-reduced-motion: reduce) {
+  .tab:is(.entering, .leaving) { animation-duration: 0s !important; }
+  body.collapsed > :not(#sheet, #band, #handle), body.collapsed::before { transition: none !important; }
+}
+
 /* A window that is not in use steps back, like the system's title bars. */
 body.inactive :is(.tab, #new-tab, #band-title, .icon-btn, #address-domain, #address-sub, .status-time) { color: var(--text-3); }
 body.inactive .tab.active { color: var(--text-2); }

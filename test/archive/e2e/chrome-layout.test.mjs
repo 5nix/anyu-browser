@@ -113,7 +113,7 @@ test('narrow address field keeps registrable domain visible while cutting subdom
     return {
       viewWidth: vr.width,
       subWidth: sr.width,
-      subScrollWidth: sub.scrollWidth,
+      subScrollWidth: sub.firstElementChild.getBoundingClientRect().width,
       domainText: domain.textContent,
       domainWidth: dr.width,
       domainScrollWidth: domain.scrollWidth,
@@ -145,7 +145,7 @@ test('narrow address field keeps registrable domain visible while cutting subdom
         const sub = document.querySelector('#address-sub');
         const domain = document.querySelector('#address-domain');
         const vr = view.getBoundingClientRect(), dr = domain.getBoundingClientRect(), sr = sub.getBoundingClientRect();
-        return { subWidth: sr.width, subScrollWidth: sub.scrollWidth, domainText: domain.textContent, domainWidth: dr.width, domainScrollWidth: domain.scrollWidth, domainVisibleInView: dr.left >= vr.left - 0.5 && dr.right <= vr.right + 0.5 };
+        return { subWidth: sr.width, subScrollWidth: sub.firstElementChild.getBoundingClientRect().width, domainText: domain.textContent, domainWidth: dr.width, domainScrollWidth: domain.scrollWidth, domainVisibleInView: dr.left >= vr.left - 0.5 && dr.right <= vr.right + 0.5 };
       })()`,
       returnByValue: true,
     });

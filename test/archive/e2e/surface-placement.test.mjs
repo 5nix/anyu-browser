@@ -20,7 +20,7 @@ test('surface placement uses window coordinates for chrome menus', async (t) => 
   };
   for (const layout of ['top', 'side']) {
     await shell(`cave.setTabLayout('${layout}')`);
-    if (layout === 'side') await shell('cave.setSidebarWidth(320)');
+    if (layout === 'side') await shell('cave.setSidebarWidth(320, true)');
     await waitFor(() => shell(`document.body.classList.contains('${layout}')`));
     await click(port, chrome, '#menu-button');
     const anchor = await shell('cave.getState().then(s => s.surface.anchor)'), rect = await card('menu');
@@ -57,7 +57,7 @@ test('surface placement follows page context clicks', async (t) => {
     await new Promise((r) => setTimeout(r, 200));
   };
   await shell("cave.setTabLayout('side')");
-  await shell('cave.setSidebarWidth(320)');
+  await shell('cave.setSidebarWidth(320, true)');
   await waitFor(() => shell("document.body.classList.contains('side')"));
   const mac = await shell("document.body.classList.contains('mac')");
   const offset = { x: 320, y: mac ? 8 : 44 };

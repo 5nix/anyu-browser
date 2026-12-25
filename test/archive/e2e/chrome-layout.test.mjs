@@ -34,7 +34,7 @@ test('chrome layout: sidebar width and address dismissal persist across views', 
   const shell = expr => evaluate(port, chrome, expr);
   await waitFor(() => shell('cave.getState()'));
   await shell("cave.setTabLayout('side')");
-  await shell('cave.setSidebarWidth(320)');
+  await shell('cave.setSidebarWidth(320, true)');
   await waitFor(() => shell("getComputedStyle(document.documentElement).getPropertyValue('--side') === '320px'"));
   const width = await shell('innerWidth');
   await waitFor(() => evaluate(port, home, `innerWidth === ${width - 328}`));
@@ -72,7 +72,7 @@ test('Windows side chrome places navigation below the caption band', async (t) =
   assert.equal(rects.sheet.y, 44);
   assert.equal(rects.band.bottom, 44);
   // Top layout: the caption band is the 40px tab strip; tabs stand on its bottom edge and the
-  // + shares their centre line; the page card starts below the 45px toolbar band.
+  // + shares their centre line; the page card starts below the 44px toolbar band.
   await shell("cave.setTabLayout('top')");
   await waitFor(() => shell("document.body.classList.contains('top')"));
   await waitFor(() => shell("!document.querySelector('.tab.entering')"));
@@ -82,7 +82,7 @@ test('Windows side chrome places navigation below the caption band', async (t) =
   assert.deepEqual([top.tab.x, top.tab.y, top.tab.bottom], [8, 8, 40]);
   assert.equal(top.add.cy, top.tab.cy);
   assert.equal(top.fav.cy, top.tab.cy);
-  assert.equal(top.sheet.y, 85);
+  assert.equal(top.sheet.y, 84);
   assert.equal(top.star, null, 'bookmark button is hidden on about:blank');
   await waitFor(async () => (await gateState(port)) === 'open', 60000);
   await shell("cave.navigate('http://fp.cave.test/fp.html')");
@@ -124,14 +124,14 @@ test('narrow address field keeps registrable domain visible while cutting subdom
     };
   })()`);
 
-  // Side layout (256px sidebar): subdomains shrink first while evil.test stays completely unclipped.
+  // Side layout (256px sidebar): the path goes first, then subdomains, while evil.test stays completely unclipped.
   await shell("cave.setTabLayout('side')");
   await waitFor(() => shell("document.body.classList.contains('side')"));
   const side = await measure();
   assert.equal(side.domainText, 'evil.test');
   assert.ok(side.subWidth < side.subScrollWidth, 'subdomains truncate first in narrow side layout');
   assert.ok(side.domainVisibleInView && side.domainWidth >= side.domainScrollWidth - 0.5, 'registrable domain remains fully visible in side layout');
-  assert.ok(side.restWidth >= side.restScrollWidth - 0.5, 'path is not truncated while subdomains still have room to shrink');
+  assert.equal(Math.round(side.restWidth), 0, 'the path is gone before subdomains are cut');
 
   // Narrow top layout (720px minimum window width): same behaviour.
   await shell("cave.setTabLayout('top')");
@@ -156,7 +156,7 @@ test('narrow address field keeps registrable domain visible while cutting subdom
   assert.ok(narrowTop.subWidth < narrowTop.subScrollWidth, 'subdomains truncate first in narrow top layout');
   assert.ok(narrowTop.domainVisibleInView && narrowTop.domainWidth >= narrowTop.domainScrollWidth - 0.5, 'registrable domain remains fully visible in narrow top layout');
 
-  // When both subdomain and path overflow in narrow side layout, subdomains collapse before domain, and path clips on the right.
+  // When both subdomain and path overflow in narrow side layout, the path goes first and the domain stays.
   const longPathUrl = 'http://accounts.google.com.evil.test/find.html?q=very_long_query_string_that_must_ellipsis_on_right';
   await shell("cave.setTabLayout('side')");
   await waitFor(() => shell("document.body.classList.contains('side')"));
@@ -164,7 +164,6 @@ test('narrow address field keeps registrable domain visible while cutting subdom
   await waitFor(() => evaluate(port, (u) => u === longPathUrl, 'document.title'));
   const bothLong = await measure();
   assert.equal(bothLong.domainText, 'evil.test');
-  assert.equal(Math.round(bothLong.subWidth), 0, 'subdomains collapse completely when path also overflows');
   assert.ok(bothLong.domainVisibleInView && bothLong.domainWidth >= bothLong.domainScrollWidth - 0.5, 'registrable domain stays unclipped when path overflows');
   assert.ok(bothLong.restWidth < bothLong.restScrollWidth, 'path truncates at the right edge');
 });

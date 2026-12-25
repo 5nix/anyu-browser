@@ -261,6 +261,8 @@ async function start(): Promise<void> {
     systemTimezone,
     tabLayout: prefs.get<TabLayout>('tabLayout', 'top') === 'side' ? 'side' : 'top',
     saveTabLayout: (tabLayout) => prefs.set('tabLayout', tabLayout),
+    chromeCollapsed: prefs.get<boolean>('chromeCollapsed', false) === true,
+    saveChromeCollapsed: (collapsed) => prefs.set('chromeCollapsed', collapsed),
     sidebarWidth: prefs.get<number>('sidebarWidth', 256),
     saveSidebarWidth: (width) => prefs.set('sidebarWidth', width),
     locale: (['zh', 'en'].includes(prefs.get<string>('locale', 'system')) ? prefs.get<LocalePreference>('locale', 'system') : 'system'),
@@ -398,14 +400,15 @@ async function start(): Promise<void> {
     const ses = browserSession();
     const cmd = app.commandLine;
     const expectedProxy = `SOCKS5 127.0.0.1:${ports.browser}`;
-    const [remote, loopback, localDnsRefused, runtimeYaml, probe, coreUp] = await Promise.all([
+    const [remote, loopback, localDnsRefused, probe, coreUp] = await Promise.all([
       ses.resolveProxy('https://example.com/'),
       ses.resolveProxy('http://127.0.0.1/'),
       ses.resolveHost('example.com').then(() => false, () => true),
-      gate.runtimeConfig(),
       runProbe((wc) => applyFingerprint(wc, commands)).catch(() => null),
       gate.core.running ? gate.controller.version().then(() => true, () => false) : Promise.resolve(false),
     ]);
+    // Last, next to the gate's state it is judged by: read along with the slow ones above it could still be the file from before the gate opened.
+    const runtimeYaml = await gate.runtimeConfig();
     return evaluateChecks({
       profile: profile(),
       identity,
@@ -553,7 +556,7 @@ async function start(): Promise<void> {
       return imported;
     },
     revealProfileDir: (id) => electronShell.openPath(id ? profileManager.dirFor(id) : profileDir),
-    openAddressMenu: (anchor) => win.openAddressMenu(anchor),
+    openAddressMenu: (anchor, field) => win.openAddressMenu(anchor, field),
     openTabMenu: (id, anchor) => win.openTabMenu(id, anchor),
     openTabStripMenu: (anchor) => win.openTabStripMenu(anchor),
     openShortcutMenu: (id, anchor) => win.openShortcutMenu(id, anchor),
@@ -568,7 +571,9 @@ async function start(): Promise<void> {
     setShowTime: (enabled) => browser.setShowTime(enabled),
     setClock24Hour: (enabled) => browser.setClock24Hour(enabled),
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
-    setSidebarWidth: (width) => browser.setSidebarWidth(width),
+    setSidebarWidth: (width, commit) => { if (width !== null && !Number.isFinite(width)) return; if (commit && width !== null) browser.setSidebarWidth(width); win.previewSidebar(commit ? null : width); },
+    foldChrome: () => win.focusPage(),
+    slidePage: (room, open) => win.slidePage(room, open),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
     setSearchEngine: (engine) => browser.setSearchEngine(engine),
     setLocale: (locale) => browser.setLocale(locale === 'zh' || locale === 'en' ? locale : 'system'),
@@ -835,7 +840,7 @@ async function start(): Promise<void> {
       if (name === 'testSuggestionBounds' && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
       if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
-      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors') && e.sender !== win.chrome.webContents) return;
+      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'foldChrome' || name === 'slidePage' || name === 'setSidebarWidth') && e.sender !== win.chrome.webContents) return;
       if (name === 'openShortcutMenu' && !win.isActiveHome(e.sender)) return;
       if (name === 'toggleSurface' && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if (name === 'setSurfaceBounds' && e.sender !== win.overlay.webContents) return;

@@ -1,4 +1,5 @@
 import { t, type TranslationKey } from './i18n/index.ts';
+import type { TabLayout } from './ipc.ts';
 
 // Everything the user can tell the browser to do without an argument, named once. The
 // application menu is built from this table, a shell page runs one with cave.run(id), and the
@@ -17,7 +18,7 @@ export interface CommandSpec {
 export const COMMANDS = {
   'app.quit': { label: 'command_app_quit', key: 'Ctrl+Shift+Q', macKey: 'Cmd+Q' },
   'window.fullscreen': { label: 'command_window_fullscreen', key: 'F11', macKey: 'Ctrl+Cmd+F', macAlternatives: ['F11'] },
-  'window.hideChrome': { label: 'command_window_hideChrome', key: 'Shift+F11', alternatives: ['Ctrl+Shift+F'], macKey: 'Shift+Cmd+F' },
+  'window.hideChrome': { label: 'command_window_hideChrome', key: 'Ctrl+Shift+L', alternatives: ['Shift+F11', 'Ctrl+Shift+F'], macKey: 'Shift+Cmd+L', macAlternatives: ['Shift+Cmd+F'] },
   'window.new': { label: 'command_window_new', key: 'CmdOrCtrl+N' },
   'tab.new': { label: 'command_tab_new', key: 'CmdOrCtrl+T' },
   'tab.duplicate': { label: 'tab_duplicate' },
@@ -54,6 +55,9 @@ export type CommandId = keyof typeof COMMANDS;
 
 export const label = (id: CommandId, params?: Record<string, string | number>): string => t(COMMANDS[id].label, params);
 
+/** window.hideChrome says what it will do: on top it hides a toolbar, at the side it folds a sidebar away. */
+export const chromeLabel = (hidden: boolean, layout: TabLayout): string => t(layout === 'side' ? (hidden ? 'command_window_showSidebar' : 'command_window_hideSidebar') : hidden ? 'command_window_showChrome' : 'command_window_hideChrome');
+
 export const isCommand = (id: unknown): id is CommandId => typeof id === 'string' && Object.hasOwn(COMMANDS, id);
 
 export function accelerator(id: CommandId, mac: boolean): string | undefined {
@@ -66,4 +70,15 @@ export function accelerators(id: CommandId, mac: boolean): readonly string[] {
   const spec: CommandSpec = COMMANDS[id];
   const key = accelerator(id, mac);
   return [...(key ? [key] : []), ...(mac ? spec.macAlternatives ?? [] : spec.alternatives ?? [])];
+}
+
+const MODIFIERS = ['Ctrl', 'Alt', 'Shift', 'Cmd'];
+const GLYPHS: Record<string, string> = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Cmd: '⌘' };
+
+/** An accelerator as a menu shows it: modifiers in the platform's order, and the key as it is printed. */
+export function displayKeys(accelerator: string, mac: boolean): string {
+  const parts = accelerator.replace('CmdOrCtrl', mac ? 'Cmd' : 'Ctrl').split('+');
+  const key = parts.pop()!;
+  const names = MODIFIERS.filter((name) => parts.includes(name)).map((name) => mac ? GLYPHS[name] : name);
+  return [...names, { '=': '+', '-': '−' }[key] ?? key].join(mac ? '' : '+');
 }

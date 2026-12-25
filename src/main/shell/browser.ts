@@ -51,6 +51,8 @@ export interface BrowserOptions {
   systemTimezone: string;
   tabLayout: TabLayout;
   saveTabLayout: (layout: TabLayout) => void;
+  chromeCollapsed: boolean;
+  saveChromeCollapsed: (collapsed: boolean) => void;
   sidebarWidth: number;
   saveSidebarWidth: (width: number) => void;
   locale: LocalePreference;
@@ -82,6 +84,7 @@ export class Browser extends EventEmitter {
   private showTime: boolean;
   private clock24Hour: boolean;
   private tabLayout: TabLayout;
+  private chromeCollapsed: boolean;
   private sidebarWidth: number;
   private localePreference: LocalePreference;
   private readonly seenUpdateTags: Set<string>;
@@ -105,6 +108,7 @@ export class Browser extends EventEmitter {
     this.showTime = o.showTime;
     this.clock24Hour = o.clock24Hour;
     this.tabLayout = o.tabLayout;
+    this.chromeCollapsed = o.chromeCollapsed;
     this.sidebarWidth = sidebarWidth(o.sidebarWidth);
     this.localePreference = o.locale;
     this.seenUpdateTags = new Set(o.seenUpdateTags);
@@ -117,7 +121,7 @@ export class Browser extends EventEmitter {
       this.setNotice(() => t('navigationNotice', { host: new URL(url).host }));
       this.windows.find((w) => w.hasTab(wc))?.surfaces.open('status');
     });
-    this.commands = bindCommands(() => this.newWindow().focusAddress());
+    this.commands = bindCommands(() => this.newWindow().focusNewTab());
     this.host = {
       bookmarkMatches: (url) => canBookmarkUrl(url) ? o.bookmarks.find(url) : [],
       toggleBookmark: (win) => { const wc = win.current; const url = wc?.getURL(); if (!win.canBookmark || !wc || !url || !canBookmarkUrl(url)) return; if (!o.bookmarks.find(url).length) { o.bookmarks.add({ parent: null, kind: 'link', title: wc.getTitle().slice(0, 1024), url }); this.broadcast(); } else win.editBookmark(); },
@@ -126,6 +130,8 @@ export class Browser extends EventEmitter {
       tabLayout: () => this.tabLayout,
       setTabLayout: (layout) => this.setTabLayout(layout),
       sidebarWidth: () => this.sidebarWidth,
+      chromeCollapsed: () => this.chromeCollapsed,
+      saveChromeCollapsed: (collapsed) => { this.chromeCollapsed = collapsed; o.saveChromeCollapsed(collapsed); },
       refreshProfiles: o.refreshProfiles,
       shared: () => ({
         shortcuts: o.shortcuts().map(item => ({ ...item, favicon: o.favicons.getForShortcut(item.url) })),
@@ -201,7 +207,7 @@ export class Browser extends EventEmitter {
     return tag !== null && !this.seenUpdateTags.has(tag);
   }
 
-  private menuState: { canReopen: boolean; canBookmark: boolean; fullscreen: boolean; chromeHidden: boolean; locale: string } | null = null;
+  private menuState = '';
   private suppressSessionSave = false;
 
   private scheduleSession(): void {
@@ -263,18 +269,11 @@ export class Browser extends EventEmitter {
   }
 
   private updateMenu(): void {
-    const next = {
-      canReopen: this.front?.canReopenTab ?? false,
-      canBookmark: this.front?.canBookmark ?? false,
-      fullscreen: this.front?.isFullscreen ?? false,
-      chromeHidden: this.front?.isChromeHidden ?? false,
-      locale: this.locale,
-    };
-    const previous = this.menuState;
-    if (previous && previous.canReopen === next.canReopen && previous.canBookmark === next.canBookmark
-      && previous.fullscreen === next.fullscreen && previous.chromeHidden === next.chromeHidden && previous.locale === next.locale) return;
-    this.menuState = next;
-    Menu.setApplicationMenu(appMenu((id) => this.run(id), next.canReopen, next.canBookmark, next.fullscreen, next.chromeHidden));
+    const next = this.front?.menuState ?? { web: false, page: false, zoomable: false, back: false, forward: false, canReopen: false, canBookmark: false, fullscreen: false, chromeHidden: false, canToggleChrome: true, layout: this.tabLayout };
+    const key = JSON.stringify([this.locale, next]);
+    if (this.menuState === key) return;
+    this.menuState = key;
+    Menu.setApplicationMenu(appMenu((id) => this.run(id), next));
   }
 
   /** A new window with one tab. */

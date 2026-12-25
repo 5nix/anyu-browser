@@ -11,10 +11,10 @@ import { join } from 'node:path';
 import { zoomOrigin, zoomStep } from '../../shared/zoom.ts';
 import { t } from '../../shared/i18n/index.ts';
 import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.ts';
-import { FRAME, METRICS, SETUP_CAPTION, captionHeight, compactTrafficLights, pageBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
+import { FRAME, METRICS, SETUP_CAPTION, between, captionHeight, pageBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
-import { mac, titleBar } from '../platform.ts';
-import { addressMenu, pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from './context-menu.ts';
+import { frameMaterial, mac, titleBar } from '../platform.ts';
+import { addressMenu, offers, pageMenu, shortcutMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb, type WindowMenuState } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
 import type { LocalSuggestion, LocalTab } from './suggestions.ts';
@@ -49,6 +49,8 @@ export interface WindowHost {
   tabLayout(): TabLayout;
   setTabLayout(layout: TabLayout): void;
   sidebarWidth(): number;
+  chromeCollapsed(): boolean;
+  saveChromeCollapsed(collapsed: boolean): void;
   /** The part of the state that is the same in every window. */
   shared(): Pick<ShellState, 'shortcuts' | 'gate' | 'downloads' | 'downloadsDir' | 'defaultDownloadsDir' | 'notice' | 'locale' | 'localePreference' | 'accent' | 'theme' | 'showTime' | 'clock24Hour' | 'timezone' | 'systemTimezone' | 'searchEngine' | 'restoreSession' | 'setup' | 'currentProfile' | 'profiles' | 'update' | 'updateMenuUnseen'>;
   updateMenuTag(): string | null;
@@ -122,8 +124,16 @@ export class ShellWindow implements TabHost {
   private addressTooLong = false;
   private fullscreen = false;
   private fullscreenTarget: boolean | null = null;
-  private chromeHidden = false;
-  private chromeRevealed = false;
+  private chromeHidden: boolean;
+  /** The hidden chrome is unfolded over the page: the address was asked for. It folds up when the keyboard goes back to the page (focusPage). */
+  private unfolded = false;
+  /** Where a slide stands, each from 0 to 1: the room the page leaves for the chrome, and how much of the chrome is there. */
+  private slide: { room: number; open: number };
+  /** The chrome page is hidden, stuck or gone: whatever it was moving arrives without it. */
+  private arrive: ReturnType<typeof setTimeout> | null = null;
+  /** The page card's hairline. A native view, so the chrome page can lie above the web page without drawing on it. */
+  private readonly rim = new View();
+  private resizeSettled: ReturnType<typeof setTimeout> | null = null;
   private htmlFullscreenTabId: number | null = null;
   private htmlFullscreenPrevWindow = false;
   private findOpen = false;
@@ -150,6 +160,8 @@ export class ShellWindow implements TabHost {
   constructor(private host: WindowHost) {
     const t = theme();
     const layout = host.tabLayout();
+    this.chromeHidden = host.chromeCollapsed();
+    this.slide = this.slideTarget;
     this.caption = captionHeight(layout);
     this.win = new BaseWindow({
       width: 1280,
@@ -158,7 +170,8 @@ export class ShellWindow implements TabHost {
       minHeight: 480,
       title: 'Anyu',
       icon: join(host.rendererDir, 'app-icon.png'),
-      backgroundColor: t.frame,
+      backgroundColor: frameMaterial ? '#00000000' : t.frame,
+      ...frameMaterial,
       show: false,
       // Off-screen keeps a test window off the desktop on macOS, which still draws it; elsewhere
       // an off-screen window is occluded and its pages turn hidden.
@@ -178,7 +191,6 @@ export class ShellWindow implements TabHost {
     this.recovery.webContents.on('focus', () => this.focused());
     this.recovery.webContents.on('before-input-event', this.escapeOnKeyDown);
     this.recovery.webContents.on('before-mouse-event', (_event, mouse) => {
-      if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.pagePointer();
       if (mouse.type === 'mouseDown') { this.outsidePress(); this.focused(); }
     });
     this.overlay.setBackgroundColor('#00000000');
@@ -202,8 +214,6 @@ export class ShellWindow implements TabHost {
     this.chrome.webContents.on('before-input-event', this.escapeOnKeyDown);
     this.chrome.webContents.on('focus', () => this.setFocus('chrome'));
     this.chrome.webContents.on('before-mouse-event', (_event, mouse) => {
-      if (mouse.type === 'mouseMove' && this.chromeMode === 'edge') this.setFullscreenReveal(true);
-      if (mouse.type === 'mouseLeave') this.pagePointer();
       if (mouse.type !== 'mouseDown') return;
       const anchor = this.surfaces.anchor('suggestions');
       if (this.addressSession && (!anchor || mouse.x < anchor.x || mouse.x >= anchor.x + anchor.width || mouse.y < anchor.y || mouse.y >= anchor.y + anchor.height)) this.send(this.chrome, 'cancelAddressEdit');
@@ -238,21 +248,28 @@ export class ShellWindow implements TabHost {
       (card) => this.castShadow(card),
     );
     this.paint();
-    nativeTheme.on('updated', this.paint);
+    nativeTheme.on('updated', this.themeChanged);
+    this.rim.setBorderRadius(METRICS.radius + 1);
     this.root.addChildView(this.chrome);
+    this.root.addChildView(this.rim);
     this.root.addChildView(this.overlay);
     this.setup = this.host.shared().setup.step !== 'normal';
     this.win.contentView.addChildView(this.setup ? this.welcome : this.root);
-    this.win.on('resize', () => this.layout());
+    // While the window is being resized only what is in sight follows; the hidden tabs catch up once.
+    this.win.on('resize', () => {
+      this.layout({ visibleOnly: true });
+      if (this.resizeSettled) clearTimeout(this.resizeSettled);
+      this.resizeSettled = setTimeout(() => { this.resizeSettled = null; this.layout(); }, 150);
+    });
     this.win.on('enter-full-screen', () => this.fullscreenChanged(true));
     this.win.on('leave-full-screen', () => this.fullscreenChanged(false));
     this.win.on('move', () => { if (this.alive) this.castShadow(this.shadowCard); });
-    this.win.on('focus', () => { if (this.alive) { host.focused(this); host.readNotifications(this.current); } });
+    this.win.on('focus', () => { if (this.alive) { this.broadcast(); host.focused(this); host.readNotifications(this.current); } });
     this.win.on('blur', () => {
       if (!this.alive) return;
-      const hadAddress = !!this.addressSession;
       this.addressSession = null;
-      if (hadAddress && !this.surfaces.state) this.broadcast();
+      this.fold();
+      this.broadcast();
       // A prompt waiting behind another card would open now and pull the focus back to this window.
       if (!this.prompt && this.surfaces.state?.name !== 'restoreSession') this.surfaces.close(false);
     });
@@ -266,6 +283,8 @@ export class ShellWindow implements TabHost {
     const cleanup = () => {
       this.closing = true;
       this.surfaces.dispose();
+      if (this.arrive) clearTimeout(this.arrive);
+      if (this.resizeSettled) clearTimeout(this.resizeSettled);
       this.clearPendingAddressCancel();
       this.permissionQueue.clear();
       if (this.shadowHide) { clearTimeout(this.shadowHide); this.shadowHide = null; }
@@ -273,7 +292,7 @@ export class ShellWindow implements TabHost {
     this.win.on('close', () => { host.windowClosing(); cleanup(); });
     this.win.on('closed', () => {
       cleanup();
-      nativeTheme.off('updated', this.paint);
+      nativeTheme.off('updated', this.themeChanged);
       const contents = [...new Set([
         ...this.tabs.map((tab) => tab.wc),
         ...this.ui.map((v) => v.webContents),
@@ -311,12 +330,24 @@ export class ShellWindow implements TabHost {
   /** Window and view backgrounds follow the system theme, so nothing flashes white in dark mode. */
   private paint = (): void => {
     const t = theme();
-    this.win.setBackgroundColor(t.frame);
+    const material = this.material;
+    this.win.setBackgroundColor(frameMaterial ? '#00000000' : t.frame);
+    this.root.setBackgroundColor(material ? t.tint : t.frame);
+    this.rim.setBackgroundColor(t.rim);
     if (!mac) this.win.setTitleBarOverlay({ color: t.frame, symbolColor: t.symbol, height: this.caption });
-    this.chrome.setBackgroundColor(t.frame);
-    this.settings.setBackgroundColor(t.frame);
+    this.paintChrome();
+    this.settings.setBackgroundColor(t.surface);
     this.welcome.setBackgroundColor(t.surface);
   };
+
+  /** The chrome page is told too: whether it may be opaque follows the system's transparency and contrast settings. */
+  private themeChanged = (): void => { this.paint(); this.broadcast(); };
+
+  /** The system's material shows through the frame, unless the user asked for less of that. */
+  private get material(): boolean { return !!frameMaterial && !nativeTheme.prefersReducedTransparency && !nativeTheme.shouldUseHighContrastColors; }
+
+  /** Opaque wherever it can be, for sharper text; see-through while it lies over the page or on the material. */
+  private paintChrome(): void { this.chrome.setBackgroundColor(this.material || this.chromeHidden || this.raised ? '#00000000' : theme().frame); }
 
   get state(): ShellState {
     const web = this.tabs.find((t) => t.id === this.lastWeb);
@@ -336,7 +367,9 @@ export class ShellWindow implements TabHost {
       site: web ? originOf(web.wc.getURL()) : '',
       fullscreen: this.fullscreen,
       chromeHidden: this.chromeHidden,
-      chromeRevealed: this.chromeRevealed,
+      unfolded: this.unfolded,
+      windowFocused: this.win.isFocused(),
+      material: this.material,
       tabLayout,
       sidebarWidth: this.host.sidebarWidth(),
       surface: this.surfaces.state,
@@ -345,7 +378,7 @@ export class ShellWindow implements TabHost {
       permissionPrompt: this.permission && { id: this.permission.id, origin: this.permission.origin, permissions: this.permission.permissions, error: this.permission.error },
       contextMenu: this.menu && { token: this.menu.token, items: this.menu.items },
       focus: this.focus,
-      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : this.chromeMode === 'compact' ? compactTrafficLights() : trafficLights(tabLayout)) : null,
+      trafficLightPosition: mac ? (this.setup ? setupTrafficLights() : trafficLights(tabLayout)) : null,
     };
   }
 
@@ -594,7 +627,8 @@ export class ShellWindow implements TabHost {
 
   beginAddress(): { session: string; initial: string } {
     this.clearPendingAddressCancel();
-    this.surfaces.close(false);
+    // A right click that also gives the address the keyboard reports the focus after its menu has opened.
+    if (this.menu?.kind !== 'address') this.surfaces.close(false);
     let initial = this.tabs.find(t => t.id === this.active)?.state.url ?? '';
     try { const url = new URL(initial); url.username = ''; url.password = ''; initial = url.href; } catch { /* empty or internal */ }
     this.addressTooLong = false;
@@ -686,7 +720,6 @@ export class ShellWindow implements TabHost {
       home.webContents.on('before-input-event', this.escapeOnKeyDown);
       home.webContents.on('context-menu', (_e, p) => { if (this.visibleHome === tab.id) this.showPageMenu(tab, p, home); });
       home.webContents.on('before-mouse-event', (_event, mouse) => {
-        if (mouse.type === 'mouseMove' || mouse.type === 'mouseEnter') this.pagePointer();
         if (mouse.type === 'mouseDown') { const bounds = home.getBounds(); this.send(this.chrome, 'cancelAddressEdit'); this.surfaces.outsidePress(bounds.x + mouse.x, bounds.y + mouse.y); this.focused(); }
       });
       void home.webContents.loadFile(join(this.host.rendererDir, 'home.html'));
@@ -696,10 +729,9 @@ export class ShellWindow implements TabHost {
     if (adopt) this.committed(tab, tab.wc.getURL());
     if (!saved && (foreground || this.active === null)) {
       this.activate(tab.id);
-      this.setFullscreenReveal(true);
     }
     if (url) this.host.load(tab.wc, url);
-    else if (!saved && !adopt && foreground && !this.setup) this.focusAddress();
+    else if (!saved && !adopt && foreground && !this.setup) this.focusNewTab();
     this.broadcast();
     return tab.wc;
   }
@@ -772,6 +804,22 @@ export class ShellWindow implements TabHost {
     tab.close();
   }
 
+  /** What closeOtherTabs and closeTabsAfter would close: pinned tabs stay. */
+  private closableTabs(id: number, after: boolean): Tab[] {
+    const index = this.tabs.findIndex(t => t.id === id);
+    return index < 0 ? [] : this.tabs.filter((t, i) => !t.pinned && (after ? i > index : i !== index));
+  }
+
+  closeOtherTabs(id: number): void { this.closeTabs(id, this.closableTabs(id, false)); }
+
+  closeTabsAfter(id: number): void { this.closeTabs(id, this.closableTabs(id, true)); }
+
+  private closeTabs(keep: number, tabs: Tab[]): void {
+    if (tabs.some(t => t.id === this.active)) this.activate(keep);
+    // Last first: reopening then brings them back from the left, each to its own place.
+    for (const tab of tabs.reverse()) this.closeTab(tab.id);
+  }
+
   reopenClosedTab(): void {
     const saved = this.closedTabs.pop();
     if (!saved) return;
@@ -794,7 +842,9 @@ export class ShellWindow implements TabHost {
       if (previous?.state.error || previous?.state.crashed) { this.host.forget(previous.wc); previous.retryPending = false; previous.invalidateRecovery(); }
     }
     this.addressSession = null; this.surfaces.close();
-    for (const t of this.tabs) { this.root.removeChildView(t.view); const home = this.homes.get(t.id); if (home) this.root.removeChildView(home); }
+    // The page in front already is this one: taking it out and putting it back could blink.
+    if (this.active === id && this.root.children.includes(tab.view)) { this.focusPage(); this.showPermission(); this.broadcast(); return; }
+    for (const t of this.tabs) { if (t !== tab) this.root.removeChildView(t.view); const home = this.homes.get(t.id); if (home) this.root.removeChildView(home); }
     this.visibleHome = null;
     this.root.removeChildView(this.recovery);
     this.recoveryVisible = false;
@@ -815,7 +865,8 @@ export class ShellWindow implements TabHost {
 
   cycle(step: number): void {
     const i = this.tabs.findIndex((t) => t.id === this.active);
-    if (i >= 0) this.activate(this.tabs[(i + step + this.tabs.length) % this.tabs.length].id);
+    if (i < 0) return;
+    this.activate(this.tabs[(i + step + this.tabs.length) % this.tabs.length].id);
   }
 
   closeActive(): void {
@@ -830,7 +881,11 @@ export class ShellWindow implements TabHost {
     return tab?.kind === 'web' ? tab.wc : null;
   }
 
-  toggleBookmark(): void { this.host.toggleBookmark(this); }
+  toggleBookmark(): void {
+    this.host.toggleBookmark(this);
+    // The star that answers otherwise is out of sight; the card says what was added.
+    if (this.chromeMode === 'collapsed' && !this.unfolded && !this.surfaces.state) this.editBookmark();
+  }
   editBookmark(): void { if (!this.canBookmark) return; this.bookmarkTarget = { tab: this.active, url: this.current?.getURL() ?? '' }; this.surfaces.toggle('bookmarkEdit'); }
 
   private get zoomValue(): number {
@@ -876,8 +931,7 @@ export class ShellWindow implements TabHost {
 
   openProfiles(): void {
     this.host.refreshProfiles();
-    if (this.surfaces.anchor('status')) this.surfaces.toggle('status');
-    else this.openSettings('env');
+    this.surfaces.toggle('status');
   }
 
   openBookmarks(): void {
@@ -994,6 +1048,7 @@ export class ShellWindow implements TabHost {
     if (!this.alive) return;
     this.send(this.chrome, 'cancelAddressEdit');
     this.surfaces.outsidePress();
+   
   }
 
   private escapeOnKeyDown = (_event: Electron.Event, input: Electron.Input): void => {
@@ -1003,8 +1058,8 @@ export class ShellWindow implements TabHost {
   escapeSurface(): void {
     if (!this.alive) return;
     if (this.surfaces.state) this.surfaces.escape();
-    else if (this.chromeRevealed && this.findOpen && this.focus === 'page') this.closeFind();
-    else if (this.chromeRevealed && !this.findOpen) this.setFullscreenReveal(false);
+    else if (this.unfolded) this.focusPage();
+    else if (this.chromeHidden && this.findOpen && this.focus === 'page') this.closeFind();
   }
 
   focused(): void {
@@ -1032,6 +1087,7 @@ export class ShellWindow implements TabHost {
 
   closeFind(): void {
     this.resetFind(true);
+   
     this.focusPage();
   }
 
@@ -1090,28 +1146,32 @@ export class ShellWindow implements TabHost {
     this.surfaces.open(kind === 'toolbar' ? 'menu' : 'contextMenu', anchor);
   }
 
+  /** What the menus may offer now; the menu bar is rebuilt when it changes. */
+  get menuState(): WindowMenuState {
+    const wc = this.current, live = wc && !wc.isDestroyed() ? wc : null;
+    return {
+      web: !!live, page: !!live && this.visibleHome === null && !this.recoveryState, zoomable: !!live && !this.recoveryState && !!zoomOrigin(live.getURL()),
+      back: !!live?.navigationHistory.canGoBack(), forward: !!live?.navigationHistory.canGoForward(),
+      canReopen: this.canReopenTab, canBookmark: this.canBookmark,
+      fullscreen: this.fullscreen, chromeHidden: this.chromeHidden, canToggleChrome: this.htmlFullscreenTabId === null, layout: this.host.tabLayout(),
+    };
+  }
+
   toggleMenu(): void {
     if (this.surfaces.state?.name === 'menu') { this.surfaces.close(); return; }
     this.host.updateMenuOpened(this);
-    this.showMenu('toolbar', () => toolbarMenu(
-      !!this.current,
-      !!this.current && !this.recoveryState && !!zoomOrigin(this.current.getURL()),
-      this.host.updateMenuTag(),
-      this.fullscreen,
-      this.chromeHidden,
-      this.htmlFullscreenTabId === null,
-    ));
+    this.showMenu('toolbar', () => toolbarMenu(this.menuState, this.zoomValue, this.host.updateMenuTag()));
   }
 
   openTabMenu(id: number, anchor: Rect): void {
     if (!Number.isInteger(id) || !fits(anchor, this.win.getContentBounds())) return;
     const tab = this.tabs.find(t => t.id === id);
-    if (tab) this.showMenu('tab', tabMenu(tab.kind === 'web', tab.pinned, tab.state.muted, this.canReopenTab), anchor, tab);
+    if (tab) this.showMenu('tab', tabMenu({ web: tab.kind === 'web', pinned: tab.pinned, muted: tab.state.muted, others: this.closableTabs(id, false).length > 0, after: this.closableTabs(id, true).length > 0 }, this.host.tabLayout()), anchor, tab);
   }
 
   openTabStripMenu(anchor: Rect): void {
     if (!fits(anchor, this.win.getContentBounds())) return;
-    this.showMenu('tabStrip', () => tabStripMenu(this.host.tabLayout(), this.chromeHidden, this.htmlFullscreenTabId === null), anchor);
+    this.showMenu('tabStrip', () => tabStripMenu(this.menuState), anchor);
   }
 
   isActiveHome(wc: WebContents): boolean { return this.visibleHome !== null && this.homes.get(this.visibleHome)?.webContents === wc; }
@@ -1121,14 +1181,15 @@ export class ShellWindow implements TabHost {
     if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id)) return;
     const page = home.getBounds();
     if (!fits(anchor, page)) return;
-    if (this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
-    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
+    // The button closes its own menu again; a right click opens one at the pointer.
+    if (anchor.width > 0 && this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
+    this.showMenu('shortcut', shortcutMenu(), { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
     if (this.menu) this.menu.shortcutId = id;
   }
 
-  openAddressMenu(anchor: Rect): void {
+  openAddressMenu(anchor: Rect, field: { selection: boolean; text: boolean }): void {
     if (!fits(anchor, this.win.getContentBounds())) return;
-    this.showMenu('address', addressMenu(), anchor);
+    void Promise.resolve().then(() => clipboard.has('text/plain')).catch(() => true).then((paste) => { if (this.alive) this.showMenu('address', addressMenu(field?.selection === true, field?.text === true, paste), anchor); });
   }
 
   contextMenu(tab: Tab, p: Electron.ContextMenuParams): void {
@@ -1148,12 +1209,15 @@ export class ShellWindow implements TabHost {
 
   contextAction(token: string, id: string): void {
     const menu = this.menu;
-    if (!this.alive || typeof token !== 'string' || typeof id !== 'string' || !menu || menu.token !== token || !menu.items.some(i => !('separator' in i) && i.id === id && i.enabled)) return;
+    if (!this.alive || typeof token !== 'string' || typeof id !== 'string' || !menu || menu.token !== token || !offers(menu.items, id)) return;
+    // Not through host.run, which closes the menu: the percentage changes under the pointer.
+    if (menu.kind === 'toolbar' && id.startsWith('zoom.')) { this.zoom(id === 'zoom.in' ? 1 : id === 'zoom.out' ? -1 : 0); return; }
     this.surfaces.close();
     const tab = menu.tab, p = menu.params;
     if (menu.kind === 'shortcut') {
       const home = this.visibleHome === null ? undefined : this.homes.get(this.visibleHome);
-      if (home && menu.shortcutId !== undefined && (id === 'edit' || id === 'remove')) this.send(home, 'shortcutAction', { id: menu.shortcutId, action: id });
+      if (id === 'open') { const url = this.host.shared().shortcuts.find(s => s.id === menu.shortcutId)?.url; if (url) this.newTab(url); }
+      else if (home && menu.shortcutId !== undefined && (id === 'edit' || id === 'remove')) this.send(home, 'shortcutAction', { id: menu.shortcutId, action: id });
       return;
     }
     if (menu.kind === 'address') {
@@ -1170,8 +1234,7 @@ export class ShellWindow implements TabHost {
       return;
     }
     if (menu.kind === 'tabStrip') {
-      if (id === 'tab.new') this.host.run('tab.new', this);
-      else if (id === 'window.hideChrome') this.host.run('window.hideChrome', this);
+      if (id === 'tab.new' || id === 'tab.reopen' || id === 'window.hideChrome') this.host.run(id, this);
       else if (id === 'tabs.side') this.host.setTabLayout('side');
       else if (id === 'tabs.top') this.host.setTabLayout('top');
       return;
@@ -1181,7 +1244,7 @@ export class ShellWindow implements TabHost {
       return;
     }
     if (!tab || !this.tabs.includes(tab) || tab.wc.isDestroyed()) return;
-    if (menu.kind === 'tab') { if (id === 'tab.reopen') this.reopenClosedTab(); else if (id === 'tab.mute') this.setTabMuted(tab.id, !tab.wc.isAudioMuted()); else if (id === 'tab.duplicate') this.duplicateTab(tab.id); else if (id === 'tab.pin') this.pinTab(tab.id, !tab.pinned); else if (id === 'tab.close') this.closeTab(tab.id); else if (id === 'page.reload' && tab.kind === 'web') tab.wc.reload(); return; }
+    if (menu.kind === 'tab') { if (id === 'tab.closeOthers') this.closeOtherTabs(tab.id); else if (id === 'tab.closeAfter') this.closeTabsAfter(tab.id); else if (id === 'tab.mute') this.setTabMuted(tab.id, !tab.wc.isAudioMuted()); else if (id === 'tab.duplicate') this.duplicateTab(tab.id); else if (id === 'tab.pin') this.pinTab(tab.id, !tab.pinned); else if (id === 'tab.close') this.closeTab(tab.id); else if (id === 'page.reload' && tab.kind === 'web') tab.wc.reload(); return; }
     if (!p || tab.id !== this.active || !menu.pageContents || menu.pageContents.isDestroyed()) return;
     const wc = menu.pageContents;
     try {
@@ -1209,6 +1272,7 @@ export class ShellWindow implements TabHost {
         case 'cut': if (p.editFlags.canCut) wc.cut(); break;
         case 'copy': if (p.editFlags.canCopy) wc.copy(); break;
         case 'paste': if (p.editFlags.canPaste) wc.paste(); break;
+        case 'pastePlain': if (p.editFlags.canPaste) wc.pasteAndMatchStyle(); break;
         case 'selectAll': if (p.editFlags.canSelectAll) wc.selectAll(); break;
         case 'page.back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break;
         case 'page.forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break;
@@ -1228,14 +1292,21 @@ export class ShellWindow implements TabHost {
 
   /** Hands the keyboard to the page in front (the active tab or the settings page). */
   focusPage(): void {
+    this.fold();
     if (this.setup) { this.welcome.webContents.focus(); return; }
     const tab = this.tabs.find((t) => t.id === this.active);
     if (tab && !tab.wc.isDestroyed()) { if (this.recoveryState) { this.recovery.webContents.focus(); return; } const home = this.homes.get(tab.id); if (home && (!tab.wc.getURL() || tab.wc.getURL() === 'about:blank')) home.webContents.focus(); else tab.wc.focus(); }
   }
 
+  /** Where a new tab is typed into: the address, or while the chrome is hidden the page's own field, so that nothing has to unfold. */
+  focusNewTab(): void {
+    if (this.chromeHidden && this.visibleHome !== null) this.focusPage();
+    else this.focusAddress();
+  }
+
   focusAddress(): void {
     this.exitHtmlFullscreen();
-    this.setFullscreenReveal(true);
+    if (this.chromeMode === 'collapsed' && !this.unfolded) this.setUnfolded(true);
     this.chrome.webContents.focus();
     this.send(this.chrome, 'focusAddress');
   }
@@ -1244,7 +1315,7 @@ export class ShellWindow implements TabHost {
     const tab = this.tabs.find(t => t.id === this.active && t.kind === 'web');
     if (!tab || this.visibleHome !== null || this.recoveryVisible) return;
     this.exitHtmlFullscreen();
-    this.setFullscreenReveal(true);
+    this.fold();
     this.findOpen = true;
     this.chrome.webContents.focus();
     this.send(this.chrome, 'openFind');
@@ -1256,8 +1327,7 @@ export class ShellWindow implements TabHost {
 
   private get chromeMode(): ChromeMode {
     if (this.htmlFullscreenTabId !== null) return 'hidden';
-    if (this.chromeHidden && !this.chromeRevealed) return this.fullscreen ? 'edge' : 'compact';
-    return 'shown';
+    return this.chromeHidden ? 'collapsed' : 'shown';
   }
 
   private get wantsFullscreen(): boolean {
@@ -1276,10 +1346,6 @@ export class ShellWindow implements TabHost {
     this.fullscreen = fullscreen;
     if (this.fullscreenTarget === fullscreen) this.fullscreenTarget = null;
     if (!fullscreen) {
-      if (this.chromeRevealed) {
-        this.chromeRevealed = false;
-        this.hideChrome();
-      }
       const tab = this.tabs.find(t => t.id === this.htmlFullscreenTabId);
       this.htmlFullscreenTabId = null;
       this.htmlFullscreenPrevWindow = false;
@@ -1293,25 +1359,61 @@ export class ShellWindow implements TabHost {
     this.setWindowFullscreen(!this.wantsFullscreen);
   }
 
+  /** Hides the chrome, or puts it back in place. The chrome page sees the new state and moves the page there with slidePage(). */
   toggleChrome(): void {
     if (this.htmlFullscreenTabId !== null) return;
+    this.closeContextMenu();
     this.chromeHidden = !this.chromeHidden;
-    this.chromeRevealed = false;
+    this.host.saveChromeCollapsed(this.chromeHidden);
+    this.unfolded = false;
     if (this.chromeHidden) this.hideChrome();
-    this.layout();
+    this.awaitArrival();
     this.broadcast();
   }
 
-  pagePointer(): void {
-    if (this.chromeRevealed && !this.addressSession) this.setFullscreenReveal(false);
+  slidePage(room: number, open: number): void {
+    if (!this.alive || this.setup || ![room, open].every((n) => typeof n === 'number' && n >= 0 && n <= 1)) return;
+    this.slide = { room, open };
+    const target = this.slideTarget;
+    if (room === target.room && open === target.open) { this.arrived(); return; }
+    this.awaitArrival();
+    this.layout({ visibleOnly: true, keepMenu: true });
   }
 
-  private setFullscreenReveal(reveal: boolean): void {
-    if (!this.alive || this.setup || !this.chromeHidden || this.htmlFullscreenTabId !== null || this.chromeRevealed === reveal) return;
-    if (!reveal && (this.surfaces.state || this.findOpen)) return;
-    this.chromeRevealed = reveal;
-    if (!reveal) this.hideChrome();
-    this.layout();
+  /** The width the sidebar has while its edge is dragged in this window; the other windows follow once it is let go. */
+  private draggedWidth: number | null = null;
+  previewSidebar(width: number | null): void {
+    if (width === this.draggedWidth || (width !== null && !Number.isFinite(width))) return;
+    this.draggedWidth = width;
+    this.layout({ visibleOnly: width !== null });
+  }
+
+  private get slideTarget() { return { room: this.chromeHidden ? 0 : 1, open: this.chromeHidden && !this.unfolded ? 0 : 1 }; }
+
+  /** Every slide ends here, also one whose frames stopped coming because the window is covered or the screen locked. */
+  private arrived(): void {
+    if (this.arrive) clearTimeout(this.arrive);
+    this.arrive = null;
+    this.slide = this.slideTarget;
+    this.layout({ keepMenu: true });
+  }
+
+  private awaitArrival(): void {
+    if (this.arrive) clearTimeout(this.arrive);
+    this.arrive = setTimeout(() => { if (this.alive) this.arrived(); }, 700);
+  }
+
+  /** Above the page while there is more of the chrome than the page leaves room for. It keeps its size and is see-through there; a press beside it folds it up. */
+  private get raised(): boolean { return this.unfolded || this.slide.open > this.slide.room; }
+
+  private fold(): void { if (this.unfolded) this.setUnfolded(false); }
+
+  /** The unfolded chrome and the find box would share one row, so there is only ever one of them. */
+  private setUnfolded(unfolded: boolean): void {
+    if (unfolded && this.findOpen) this.resetFind(true);
+    this.unfolded = unfolded;
+    this.awaitArrival();
+    this.layout({ visibleOnly: true });
     this.broadcast();
   }
 
@@ -1329,7 +1431,6 @@ export class ShellWindow implements TabHost {
     if (this.htmlFullscreenTabId === tab.id) return;
     this.htmlFullscreenPrevWindow = this.wantsFullscreen;
     this.htmlFullscreenTabId = tab.id;
-    this.chromeRevealed = false;
     this.hideChrome();
     this.layout();
     this.broadcast();
@@ -1396,44 +1497,59 @@ export class ShellWindow implements TabHost {
     this.broadcast();
   }
 
-  layout(): void {
+  /** What the native side was last told: telling it again, even the same, costs a pass over the window and can blink. */
+  private told = new Map<string, string>();
+  private tell(what: string, value: unknown, act: () => void): void {
+    const key = JSON.stringify(value);
+    if (this.told.get(what) === key) return;
+    this.told.set(what, key);
+    act();
+  }
+
+  private closeContextMenu(): void { if (this.surfaces.state?.name === 'contextMenu') this.surfaces.close(); }
+
+  /** Puts every view in its place. `visibleOnly`: tabs out of sight are left for the next full pass. `keepMenu`: a frame of a slide, which leaves a context menu opened meanwhile alone. */
+  layout({ visibleOnly = false, keepMenu = false } = {}): void {
     if (!this.alive) return;
-    if (this.surfaces.state?.name === 'contextMenu') this.surfaces.close();
+    if (!keepMenu) this.closeContextMenu();
     const { width, height } = this.win.getContentBounds();
     const all = { x: 0, y: 0, width, height };
     const layout = this.host.tabLayout();
-    this.root.setBounds(all);
+    this.tell('root', all, () => this.root.setBounds(all));
     if (this.setup) {
-      if (mac) this.win.setWindowButtonPosition(setupTrafficLights());
+      if (mac) this.tell('buttons', ['setup', this.fullscreen], () => this.win.setWindowButtonPosition(setupTrafficLights()));
       else if (this.caption !== SETUP_CAPTION) { this.caption = SETUP_CAPTION; this.win.setTitleBarOverlay({ height: SETUP_CAPTION }); }
       this.welcome.setBounds(all);
       return;
     }
     const chromeMode = this.chromeMode;
-    const htmlFullscreen = chromeMode === 'hidden';
-    const edge = chromeMode === 'edge';
-    const compact = chromeMode === 'compact';
-    const fill = chromeMode !== 'shown';
-    const caption = captionHeight(layout, compact);
-    if (mac) this.win.setWindowButtonPosition(compact ? compactTrafficLights() : trafficLights(layout));
+    const caption = captionHeight(layout);
+    if (mac) this.tell('buttons', [trafficLights(layout, this.slide.open), this.fullscreen], () => this.win.setWindowButtonPosition(trafficLights(layout, this.slide.open)));
     else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
-    this.chrome.setVisible(!htmlFullscreen);
-    // The edge is the entire native hit area while hidden. In other modes the page
-    // sits above the chrome, and the overlay always sits above both.
-    if (edge) {
-      this.root.addChildView(this.chrome);
-      this.root.addChildView(this.overlay);
-    } else {
-      this.root.addChildView(this.chrome, 0);
+    this.tell('chrome shown', chromeMode !== 'hidden', () => this.chrome.setVisible(chromeMode !== 'hidden'));
+    const raised = this.raised && chromeMode !== 'hidden', order = this.root.children;
+    if (raised ? order.at(-2) !== this.chrome : order[0] !== this.chrome) {
+      if (raised) { this.root.addChildView(this.chrome); this.root.addChildView(this.overlay); }
+      else this.root.addChildView(this.chrome, 0);
     }
-    this.chrome.setBounds(edge
-      ? { ...all, ...(layout === 'top' ? { height: METRICS.fullscreenEdge } : { width: METRICS.fullscreenEdge }) }
-      : compact ? { ...all, height: METRICS.compactBar } : all);
+    this.tell('chrome colour', [this.material, this.chromeHidden, raised, nativeTheme.shouldUseDarkColors], () => this.paintChrome());
+    this.tell('chrome', all, () => this.chrome.setBounds(all));
     this.surfaces.fullBounds();
-    const page = pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.host.sidebarWidth(), this.fullscreen, chromeMode);
-    for (const v of [...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery]) {
-      v.setBounds(page);
-      v.setBorderRadius(fill ? 0 : METRICS.radius);
+    const place = (mode: ChromeMode) => pageBounds(layout, width, height, mac && !(process.env.CAVE_TEST_HARNESS === '1' && process.env.CAVE_TEST_WINDOWS_CHROME === '1'), this.draggedWidth ?? this.host.sidebarWidth(), this.fullscreen, mode);
+    const page = chromeMode === 'hidden' ? place('hidden') : between(place('collapsed'), place('shown'), this.slide.room);
+    const card = chromeMode !== 'hidden';
+    this.tell('rim shown', card, () => this.rim.setVisible(card));
+    const rim = { x: page.x - 1, y: page.y - 1, width: page.width + 2, height: page.height + 2 };
+    this.tell('rim', rim, () => this.rim.setBounds(rim));
+    const inSight = new Set(this.root.children), radius = card ? METRICS.radius : 0;
+    for (const v of new Set<WebContentsView>([...this.tabs.map((t) => t.view), ...this.homes.values(), this.settings, this.history, this.bookmarks, this.recovery])) {
+      if (visibleOnly && !inSight.has(v)) continue;
+      const last = this.placed.get(v);
+      if (last?.page !== JSON.stringify(page)) v.setBounds(page);
+      if (last?.radius !== radius) v.setBorderRadius(radius);
+      this.placed.set(v, { page: JSON.stringify(page), radius });
     }
   }
+
+  private placed = new WeakMap<WebContentsView, { page: string; radius: number }>();
 }

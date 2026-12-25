@@ -1,32 +1,25 @@
 import type { Rect } from '../../shared/ipc.ts';
 
 type Size = { width: number; height: number };
-type Side = 'bottom' | 'top' | 'right' | 'left' | 'bottom-right';
 
-/** Prefer the requested side, then flip or move to a side with room. */
-export function place(anchor: Rect, size: Size, viewport: Size, prefer: Side = 'bottom'): { x: number; y: number } {
-  const margin = 8, gap = 4;
-  const clamp = (n: number, max: number) => Math.max(margin, Math.min(n, Math.max(margin, max - margin)));
-  if (prefer === 'bottom-right' && anchor.width === 0 && anchor.height === 0) {
-    const x = anchor.x + size.width <= viewport.width ? anchor.x : anchor.x - size.width;
-    const y = anchor.y + size.height <= viewport.height ? anchor.y : anchor.y - size.height;
-    return { x: Math.max(0, Math.min(x, viewport.width - size.width)), y: Math.max(0, Math.min(y, viewport.height - size.height)) };
-  }
-  const candidates: Record<Side, { x: number; y: number }> = {
-    'bottom-right': { x: anchor.x + anchor.width + gap, y: anchor.y + anchor.height + gap },
-    bottom: { x: anchor.x + anchor.width - size.width, y: anchor.y + anchor.height + gap },
-    top: { x: anchor.x + anchor.width - size.width, y: anchor.y - size.height - gap },
-    right: { x: anchor.x + anchor.width + gap, y: anchor.y },
-    left: { x: anchor.x - size.width - gap, y: anchor.y },
+/** Distance between a card and its anchor, and the least distance to the window's edge. */
+const GAP = 4, MARGIN = 8;
+
+/**
+ * Where a card goes, for every card and menu. There is deliberately no per-caller option.
+ * A button's card starts at the button's leading edge and opens below it; where that does not fit it ends at
+ * the trailing edge, or opens above. A pointer menu (an anchor without size) starts at the pointer by the same rule.
+ */
+export function place(anchor: Rect, size: Size, viewport: Size): { x: number; y: number } {
+  const pointer = anchor.width === 0 && anchor.height === 0;
+  const gap = pointer ? 0 : GAP, margin = pointer ? 0 : MARGIN;
+  const axis = (start: number, end: number, length: number, room: number) => {
+    const fits = (at: number) => at >= margin && at + length <= room - margin;
+    const at = fits(start) ? start : fits(end) ? end : start;
+    return Math.max(margin, Math.min(at, Math.max(margin, room - margin - length)));
   };
-  const opposite: Record<Side, Side> = { 'bottom-right': 'top', bottom: 'top', top: 'bottom', left: 'right', right: 'left' };
-  const sides: Side[] = [prefer, opposite[prefer], ...(['bottom', 'top', 'right', 'left'] as Side[]).filter((s) => s !== prefer && s !== opposite[prefer])];
-  for (const side of sides) {
-    const p = candidates[side];
-    const x = side === 'top' || side === 'bottom' || side === 'bottom-right' ? clamp(p.x, viewport.width - size.width) : p.x;
-    const y = side === 'left' || side === 'right' ? clamp(p.y, viewport.height - size.height) : p.y;
-    if (x >= margin && y >= margin && x + size.width <= viewport.width - margin && y + size.height <= viewport.height - margin) return { x, y };
-  }
-  const p = candidates[prefer];
-  return { x: clamp(p.x, viewport.width - size.width), y: clamp(p.y, viewport.height - size.height) };
+  return {
+    x: axis(anchor.x, anchor.x + anchor.width - size.width, size.width, viewport.width),
+    y: axis(anchor.y + anchor.height + gap, anchor.y - gap - size.height, size.height, viewport.height),
+  };
 }

@@ -3,6 +3,7 @@
 // CALLS and EVENTS, the main process must implement every call (Handlers), and the pages see
 // the result as CaveApi, so a call that is missing or mistyped on any side fails the typecheck.
 import type { Accent, Theme } from './appearance.ts';
+import type { IconName } from '../renderer/icons.ts';
 import type { GateView } from '../main/gate.ts';
 import type { Locale, LocalePreference } from './i18n/index.ts';
 import type { CommandId } from './commands.ts';
@@ -71,7 +72,12 @@ export interface Rect { x: number; y: number; width: number; height: number }
 export type Permission = 'media-camera' | 'media-microphone' | 'geolocation' | 'notifications' | 'clipboard-read';
 /** What can float above the page: each is an element of the overlay page, anchored to an element of the chrome. */
 export type SurfaceName = 'siteInfo' | 'status' | 'menu' | 'contextMenu' | 'suggestions' | 'permission' | 'httpAuth' | 'restoreSession' | 'downloads' | 'bookmarkEdit';
-export type MenuEntry = { separator: true } | { id: string; label: string; enabled: boolean; shortcut?: string };
+export type MenuEntry = { separator: true } | MenuItemEntry;
+export type MenuItemEntry = {
+  id: string; label: string; enabled: boolean; icon?: IconName; shortcut?: string;
+  /** Buttons in the row, which then does nothing itself: each has its own id, a label, and an icon or text to show. The menu stays open. */
+  steps?: { id: string; label: string; enabled: boolean; icon?: IconName; text?: string }[];
+};
 
 export interface AddressSuggestion { id: string; kind: 'tab' | 'bookmark' | 'history' | 'search'; title: string; url: string; favicon?: string | null }
 export interface AddressQueryResult { session: string; sequence: number; items: AddressSuggestion[]; unavailable: boolean }
@@ -81,7 +87,11 @@ export type Bookmark = { id: number; parent: number | null; position: number; ki
 export interface ShellState {
   fullscreen: boolean;
   chromeHidden: boolean;
-  chromeRevealed: boolean;
+  /** The hidden chrome is unfolded over the page. */
+  unfolded: boolean;
+  windowFocused: boolean;
+  /** The frame shows the system's window material, so the pages leave it unpainted. */
+  material: boolean;
   bookmarked: boolean;
   bookmarkMatches: Bookmark[];
   /** Native traffic-light origin; other platforms use the titlebar-area CSS environment variables. */
@@ -197,7 +207,8 @@ export interface CaveCalls {
   openSettings(section?: SettingsSection): void;
   toggleSurface(name: SurfaceName): void;
   closeSurface(): void;
-  openAddressMenu(anchor: Rect): void;
+  /** `field`: whether the address has a selection, and any text. */
+  openAddressMenu(anchor: Rect, field: { selection: boolean; text: boolean }): void;
   openTabMenu(tabId: number, anchor: Rect): void;
   openTabStripMenu(anchor: Rect): void;
   openShortcutMenu(id: number, anchor: Rect): void;
@@ -207,7 +218,12 @@ export interface CaveCalls {
   setTabLayout(layout: TabLayout): void;
   setShowTime(enabled: boolean): void;
   setClock24Hour(enabled: boolean): void;
-  setSidebarWidth(width: number): void;
+  /** While its edge is dragged (`commit` false) only the window it is dragged in follows; null drops that and leaves the saved width as it is. */
+  setSidebarWidth(width: number | null, commit: boolean): void;
+  /** Folds the unfolded chrome up again, for a press beside it. */
+  foldChrome(): void;
+  /** One frame of the chrome being shown or hidden, both from 0 to 1: how much room the page leaves for it, and how much of it is there. */
+  slidePage(room: number, open: number): void;
   setAccent(accent: Accent): void;
   setTheme(theme: Theme): void;
   setLocale(locale: LocalePreference): void;
@@ -292,7 +308,7 @@ export const CALLS: Record<keyof CaveCalls, true> = {
   testSuggestionBounds: true, beginAddress: true, suggestAddress: true, selectAddress: true, chooseAddress: true, submitAddress: true, cancelAddress: true,
   importBookmarks: true, bookmarkChildren: true, bookmarkMove: true, bookmarkAdd: true, bookmarkUpdate: true, bookmarkRemove: true,
   clearData: true, historyDelete: true, historyList: true, shortcuts: true, saveShortcut: true, removeShortcut: true, getState: true, newTab: true, closeTab: true, pinTab: true, moveTab: true, duplicateTab: true, setTabMuted: true, activate: true, navigate: true, run: true, find: true, stopFind: true, focusPage: true, closeFind: true,
-  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
+  setSurfaceBounds: true, openAddressMenu: true, openTabMenu: true, openTabStripMenu: true, openShortcutMenu: true, contextAction: true, openSettings: true, toggleSurface: true, closeSurface: true, setAnchors: true, setTabLayout: true, setShowTime: true, setClock24Hour: true, setSidebarWidth: true, foldChrome: true, slidePage: true, setAccent: true, setTheme: true, setLocale: true, restoreSession: true, discardSession: true, setRestoreSession: true, setSearchEngine: true, downloadAction: true, chooseDownloadsDir: true, resetDownloadsDir: true, revealDownloadsDir: true,
 
   siteInfo: true, removePermission: true, setSiteUa: true, panelData: true, updateProfile: true, importSubscriptionFile: true, importSubscriptionText: true, addSubscription: true, updateSource: true, updateSourceFile: true, updateSourceText: true, renameSource: true, removeSource: true,
   selectNode: true, testDelays: true, testMonitorUrl: true, setCollapsedSources: true, measureExit: true, pause: true, resume: true, restartAndCheck: true, runChecks: true, copyReport: true,

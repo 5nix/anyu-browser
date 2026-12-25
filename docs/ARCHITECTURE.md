@@ -301,6 +301,16 @@ open --换节点、改国家码或用户要求复查--> checking
 
 壳的 chrome、设置和 overlay 是本地页面，各自是沙箱化的 `WebContentsView`；preload 只挂第 12 节的类型化接口。网页标签不能导航到这些文件。每个窗口有一个始终在最上层的透明 overlay：没有浮层时停在窗口外，打开时范围就是卡片本身，只有权限、登录和恢复会话这几种模态浮层覆盖整个窗口。`Surfaces` 记录锚点和原焦点，关闭后恢复焦点。
 
+侧栏或工具栏可以收起（`window.hideChrome`，状态存入偏好，新窗口沿用）。窗口顶部留下一行：收起按钮、标题，右端是下载、环境状态、时间和菜单；侧边布局另在网页左侧留一列标签图标和新建按钮。全屏时相同。`ChromeMode` 只有 `shown`、`collapsed`、`hidden`，后者只用于网页自己的全屏。
+
+收起后需要地址栏时（点标题或当前标签页的图标、聚焦地址栏的快捷键），界面在网页上方展开，状态是 `ShellState.unfolded`。chrome 视图此时抬到网页之上，大小不变，除自身外透明，所以旁边的按下和滚轮先到它这里，用来收回。收回只有三处：`focusPage()`、窗口失去焦点、打开查找框。查找框与展开的界面不会同时出现，打开一个就关掉另一个。
+
+滑动由 chrome 页逐帧驱动：它用弹簧算出展开程度和网页让出的空间，自己按它们绘制，并用 `slidePage()` 告诉主进程，主进程用 `between()` 得到这一帧的网页位置。窗口被遮住或锁屏时没有帧，`awaitArrival()` 会直接落到终点。
+
+`layout()` 只把变化的值告诉原生视图。重复调用 `addChildView` 或 `setWindowButtonPosition` 会闪烁，收起状态下进入全屏时还会让整页不显示。
+
+macOS 的窗口边框使用系统材质：窗口构造时带 `vibrancy`，`window.ts` 用原生 `View` 画边框底色和网页卡片描边，chrome 页面在这些位置透明。用户要求降低透明度或增强对比度时改为实色；Windows 和 Linux 始终是实色。界面规则见 [DESIGN.md](DESIGN.md)。
+
 `ShellState.focus` 区分 `chrome`、`page` 和 `overlay`。标签使用 `focusOnNavigation: false`，导航不会暗中抢走地址栏焦点；用户完成导航或取消编辑时由 `focusPage()` 明确把键盘交回页面。命令统一在 `shared/commands.ts` 声明、在 `shell/commands.ts` 绑定，应用菜单和壳内菜单共用。
 
 第一版就有的浏览器行为：

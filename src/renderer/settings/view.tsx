@@ -13,6 +13,7 @@ import { cave } from '../bridge.ts';
 import { DownloadActions, DownloadFileStatus, DownloadTime, useDownloadDateFormat } from '../download-row.tsx';
 import { ConditionList, GateSummary, gateStatus } from '../gate-status.tsx';
 import { Icon, Mark, useCave } from '../ui/index.tsx';
+import { Actions, Empty, Notice, Page, Row } from '../ui/page.tsx';
 import { ExternalCredentials, ExternalEndpoint, NodeList, ThemePicker, protocol, type ExternalDraft } from '../proxy-controls.tsx';
 import { Dialog, type DialogRequest } from '../ui/dialog.tsx';
 import { formatBytes } from '../ui/logic.ts';
@@ -47,14 +48,8 @@ function OverviewSection({ active, state, data, act, confirm, checks, runChecks,
       {/^[A-Z]{2}$/.test(e!.country) && <p class="fix-or">{t('set.conditions.orUse', { country: country(e!.country) })}<button id="use-country" class="btn link" disabled={busy.has('use-country')} onClick={useObserved}>{t('set.conditions.useLink', { code: e!.country })}</button></p>}
     </div>;
   };
-  return <section data-section="overview" class="entering" hidden={!active}>
-    <h2>{t('set.overview.title')}</h2>
+  return <Page section="overview" title={t('set.overview.title')} hidden={!active}>
     <GateSummary st={st} title={title} reason={state.gate.reason} titleId="gate-title" reasonId="gate-reason" busy={busy.has('pause')} onToggle={() => act(() => st === 'paused' ? cave.resume() : cave.pause(), 'pause')} />
-    <div class="setup-row">
-      <Icon name="list-checks" />
-      <div class="label"><b>{t('set.overview.setupTitle')}</b><small>{t('set.overview.setupHint')}</small></div>
-      <button id="restart-setup" class="btn primary" disabled={busy.has('restart-setup') || !!data.profileError} onClick={() => act(() => cave.restartSetup(), 'restart-setup')}>{t('set.overview.setupButton')}</button>
-    </div>
     <div class="group"><div class="check-heading"><h3>{t('set.conditions.title')}</h3><button id="restart" disabled={busy.has('restart') || st === 'paused'} onClick={() => act(() => cave.restartAndCheck(), 'restart')}>{t('set.overview.recheck')}</button></div>
       <ConditionList st={st} rows={rows} />
       {failed.length > 0 && (mismatch ? exitFix() : <div class="condition-fix" id="condition-fix"><p>{state.gate.reason}</p>{fixes.map((fix, i) => <button class={i === 0 ? 'btn primary' : 'btn'} disabled={fix.key === 'recheck' && busy.has('restart')} onClick={fix.run}>{fix.label}</button>)}</div>)}
@@ -62,7 +57,8 @@ function OverviewSection({ active, state, data, act, confirm, checks, runChecks,
     <div class="group"><div class="check-heading"><h3>{t('set.overview.checks')} <span id="score">{t('set.overview.score', {passed: checks.filter(i => i.pass).length, total: checks.length})}</span></h3><button id="run-checks" disabled={busy.has('run-checks')} onClick={() => act(runChecks, 'run-checks')}>{t('set.overview.run')}</button><button id="copy" disabled={busy.has('copy')} onClick={() => act(async () => { await cave.copyReport(); setCopied(true); setTimeout(() => setCopied(false), 1500); }, 'copy')}>{copied ? t('set.overview.copied') : t('set.overview.copy')}</button></div>
       <div id="checks">{groups.map(group => { const items = checks.filter(i => group.ids.includes(i.id)); return <details class="check-group" open={items.some(i => !i.pass)}><summary><Icon name={group.icon} /><b>{group.name}</b><span class={items.some(i => !i.pass) ? 'failed-count' : ''}>{items.some(i => !i.pass) ? t('set.conditions.failed', {count: items.filter(i => !i.pass).length}) : t('set.conditions.passed', {count: items.filter(i => i.pass).length})}</span><Icon name="chevron-right" /></summary><ol class="checks">{items.map(i => <li><span class={`mark ${i.pass ? 'pass' : 'fail'}`}>{i.pass ? '✓' : '✗'}</span><span>{i.title}</span>{!i.pass && <span class="detail">{i.detail}</span>}</li>)}</ol></details>; })}</div>
     </div>
-  </section>;
+    <Row title={t('set.overview.setupTitle')} hint={t('set.overview.setupHint')}><button id="restart-setup" class="btn" disabled={busy.has('restart-setup') || !!data.profileError} onClick={() => act(() => cave.restartSetup(), 'restart-setup')}>{t('set.overview.setupButton')}</button></Row>
+  </Page>;
 }
 
 function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props['act']; busy: Props['busy'] }) {
@@ -83,6 +79,7 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
     const updated = await cave.updateProfile({ monitorUrls: urls });
     setMonitors(updated.profile.monitorUrls.length ? updated.profile.monitorUrls : ['']);
   }, 'connection');
+  const changed = JSON.stringify([...new Set(monitors.map(url => url.trim()).filter(Boolean))]) !== savedKey;
   const presets = availableMonitorPresets(monitors);
   const saving = busy.has('connection');
 
@@ -127,7 +124,7 @@ function MonitorUrls({ savedUrls, act, busy }: { savedUrls: string[]; act: Props
     </div>}
     <div class="editor-actions">
       <button class="btn" disabled={saving || monitors.length >= MAX_MONITOR_URLS} onClick={() => setMonitors(prev => [...prev, ''])}><Icon name="plus" />{t('set.nodes.monitorAdd')}</button>
-      <button id="save-monitor" class="btn primary" disabled={saving} onClick={save}>{t('set.nodes.saveMonitor')}</button>
+      <button id="save-monitor" class="btn" disabled={saving || !changed} onClick={save}>{t('set.nodes.saveMonitor')}</button>
     </div>
   </div>;
 }
@@ -138,7 +135,8 @@ function useDraft<T extends Record<string, string>>(saved: T) {
   const without = (from: Partial<T>, same: Partial<T>) => Object.fromEntries(Object.entries(from).filter(([key, value]) => value !== same[key])) as Partial<T>;
   const set = (key: keyof T, value: string) => setEdits(prev => without({ ...prev, [key]: value }, saved));
   const drop = (sent: T) => setEdits(prev => without(prev, sent));
-  return [{ ...saved, ...edits } as T, set, drop] as const;
+  const changed = Object.entries(edits).some(([key, value]) => value !== saved[key]);
+  return [{ ...saved, ...edits } as T, set, drop, changed] as const;
 }
 
 function NodesSection({ active, state, data, act, confirm, busy }: Props) {
@@ -149,7 +147,7 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const nodes = data.nodes.nodes, selected = data.nodes.selected;
   const mode = data.profile.connectionMode;
   const proxy = data.profile.externalProxy;
-  const [ext, setExtField, dropExt] = useDraft<ExternalDraft>({ ...proxy, port: proxy.port ? String(proxy.port) : '' });
+  const [ext, setExtField, dropExt, extChanged] = useDraft<ExternalDraft>({ ...proxy, port: proxy.port ? String(proxy.port) : '' });
   const [collapsedDraft, setCollapsedDraft] = useState<string[] | null>(null);
   const collapsedSources = collapsedDraft ?? data.collapsedSources;
   const toggleSource = (id: string) => {
@@ -157,7 +155,14 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     setCollapsedDraft(next);
     void act(() => cave.setCollapsedSources(next)).finally(() => setCollapsedDraft(current => current === next ? null : current));
   };
-  const infoTip = (detail: string) => <span class="info-tip" tabIndex={0} aria-label={t('set.nodes.details')} onClick={e => { e.preventDefault(); e.stopPropagation(); }}><Icon name="info" /><span class="info-pop">{detail}</span></span>;
+  const infoTip = (detail: string) => <span class="info-tip" tabIndex={0} role="note" aria-label={detail} onClick={e => { e.preventDefault(); e.stopPropagation(); }}><Icon name="info" /><span class="info-pop">{detail}</span></span>;
+  const windows = cave.platform === 'win32';
+  // The second needs Windows. Elsewhere it shows only when a copied environment is set to it, so that some row is marked.
+  const modes = ([
+    ['system', 'set.nodes.modeSystem', 'set.nodes.modeSystemHint', t('set.nodes.modeSystemDetail') + (windows ? t('set.nodes.modeSystemDetailWin') : '')],
+    ['independent', 'set.nodes.modeIndependent', 'set.nodes.modeIndependentHint', t('set.nodes.modeIndependentDetail')],
+    ['external', 'set.nodes.modeExternal', 'set.nodes.modeExternalHint', t('set.nodes.modeExternalDetail')],
+  ] as const).filter(([value]) => value !== 'independent' || windows || mode === value);
   const saveConnection = () => {
     let stored = false;
     void act(async () => {
@@ -183,12 +188,14 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
   const pasteRef = useRef<HTMLDivElement>(null);
   const openSourceEditor = () => {
     if (!gateOpen) setSubVia('direct');
-    setPasteOpen(false);
+    setPasteOpen(false); setEditingSource(null);
     if (editor) {
       editorRef.current?.scrollIntoView({ block: 'nearest' });
       editorRef.current?.querySelector<HTMLInputElement>('#sub-url')?.focus();
     } else setEditor(true);
   };
+  // One editor at a time, so one main button at a time.
+  const togglePaste = () => { setEditor(false); setEditingSource(null); setPasteOpen(!pasteOpen); };
   const importFile = () => act(() => cave.importSubscriptionFile(), 'import-file');
   const fetchSubscription = () => act(async () => { await cave.addSubscription(subUrl.trim(), showHero ? 'direct' : subVia); setSubUrl(''); setEditor(false); }, 'sub-update');
   const subBlock = subscriptionFetchBlock(subUrl, showHero ? 'direct' : subVia, gateOpen);
@@ -212,21 +219,18 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     pasteRef.current?.scrollIntoView({ block: 'nearest' });
     pasteRef.current?.querySelector<HTMLTextAreaElement>('#paste-text')?.focus();
   }, [pasteOpen, showHero]);
-  const pasteEditor = <div id="paste" ref={pasteRef} class="source-editor"><div class="editor-paste"><textarea id="paste-text" value={pasteText} onInput={e => setPasteText(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setPasteOpen(false)}>{t('cancel')}</button><button id="paste-import" class="btn primary" disabled={!pasteText.trim() || busy.has('paste-import')} onClick={() => act(async () => { await cave.importSubscriptionText(pasteText); setPasteText(''); setPasteOpen(false); }, 'paste-import')}>{t('set.nodes.import')}</button></div></div></div>;
-  return <section data-section="nodes" class="entering" hidden={!active}>
-    {showHero && <div class="source-hero"><div class="hero-kicker">{t('set.nodes.noUsable')}</div><h3>{t('set.nodes.addOrImport')}</h3><div class="hero-url"><input aria-label={t('set.nodes.url')} value={subUrl} onInput={e => setSubUrl(e.currentTarget.value)} placeholder={t('set.nodes.urlPlaceholder')} spellcheck={false} /><button class="btn" disabled={subDisabled} onClick={fetchSubscription}>{t('set.nodes.fetchNodes')}</button></div>{subReason && <small>{subReason}</small>}<div class="hero-alternatives"><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div></div>}
+  const pasteEditor = <div id="paste" ref={pasteRef} class="source-editor"><div class="editor-paste"><textarea id="paste-text" value={pasteText} onInput={e => setPasteText(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><Actions primary={<button id="paste-import" class="btn primary" disabled={!pasteText.trim() || busy.has('paste-import')} onClick={() => act(async () => { await cave.importSubscriptionText(pasteText); setPasteText(''); setPasteOpen(false); }, 'paste-import')}>{t('set.nodes.import')}</button>}><button class="btn" onClick={() => setPasteOpen(false)}>{t('cancel')}</button></Actions></div></div>;
+  return <Page section="nodes" title={t('set.nodes.title')} hidden={!active}>
+    {showHero && <div class="source-hero"><div class="hero-kicker">{t('set.nodes.noUsable')}</div><h3>{t('set.nodes.addOrImport')}</h3><div class="hero-url"><input aria-label={t('set.nodes.url')} value={subUrl} onInput={e => setSubUrl(e.currentTarget.value)} placeholder={t('set.nodes.urlPlaceholder')} spellcheck={false} /><button class="btn" disabled={subDisabled} onClick={fetchSubscription}>{t('set.nodes.fetchNodes')}</button></div>{subReason && <small>{subReason}</small>}<div class="hero-alternatives"><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={togglePaste}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div></div>}
     {showHero && pasteOpen && pasteEditor}
-    <h2>{t('set.nodes.title')}</h2>
     <div class="group"><h3>{t('set.nodes.connection')}</h3>
     <div class="card">
-      <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeSystem')}</b><small>{t('set.nodes.modeSystemHint')} {infoTip(t('set.nodes.modeSystemDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'system'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'system' }), 'connection')} /></label>
-      <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeIndependent')}</b><small>{t('set.nodes.modeIndependentHint')} {infoTip(t('set.nodes.modeIndependentDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'independent'} disabled={busy.has('connection') || cave.platform !== 'win32'} onChange={() => act(() => cave.updateProfile({ connectionMode: 'independent' }), 'connection')} /></label>
-      <label class="row"><div class="label conn-label"><b>{t('set.nodes.modeExternal')}</b><small>{t('set.nodes.modeExternalHint')} {infoTip(t('set.nodes.modeExternalDetail'))}</small></div><input type="radio" name="connection-mode" checked={mode === 'external'} disabled={busy.has('connection')} onChange={() => act(() => cave.updateProfile({ connectionMode: 'external' }), 'connection')} /></label>
+      {modes.map(([value, title, hint, detail]) => <Row label class="conn-mode" title={t(title)} hint={<>{t(hint)} {infoTip(detail)}</>}><input type="radio" name="connection-mode" checked={mode === value} disabled={busy.has('connection') || (value === 'independent' && !windows)} onChange={() => act(() => cave.updateProfile({ connectionMode: value }), 'connection')} /></Row>)}
       {mode === 'external' && <div class="source-editor">
         <p><small>{t('set.nodes.externalActive')}</small></p>
         <ExternalEndpoint value={ext} set={setExtField} fieldClass="editor-field" />
         <ExternalCredentials value={ext} set={setExtField} fieldClass="editor-field" />
-        <div class="editor-actions"><button id="save-connection" class="btn primary" disabled={busy.has('connection')} onClick={saveConnection}>{t('set.nodes.saveConnection')}</button></div>
+        <div class="editor-actions"><button id="save-connection" class={editor || pasteOpen || editingSource ? 'btn' : 'btn primary'} disabled={busy.has('connection') || !extChanged} onClick={saveConnection}>{t('set.nodes.saveConnection')}</button></div>
       </div>}
       <MonitorUrls savedUrls={data.profile.monitorUrls} act={act} busy={busy} />
     </div>
@@ -256,19 +260,19 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
                 <span class="source-chevron"><Icon name="chevron-right" /></span>{sourceIcon}
                 <span class="label"><b title={source.name}>{source.name}</b><small title={detail}>{detail}</small></span>
               </button>}
-          {renaming === source.id ? <><button class="btn link source-save" disabled={!name.trim()} onClick={() => act(async () => { await cave.renameSource(source.id, name); setRenaming(null); })}>{t('set.nodes.saveName')}</button><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setRenaming(null)}><Icon name="x" /></button></> : <>
+          {renaming === source.id ? <><button class="btn link source-save" disabled={!name.trim() || name.trim() === source.name} onClick={() => act(async () => { await cave.renameSource(source.id, name); setRenaming(null); })}>{t('set.nodes.saveName')}</button><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setRenaming(null)}><Icon name="x" /></button></> : <>
           <button class="btn link source-delay" disabled={busy.has(delayKey) || !rows.length || mode === 'external'} onClick={() => act(() => cave.testDelays(source.id), delayKey)}><Icon name="zap" />{t('set.nodes.delays')}</button>
           <button class="btn link source-update" disabled={busy.has(source.id) || (source.origin.kind === 'subscription' && source.origin.via === 'proxy' && !gateOpen)} onClick={() => {
             if (source.origin.kind === 'subscription') void act(() => cave.updateSource(source.id), source.id);
             else if (source.origin.kind === 'file') void act(() => cave.updateSourceFile(source.id), source.id);
-            else { if (collapsed) toggleSource(source.id); setReplacement(''); setEditingSource(source.id); }
+            else { if (collapsed) toggleSource(source.id); setReplacement(''); setEditor(false); setPasteOpen(false); setEditingSource(source.id); }
           }}>{t(source.origin.kind === 'subscription' ? 'set.nodes.update' : 'set.nodes.reimport')}</button>
           <button class="icon-btn sm source-rename" aria-label={t('set.nodes.rename')} title={t('set.nodes.rename')} onClick={() => { setName(source.name); setRenaming(source.id); }}><Icon name="pencil" /></button><button class="icon-btn sm source-remove" aria-label={t('set.nodes.remove')} title={t('set.nodes.remove')} onClick={() => void remove(source.id, source.name)}><Icon name="trash-2" /></button></>}
         </header>
-        <div class="source-body" id={bodyId} hidden={collapsed}>{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><div class="end"><button class="btn" onClick={() => setEditingSource(null)}>{t('cancel')}</button><button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button></div></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
+        <div class="source-body" id={bodyId} hidden={collapsed}>{editingSource === source.id && <div class="editor-paste"><textarea value={replacement} onInput={e => setReplacement(e.currentTarget.value)} rows={6} placeholder={t('set.nodes.placeholder')} spellcheck={false}></textarea><Actions primary={<button class="btn primary" disabled={!replacement.trim()} onClick={() => act(async () => { await cave.updateSourceText(source.id, replacement); setEditingSource(null); }, source.id)}>{t('set.nodes.update')}</button>}><button class="btn" onClick={() => setEditingSource(null)}>{t('cancel')}</button></Actions></div>}<NodeList rows={rows} locale={state.locale} isSelected={isSelected} onSelect={n => void select(n)} /></div>
       </div>;
     })}
-    <div class="new-source"><Icon name="plus" /><b>{t('set.nodes.newSource')}</b><button id="add-source" class="btn" onClick={openSourceEditor}><Icon name="link" />{t('set.nodes.url')}</button><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={() => { setEditor(false); setPasteOpen(!pasteOpen); }}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div>
+    <div class="new-source"><Icon name="plus" /><b>{t('set.nodes.newSource')}</b><button id="add-source" class="btn" onClick={openSourceEditor}><Icon name="link" />{t('set.nodes.url')}</button><button class="btn" disabled={busy.has('import-file')} onClick={importFile}><Icon name="file-up" />{t('set.nodes.file')}</button><button class="btn" onClick={togglePaste}><Icon name="clipboard-paste" />{t('set.nodes.paste')}</button></div>
     {editor && <div id="source-editor" ref={editorRef} class="source-editor">
       <div class="editor-head"><div class="label"><b>{t('set.nodes.addTitle')}</b></div><button class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setEditor(false)}><Icon name="x" /></button></div>
       <label class="editor-field"><span>{t('set.nodes.url')}</span><input id="sub-url" value={subUrl} onInput={e => setSubUrl(e.currentTarget.value)} placeholder="https://…" spellcheck={false} /></label>
@@ -277,11 +281,10 @@ function NodesSection({ active, state, data, act, confirm, busy }: Props) {
     </div>}
     {!showHero && pasteOpen && pasteEditor}
     </div>
-  </section>;
+  </Page>;
 }
 
-function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active' | 'data' | 'act' | 'confirm' | 'busy'>) {
-  const [creatingProfile, setCreatingProfile] = useState(false);
+function ProfilesGroup({ active, data, act, confirm, busy, creatingProfile, setCreatingProfile }: Pick<Props, 'active' | 'data' | 'act' | 'confirm' | 'busy'> & { creatingProfile: boolean; setCreatingProfile: (open: boolean) => void }) {
   const [newProfileName, setNewProfileName] = useState('');
   const [selectedAccent, setSelectedAccent] = useState<Accent | undefined>(undefined);
   const [cloneProxy, setCloneProxy] = useState(true);
@@ -324,7 +327,7 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
   return <div class="group" id="profiles-group">
     <div class="nodes-toolbar">
       <h3>{t('set.profiles.heading')}</h3>
-      <button type="button" class="btn" id="new-profile-toggle" onClick={() => setCreatingProfile(v => !v)}><Icon name="plus" />{t('set.profiles.new')}</button>
+      <button type="button" class="btn" id="new-profile-toggle" onClick={() => setCreatingProfile(!creatingProfile)}><Icon name="plus" />{t('set.profiles.new')}</button>
       <button type="button" class="btn" id="import-profile" disabled={busy.has('import-profile')} onClick={() => act(() => cave.importProfileDirectory(), 'import-profile')}><Icon name="folder-input" />{t('set.profiles.import')}</button>
     </div>
     <p class="profiles-subhint"><small>{t('set.profiles.hint')}</small></p>
@@ -346,11 +349,10 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
         <input type="checkbox" id="new-profile-clone" checked={cloneProxy} onChange={e => setCloneProxy(e.currentTarget.checked)} />
         <span>{t('set.profiles.cloneProxy')}</span>
       </label>
-      <div class="editor-actions">
+      <Actions primary={<button type="button" class="btn primary" disabled={!newProfileName.trim() || busy.has('create-profile')} onClick={() => create(true)}>{t('set.profiles.createAndLaunch')}</button>}>
         <button type="button" class="btn" onClick={resetCreator}>{t('cancel')}</button>
         <button type="button" class="btn" disabled={!newProfileName.trim() || busy.has('create-profile')} onClick={() => create(false)}>{t('set.profiles.create')}</button>
-        <button type="button" class="btn primary" disabled={!newProfileName.trim() || busy.has('create-profile')} onClick={() => create(true)}>{t('set.profiles.createAndLaunch')}</button>
-      </div>
+      </Actions>
     </div>}
     <div class="card" id="profiles-list">
       {data.profiles.map(p => <div key={p.id} class="row profile-row" data-profile-id={p.id}>
@@ -358,7 +360,7 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
         <div class="label">
           {renamingProfile === p.id ? <div class="profile-rename-row">
             <input value={renameText} maxLength={MAX_PROFILE_NAME_LENGTH} spellcheck={false} onInput={e => setRenameText(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveRename(p.id); } if (e.key === 'Escape') setRenamingProfile(null); }} />
-            <button type="button" class="btn link" disabled={!renameText.trim() || busy.has(`rename-${p.id}`)} onClick={() => saveRename(p.id)}>{t('set.nodes.saveName')}</button>
+            <button type="button" class="btn link" disabled={!renameText.trim() || renameText.trim() === p.name || busy.has(`rename-${p.id}`)} onClick={() => saveRename(p.id)}>{t('set.nodes.saveName')}</button>
             <button type="button" class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setRenamingProfile(null)}><Icon name="x" /></button>
           </div> : <div class="profile-title">
             <b>{p.name}</b>
@@ -369,7 +371,7 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
         <div class="profile-actions">
           {!p.current && <>
             <button type="button" class="btn" disabled={busy.has(`launch-${p.id}`)} onClick={() => act(() => cave.launchProfile(p.id), `launch-${p.id}`)}>{t('set.profiles.launch')}</button>
-            <button type="button" class="btn primary" disabled={busy.has(`switch-${p.id}`)} onClick={() => act(() => cave.switchProfile(p.id), `switch-${p.id}`)}>{t('set.profiles.switch')}</button>
+            <button type="button" class="btn" disabled={busy.has(`switch-${p.id}`)} onClick={() => act(() => cave.switchProfile(p.id), `switch-${p.id}`)}>{t('set.profiles.switch')}</button>
           </>}
           <button type="button" class="icon-btn sm" title={t('set.profiles.rename')} aria-label={t('set.profiles.rename')} onClick={() => { setRenameText(p.name); setRenamingProfile(p.id); }}><Icon name="pencil" /></button>
           <button type="button" class="icon-btn sm" title={t('set.profiles.reveal')} aria-label={t('set.profiles.reveal')} onClick={() => void cave.revealProfileDir(p.id)}><Icon name="folder-open" /></button>
@@ -384,37 +386,37 @@ function ProfilesGroup({ active, data, act, confirm, busy }: Pick<Props, 'active
 
 function EnvSection({ active, data, act, confirm, busy }: Props) {
   const values = (p: Profile) => ({ egressCountry:p.egressCountry, timezone:p.timezone, locale:p.locale, acceptLanguages:p.acceptLanguages.join(', '), platform:p.platform as string, latitude:p.geolocation ? String(p.geolocation.latitude) : '', longitude:p.geolocation ? String(p.geolocation.longitude) : '', accuracy:p.geolocation ? String(p.geolocation.accuracy) : '' });
-  const [fields, setField, dropFields] = useDraft(values(data.profile));
+  const [creating, setCreating] = useState(false);
+  const [fields, setField, dropFields, changed] = useDraft(values(data.profile));
   const [saved, setSaved] = useState(false), [refused, setRefused] = useState('');
   const saveProfile = (e: Event) => { e.preventDefault(); const sent = fields; let stored = false; setRefused(''); const num = (s: string) => s.trim() === '' ? NaN : Number(s); const lat = num(fields.latitude), lon = num(fields.longitude), acc = num(fields.accuracy); const location = [sent.latitude, sent.longitude, sent.accuracy].every(s => !s.trim()) ? null : {latitude:lat,longitude:lon,accuracy:acc}; void act(async () => { try { await cave.updateProfile({egressCountry:fields.egressCountry.trim(), timezone:fields.timezone.trim(), locale:fields.locale.trim(), acceptLanguages:fields.acceptLanguages.split(',').map(s => s.trim()).filter(Boolean), platform: fields.platform as Profile['platform'], geolocation: location}); stored = true; } catch (err) { setRefused(errorText(err)); } }, 'save').then(() => { if (!stored) return; dropFields(sent); setSaved(true); setTimeout(() => setSaved(false), 1500); }); };
-  return <section data-section="env" class="entering" hidden={!active}>
-    <h2>{t('set.env.title')}</h2>
+  return <Page section="env" title={t('set.env.title')} hidden={!active}>
     <p class="intro">{t('set.env.intro')}</p>
-    <ProfilesGroup active={active} data={data} act={act} confirm={confirm} busy={busy} />
+    <ProfilesGroup active={active} data={data} act={act} confirm={confirm} busy={busy} creatingProfile={creating} setCreatingProfile={setCreating} />
     <form id="profile" onSubmit={saveProfile}>
       <h2 class="subheading">{t('set.env.current')}</h2>
       <div class="group">
         <h3>{t('set.env.region')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.overview.country')}</b><small>{t('set.env.countryHint')}</small></div><input name="egressCountry" value={fields.egressCountry} onInput={e => setField('egressCountry', e.currentTarget.value)} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></label>
-          <label class="row"><div class="label"><b>{t('set.env.timezone')}</b><small>{t('set.env.timezoneHint')}</small></div><input name="timezone" value={fields.timezone} onInput={e => setField('timezone', e.currentTarget.value)} list="zones" spellcheck={false} /></label>
-          <div class="row"><div class="label"><b>{t('set.env.location')}</b><small>{t('set.env.locationHint')}</small></div>
-            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setField('latitude', e.currentTarget.value)} placeholder={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setField('longitude', e.currentTarget.value)} placeholder={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setField('accuracy', e.currentTarget.value)} placeholder={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></div>
+          <Row label title={t('set.overview.country')} hint={t('set.env.countryHint')}><input name="egressCountry" value={fields.egressCountry} onInput={e => setField('egressCountry', e.currentTarget.value)} maxLength={2} placeholder={t('set.env.countryPlaceholder')} spellcheck={false} class="short" /></Row>
+          <Row label title={t('set.env.timezone')} hint={t('set.env.timezoneHint')}><input name="timezone" value={fields.timezone} onInput={e => setField('timezone', e.currentTarget.value)} list="zones" spellcheck={false} /></Row>
+          <Row title={t('set.env.location')} hint={t('set.env.locationHint')}>
+            <div class="inline"><input name="latitude" value={fields.latitude} onInput={e => setField('latitude', e.currentTarget.value)} placeholder={t('set.env.latitude')} aria-label={t('set.env.latitude')} inputMode="decimal" class="num" /><input name="longitude" value={fields.longitude} onInput={e => setField('longitude', e.currentTarget.value)} placeholder={t('set.env.longitude')} aria-label={t('set.env.longitude')} inputMode="decimal" class="num" /><input name="accuracy" value={fields.accuracy} onInput={e => setField('accuracy', e.currentTarget.value)} placeholder={t('set.env.accuracy')} aria-label={t('set.env.accuracy')} inputMode="decimal" class="num" /></div></Row>
         </div>
       </div>
       <div class="group">
         <h3>{t('set.env.languagePlatform')}</h3>
         <div class="card">
-          <label class="row"><div class="label"><b>{t('set.env.language')}</b><small>{t('set.env.languageHint')}</small></div><input name="locale" value={fields.locale} onInput={e => setField('locale', e.currentTarget.value)} spellcheck={false} /></label>
-          <label class="row"><div class="label"><b>{t('set.env.acceptLabel')}</b><small>{t('set.env.acceptHint')}</small></div><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setField('acceptLanguages', e.currentTarget.value)} spellcheck={false} /></label>
-          <label class="row"><div class="label"><b>{t('set.env.platform')}</b><small id="platform-hint">{t('set.env.platformHint', {platform: data.hostPlatform})}</small></div>
-            <select name="platform" value={fields.platform} onInput={e => setField('platform', e.currentTarget.value)}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></label>
+          <Row label title={t('set.env.language')} hint={t('set.env.languageHint')}><input name="locale" value={fields.locale} onInput={e => setField('locale', e.currentTarget.value)} spellcheck={false} /></Row>
+          <Row label title={t('set.env.acceptLabel')} hint={t('set.env.acceptHint')}><input name="acceptLanguages" value={fields.acceptLanguages} onInput={e => setField('acceptLanguages', e.currentTarget.value)} spellcheck={false} /></Row>
+          <Row label title={t('set.env.platform')} hint={<span id="platform-hint">{t('set.env.platformHint', {platform: data.hostPlatform})}</span>}>
+            <select name="platform" value={fields.platform} onInput={e => setField('platform', e.currentTarget.value)}><option value="host">{t('set.env.host')}</option><option value="macos">macOS</option><option value="windows">Windows</option></select></Row>
         </div>
       </div>
-      <div class="savebar"><span id="profile-msg" role="status" class={refused ? 'refused' : undefined}>{refused || (saved ? t('set.env.saved') : '')}</span><button class="btn primary" type="submit" disabled={busy.has('save')}>{t('set.env.save')}</button></div>
+      <div class="savebar"><span id="profile-msg" role="status" class={refused ? 'refused' : undefined}>{refused || (saved ? t('set.env.saved') : '')}</span><button class={creating ? 'btn' : 'btn primary'} type="submit" disabled={busy.has('save') || !changed}>{t('set.env.save')}</button></div>
     </form>
     <datalist id="zones">{Intl.supportedValuesOf('timeZone').map(z => <option value={z} />)}</datalist>
-  </section>;
+  </Page>;
 }
 
 const permissionLabels: Record<Permission, Parameters<typeof t>[0]> = { 'media-camera': 'set.permissions.camera', 'media-microphone': 'set.permissions.microphone', geolocation: 'set.permissions.location', notifications: 'set.permissions.notifications', 'clipboard-read': 'set.permissions.clipboard' };
@@ -463,15 +465,15 @@ function StorageGroup({ active, state, data, act, confirm, busy, cleared, onClea
     {failed && <p class="storage-error" role="alert">{t('set.storage.failed')}</p>}
     {own && <div class="card storage-card" id="storage-current">
       <div class="row storage-total"><div class="label"><b>{t('set.storage.current')}</b><small>{current!.name}</small></div>{size(own.total)}</div>
-      <div class="row"><div class="label"><b>{t('set.storage.cache')}</b><small>{t('set.storage.cacheHint')}</small></div>{cacheButton(own.id)}{size(own.cache)}</div>
-      <div class="row"><div class="label"><b>{t('set.storage.siteData')}</b><small>{t('set.storage.siteDataHint')}</small></div>{size(own.siteData)}</div>
-      <div class="row"><div class="label"><b>{t('set.storage.downloads')}</b><small>{t('set.storage.downloadsHint')}</small></div>
-        <button type="button" class="btn" onClick={() => void (defaultDownloads ? cave.revealDownloadsDir() : cave.revealProfileDir(own.id))}><Icon name="folder-open" />{t(defaultDownloads ? 'set.storage.openDownloads' : 'set.storage.openFolder')}</button>{size(own.downloads)}</div>
-      <div class="row"><div class="label"><b>{t('set.storage.other')}</b><small>{t('set.storage.otherHint')}</small></div>{size(own.other)}</div>
+      <Row title={t('set.storage.cache')} hint={t('set.storage.cacheHint')}>{cacheButton(own.id)}{size(own.cache)}</Row>
+      <Row title={t('set.storage.siteData')} hint={t('set.storage.siteDataHint')}>{size(own.siteData)}</Row>
+      <Row title={t('set.storage.downloads')} hint={t('set.storage.downloadsHint')}>
+        <button type="button" class="btn" onClick={() => void (defaultDownloads ? cave.revealDownloadsDir() : cave.revealProfileDir(own.id))}><Icon name="folder-open" />{t(defaultDownloads ? 'set.storage.openDownloads' : 'set.storage.openFolder')}</button>{size(own.downloads)}</Row>
+      <Row title={t('set.storage.other')} hint={t('set.storage.otherHint')}>{size(own.other)}</Row>
     </div>}
     {report && <div class="card storage-card" id="storage-sites">
       <div class="row storage-head"><div class="label"><b>{t('set.storage.sites')}</b><small>{t('set.storage.sitesHint')}</small></div></div>
-      {!sites.length && <div class="row storage-empty">{t('set.storage.noSites')}</div>}
+      {!sites.length && <p class="none">{t('set.storage.noSites')}</p>}
       {(allSites ? sites : sites.slice(0, SITE_PREVIEW)).map(site => <div class="row storage-site" key={site.origin}>
         <Icon name="globe" /><div class="label"><b title={site.origin}>{site.origin}</b></div>{size(site.bytes)}
         <button type="button" class="icon-btn sm storage-delete" title={t('set.privacy.clearSite')} aria-label={`${t('set.privacy.clearSite')} ${site.origin}`} disabled={busy.has(`clear-site:${site.origin}`)} onClick={() => clearSite(site.origin)}><Icon name="trash-2" /></button>
@@ -506,12 +508,11 @@ function PrivacySection({ active, state, data, act, confirm, busy }: Props) {
   };
   const clearSite = async () => { const target = state.site; if (!host) return; if (await confirm(t('set.privacy.clearTitle', {host}), t('set.privacy.clearBody', {host}), t('set.privacy.clear'))) { await act(() => cave.clearSite(target), 'clear-site'); onCleared(); } };
   const resetEnv = async () => { if (await confirm(t('set.privacy.resetTitle'), t('set.privacy.resetBody'), t('set.privacy.clearAll'), true)) { await act(() => cave.resetEnvironment(), 'reset-env'); onCleared(); } };
-  return <section data-section="privacy" class="entering" hidden={!active}>
-    <h2>{t('set.privacy.title')}</h2>
+  return <Page section="privacy" title={t('set.privacy.title')} hidden={!active}>
     <div class="group">
       <h3>{t('set.privacy.permissions')}</h3>
       <div class="card">
-        <label class="row"><div class="label"><b>{t('set.privacy.local')}</b><small>{t('set.privacy.localHint')}</small></div><input type="checkbox" class="switch" id="allowPrivateNetwork" checked={data.profile.allowPrivateNetwork} onChange={e => act(() => cave.updateProfile({allowPrivateNetwork: e.currentTarget.checked}))} /></label>
+        <Row label title={t('set.privacy.local')} hint={t('set.privacy.localHint')}><input type="checkbox" class="switch" id="allowPrivateNetwork" checked={data.profile.allowPrivateNetwork} onChange={e => act(() => cave.updateProfile({allowPrivateNetwork: e.currentTarget.checked}))} /></Row>
       </div>
     </div>
     <div class="group">
@@ -520,62 +521,54 @@ function PrivacySection({ active, state, data, act, confirm, busy }: Props) {
         {(['notifications', 'notificationBackground', 'notificationDesktop', 'notificationPreview', 'notificationBadge'] as const).map(key => {
           const hint = key === 'notifications' ? 'notificationHint' : key === 'notificationPreview' ? 'notificationPreviewHint' : key === 'notificationBadge' ? 'notificationBadgeHint' : null;
           const disabled = (key !== 'notifications' && !data.profile.notifications) || (key === 'notificationPreview' && !data.profile.notificationDesktop);
-          return <label class="row" key={key}>
-            <div class="label"><b>{t(`set.privacy.${key}`)}</b>{hint && <small>{t(`set.privacy.${hint}`)}</small>}</div>
+          return <Row label key={key} title={t(`set.privacy.${key}`)} hint={hint && t(`set.privacy.${hint}`)}>
             <input type="checkbox" class="switch" id={key} disabled={disabled} checked={data.profile[key]} onChange={e => act(() => cave.updateProfile({ [key]: e.currentTarget.checked }))} />
-          </label>;
+          </Row>;
         })}
       </div>
     </div>
     <div class="group">
       <h3>{t('set.permissions.title')}</h3>
       <div class="card" id="site-permissions">
-        {!data.permissions.length && <div class="row">{t('set.permissions.empty')}</div>}
-        {data.permissions.map(p => <div class="row"><Icon name="shield-check" /><div class="label"><b>{p.origin}</b><small>{t(permissionLabels[p.permission])} · {t(p.decision === 'allow' ? 'set.permissions.allow' : 'set.permissions.deny')}</small></div><button class="icon-btn" title={t('set.permissions.remove')} aria-label={t('set.permissions.remove')} onClick={() => act(() => cave.removePermission(p.origin, p.permission))}><Icon name="trash-2" /></button></div>)}
+        {!data.permissions.length && <p class="none">{t('set.permissions.empty')}</p>}
+        {data.permissions.map(p => <Row lead={<Icon name="shield-check" />} title={p.origin} hint={<>{t(permissionLabels[p.permission])} · {t(p.decision === 'allow' ? 'set.permissions.allow' : 'set.permissions.deny')}</>}><button class="icon-btn" title={t('set.permissions.remove')} aria-label={t('set.permissions.remove')} onClick={() => act(() => cave.removePermission(p.origin, p.permission))}><Icon name="trash-2" /></button></Row>)}
       </div>
     </div>
     <div class="group">
       <h3>{t('set.ua.title')} <span class="hint">{t('set.ua.hint')}</span></h3>
       <div class="card" id="site-ua-list">
-        {!data.uaOverrides.length && <div class="row">{t('set.ua.empty')}</div>}
-        {data.uaOverrides.map(entry => <div class="row">
-          <Icon name="globe" />
-          <div class="label">
-            <b>{entry.origin}</b>
-            <small>{builtinUa(entry.origin) ? t('set.ua.builtin', { mode: uaModeLabel(builtinUa(entry.origin)!) }) : t('set.ua.defaultChromium')}</small>
-          </div>
+        {!data.uaOverrides.length && <p class="none">{t('set.ua.empty')}</p>}
+        {data.uaOverrides.map(entry => <Row lead={<Icon name="globe" />} title={entry.origin} hint={builtinUa(entry.origin) ? t('set.ua.builtin', { mode: uaModeLabel(builtinUa(entry.origin)!) }) : t('set.ua.defaultChromium')}>
           <select aria-label={`${t('set.ua.title')} ${entry.origin}`} value={entry.mode} onChange={e => act(() => cave.setSiteUa(entry.origin, e.currentTarget.value as UaPreference))}>
             {UA_MODES.map(mode => <option value={mode}>{uaModeLabel(mode)}</option>)}
           </select>
           <button class="icon-btn" title={t('set.ua.reset')} aria-label={t('set.ua.reset')} onClick={() => act(() => cave.setSiteUa(entry.origin, 'default'))}><Icon name="trash-2" /></button>
-        </div>)}
+        </Row>)}
       </div>
     </div>
     <StorageGroup active={active} state={state} data={data} act={act} confirm={confirm} busy={busy} cleared={cleared} onCleared={onCleared} />
     <div class="group">
       <h3>{t('set.privacy.data')} <span class="hint">{t('set.privacy.dataHint')}</span></h3>
       <div class="card" id="clear-data">
-        
-        <label class="row">{t('clear_range')} <select value={range} onChange={e => setRange(e.currentTarget.value)}><option value="hour">{t('clear_hour')}</option><option value="day">{t('clear_day')}</option><option value="all">{t('clear_all')}</option></select></label>
-        <label class="row">{t('clear_history')}<input type="checkbox" checked={history} onChange={e => setHistory(e.currentTarget.checked)} /></label>
-        <label class="row">{t('clear_site_data')}<input type="checkbox" checked={siteData} onChange={e => setSiteData(e.currentTarget.checked)} /></label>
-        <label class="row">{t('clear_cache')}<input type="checkbox" checked={cache} onChange={e => setCache(e.currentTarget.checked)} /></label>
-        <label class="row">{t('clear_downloads')}<input type="checkbox" checked={downloads} onChange={e => setDownloads(e.currentTarget.checked)} /></label>
-        <div class="row"><span>{t('clear_note')}</span><button class="btn" disabled={busy.has('clear-data') || !(history || siteData || cache || downloads)} onClick={clearData}>{t('clear_title')}</button></div>
+        <Row label title={t('clear_range')}><select value={range} onChange={e => setRange(e.currentTarget.value)}><option value="hour">{t('clear_hour')}</option><option value="day">{t('clear_day')}</option><option value="all">{t('clear_all')}</option></select></Row>
+        <Row label title={t('clear_history')}><input type="checkbox" checked={history} onChange={e => setHistory(e.currentTarget.checked)} /></Row>
+        <Row label title={t('clear_site_data')}><input type="checkbox" checked={siteData} onChange={e => setSiteData(e.currentTarget.checked)} /></Row>
+        <Row label title={t('clear_cache')}><input type="checkbox" checked={cache} onChange={e => setCache(e.currentTarget.checked)} /></Row>
+        <Row label title={t('clear_downloads')}><input type="checkbox" checked={downloads} onChange={e => setDownloads(e.currentTarget.checked)} /></Row>
+        <div class="row"><small class="label">{t('clear_note')}</small><button class="btn" disabled={busy.has('clear-data') || !(history || siteData || cache || downloads)} onClick={clearData}>{t('clear_title')}</button></div>
       </div>
       <div class="card">
-        <div class="row"><div class="label"><b>{t('set.privacy.current')}<span id="site-name">{host || '—'}</span></b><small>{t('set.privacy.currentHint')}</small></div><button id="clear-site" class="btn" disabled={!host || busy.has('clear-site')} onClick={clearSite}><Icon name="trash-2" />{t('set.privacy.clearSite')}</button></div>
-        <div class="row"><div class="label"><b>{t('set.privacy.reset')}</b><small>{t('set.privacy.resetHint')}</small></div><button id="reset-env" disabled={busy.has('reset-env')} onClick={resetEnv} class="btn danger">{t('set.privacy.resetButton')}</button></div>
+        <Row title={<>{t('set.privacy.current')}<span id="site-name">{host || '—'}</span></>} hint={t('set.privacy.currentHint')}><button id="clear-site" class="btn" disabled={!host || busy.has('clear-site')} onClick={clearSite}><Icon name="trash-2" />{t('set.privacy.clearSite')}</button></Row>
+        <Row title={t('set.privacy.reset')} hint={t('set.privacy.resetHint')}><button id="reset-env" disabled={busy.has('reset-env')} onClick={resetEnv} class="btn danger">{t('set.privacy.resetButton')}</button></Row>
       </div>
     </div>
-  </section>;
+  </Page>;
 }
 
 function DownloadsSection({ active, state, act, busy }: Props) {
   const dateFormat = useDownloadDateFormat(state);
   const isDefault = state.downloadsDir === state.defaultDownloadsDir;
-  return <section data-section="downloads" class="entering" hidden={!active}>
-    <h2>{t('set.downloads.title')}</h2>
+  return <Page section="downloads" title={t('set.downloads.title')} hidden={!active}>
     <div class="group">
       <h3>{t('set.downloads.location')}</h3>
       <div class="card">
@@ -593,15 +586,15 @@ function DownloadsSection({ active, state, act, busy }: Props) {
       </div>
     </div>
     <div class="group">
-      <h3>{t('set.downloads.list')}</h3>
+      <div class="check-heading"><h3>{t('set.downloads.list')}</h3>{state.downloads.some(d => d.state !== 'progressing') && <button onClick={() => state.downloads.filter(d => d.state !== 'progressing').forEach(d => void cave.downloadAction(d.id, 'remove'))}>{t('downloads_clear')}</button>}</div>
       <div class="card">
+        {!state.downloads.length && <Empty icon="download" title={t('downloads_empty')} />}
         <ul id="downloads" class="downloads">
-          {!state.downloads.length && <li class="empty">{t('downloads_empty')}</li>}
           {state.downloads.map(d => {
             const status = d.state === 'progressing'
               ? `${d.paused ? t('download_paused') + ' · ' : ''}${d.total ? Math.round(d.received / d.total * 100) : 0}%`
               : { completed: t('set.downloads.completed'), cancelled: t('set.downloads.cancelled'), interrupted: t('set.downloads.interrupted') }[d.state];
-            return <li key={d.id}><Icon name="file" />
+            return <li class="row" key={d.id}><Icon name="file" />
               <span class="download-copy">
                 <span class="name" title={d.name}>{d.name}</span>
                 <span class="state">{status}</span>
@@ -612,10 +605,9 @@ function DownloadsSection({ active, state, act, busy }: Props) {
             </li>;
           })}
         </ul>
-        {state.downloads.some(d => d.state !== 'progressing') && <button class="btn" onClick={() => state.downloads.filter(d => d.state !== 'progressing').forEach(d => void cave.downloadAction(d.id, 'remove'))}>{t('downloads_clear')}</button>}
       </div>
     </div>
-  </section>;
+  </Page>;
 }
 
 function AppearanceSection({ active, state }: Props) {
@@ -642,56 +634,54 @@ function AppearanceSection({ active, state }: Props) {
       dirty.current = false; setError(null);
     } catch { dirty.current = true; setError('failed'); }
   };
-  return <section data-section="appearance" class="entering" hidden={!active}>
-    <h2>{t('set.appearance.title')}</h2>
+  return <Page section="appearance" title={t('set.appearance.title')} hidden={!active}>
     <div class="group">
       <h3>{t('set.appearance.colors')}</h3>
       <div class="card">
-        <div class="row"><div class="label"><b>{t('set.appearance.mode')}</b><small>{state.theme === 'system' ? t('set.appearance.following', { mode: t(dark ? 'set.appearance.dark' : 'set.appearance.light') }) : t(state.theme === 'dark' ? 'set.appearance.alwaysDark' : 'set.appearance.alwaysLight')}</small></div><ThemePicker value={state.theme} onChange={mode => cave.setTheme(mode)} label={t('set.appearance.mode')} /></div>
-        <div class="row"><div class="label"><b>{t('set.appearance.accent')}</b><small>{t('set.appearance.currentAccent', { name: t(`set.accent.${state.accent}`) })}{state.accent === 'teal' ? t('set.appearance.defaultAccent') : ''}</small></div><div class="accent-picker" role="radiogroup" aria-label={t('set.appearance.accent')}>{ACCENTS.map(accent => <label class={`swatch ${accent}`} title={t(`set.accent.${accent}`)}><input type="radio" name="accent" value={accent} aria-label={t(`set.accent.${accent}`)} checked={state.accent === accent} onChange={() => cave.setAccent(accent)} /><span /></label>)}</div></div>
+        <Row title={t('set.appearance.mode')} hint={state.theme === 'system' ? t('set.appearance.following', { mode: t(dark ? 'set.appearance.dark' : 'set.appearance.light') }) : t(state.theme === 'dark' ? 'set.appearance.alwaysDark' : 'set.appearance.alwaysLight')}><ThemePicker value={state.theme} onChange={mode => cave.setTheme(mode)} label={t('set.appearance.mode')} /></Row>
+        <Row title={t('set.appearance.accent')} hint={<>{t('set.appearance.currentAccent', { name: t(`set.accent.${state.accent}`) })}{state.accent === 'teal' ? t('set.appearance.defaultAccent') : ''}</>}><div class="accent-picker" role="radiogroup" aria-label={t('set.appearance.accent')}>{ACCENTS.map(accent => <label class={`swatch ${accent}`} title={t(`set.accent.${accent}`)}><input type="radio" name="accent" value={accent} aria-label={t(`set.accent.${accent}`)} checked={state.accent === accent} onChange={() => cave.setAccent(accent)} /><span /></label>)}</div></Row>
       </div>
     </div>
     <div class="group">
       <h3>{t('set.appearance.tabs')}</h3>
       <div class="card" id="tab-layout">
-        <label class="row"><span><Icon name="panel-top" /></span><div class="label"><b>{t('set.appearance.top')}</b><small>{t('set.appearance.topHint')}</small></div><input type="radio" name="tabLayout" value="top" checked={state.tabLayout === 'top'} onChange={() => cave.setTabLayout('top')} /></label>
-        <label class="row"><span><Icon name="panel-left" /></span><div class="label"><b>{t('set.appearance.side')}</b><small>{t('set.appearance.sideHint')}</small></div><input type="radio" name="tabLayout" value="side" checked={state.tabLayout === 'side'} onChange={() => cave.setTabLayout('side')} /></label>
+        <Row label lead={<Icon name="panel-top" />} title={t('set.appearance.top')} hint={t('set.appearance.topHint')}><input type="radio" name="tabLayout" value="top" checked={state.tabLayout === 'top'} onChange={() => cave.setTabLayout('top')} /></Row>
+        <Row label lead={<Icon name="panel-left" />} title={t('set.appearance.side')} hint={t('set.appearance.sideHint')}><input type="radio" name="tabLayout" value="side" checked={state.tabLayout === 'side'} onChange={() => cave.setTabLayout('side')} /></Row>
       </div>
-      <div class="card"><label class="row"><span class="label"><b>{t('set.restoreSession')}</b></span><input id="restore-session" type="checkbox" class="switch" checked={state.restoreSession} onChange={e => cave.setRestoreSession(e.currentTarget.checked)} /></label></div>
+      <div class="card"><Row label title={t('set.restoreSession')}><input id="restore-session" type="checkbox" class="switch" checked={state.restoreSession} onChange={e => cave.setRestoreSession(e.currentTarget.checked)} /></Row></div>
     </div>
     <div class="group"><div class="card">
-      <label class="row"><div class="label"><b>{t('set.appearance.showTime')}</b></div><input type="checkbox" class="switch" checked={state.showTime} onChange={e => cave.setShowTime(e.currentTarget.checked)} /></label>
-      <label class="row"><div class="label"><b>{t('set.appearance.clock24Hour')}</b></div><input type="checkbox" class="switch" checked={state.clock24Hour} onChange={e => cave.setClock24Hour(e.currentTarget.checked)} /></label>
+      <Row label title={t('set.appearance.showTime')}><input type="checkbox" class="switch" checked={state.showTime} onChange={e => cave.setShowTime(e.currentTarget.checked)} /></Row>
+      <Row label title={t('set.appearance.clock24Hour')}><input type="checkbox" class="switch" checked={state.clock24Hour} onChange={e => cave.setClock24Hour(e.currentTarget.checked)} /></Row>
     </div></div>
-    <div class="group"><h3>{t('set.appearance.language')}</h3><div class="card"><label class="row"><div class="label"><b>{t('set.appearance.language')}</b></div><select id="ui-locale" value={state.localePreference} onChange={e => cave.setLocale(e.currentTarget.value as LocalePreference)}><option value="system">{t('set.appearance.system')}</option><option value="zh">{t('set.appearance.chinese')}</option><option value="en">English</option></select></label></div></div>
+    <div class="group"><h3>{t('set.appearance.language')}</h3><div class="card"><Row label title={t('set.appearance.language')}><select id="ui-locale" value={state.localePreference} onChange={e => cave.setLocale(e.currentTarget.value as LocalePreference)}><option value="system">{t('set.appearance.system')}</option><option value="zh">{t('set.appearance.chinese')}</option><option value="en">English</option></select></Row></div></div>
     <div class="group" ref={form} onFocusOut={() => {
       setTimeout(() => { if (!form.current?.contains(document.activeElement) && !dirty.current) sync(latest.current); }, 0);
     }}>
       <h3>{t('set.search.title')}</h3><div class="card">
-        <label class="row"><span class="label"><b>{t('set.search.title')}</b></span><select value={kind} onChange={e => {
+        <Row label title={t('set.search.title')}><select value={kind} onChange={e => {
           const next = e.currentTarget.value as SearchEngine['kind']; setKind(next); setError(null);
           if (next === 'custom') dirty.current = true;
           else void save({ kind: next });
-        }}>{SEARCH_PRESETS.map(p => <option value={p.id}>{p.label}</option>)}<option value="custom">{t('set.search.custom')}</option></select></label>
+        }}>{SEARCH_PRESETS.map(p => <option value={p.id}>{p.label}</option>)}<option value="custom">{t('set.search.custom')}</option></select></Row>
         {kind === 'custom' && <form onSubmit={e => { e.preventDefault(); void save({ kind: 'custom', template }); }}>
-          <label class="row"><span class="label"><b>{t('set.search.template')}</b></span><input value={template} onInput={e => { dirty.current = true; setTemplate(e.currentTarget.value); setError(null); }} /></label>
-          <div class="row"><button class="btn" type="submit">{t('set.env.save')}</button></div>
+          <Row label title={t('set.search.template')}><input value={template} onInput={e => { dirty.current = true; setTemplate(e.currentTarget.value); setError(null); }} /></Row>
+          <div class="row end"><button class="btn primary" type="submit" disabled={!template.trim() || (state.searchEngine.kind === 'custom' && state.searchEngine.template === template)}>{t('set.env.save')}</button></div>
         </form>}
         {error && <p class="search-error" role="alert">{error === 'invalid' ? t('set.search.invalid', { query: '{query}' }) : t('set.search.failed')}</p>}
       </div>
     </div>
-  </section>;
+  </Page>;
 }
 
 function AdvancedSection({ active, data, act, busy }: Props) {
-  return <section data-section="advanced" class="entering" hidden={!active}>
-    <h2>{t('set.advanced.title')}</h2>
+  return <Page section="advanced" title={t('set.advanced.title')} hidden={!active}>
     <div class="card">
-      <div class="row"><div class="label"><b>{t('set.advanced.folder')}</b><small id="profile-dir">{data.profileDir}</small></div><button id="reveal" onClick={() => cave.revealProfileDir()} class="btn"><Icon name="folder-open" />{t('set.advanced.open')}</button></div>
-      <label class="row"><span class="label"><b>{t('set.advanced.saveLog')}</b></span><input id="save-diagnostic-log" type="checkbox" class="switch" checked={data.saveDiagnosticLog} disabled={busy.has('save-diagnostic-log')} onChange={e => { const enabled = e.currentTarget.checked; void act(() => cave.setSaveDiagnosticLog(enabled), 'save-diagnostic-log'); }} /></label>
+      <Row title={t('set.advanced.folder')} hint={<span id="profile-dir">{data.profileDir}</span>}><button id="reveal" onClick={() => cave.revealProfileDir()} class="btn"><Icon name="folder-open" />{t('set.advanced.open')}</button></Row>
+      <Row label title={t('set.advanced.saveLog')}><input id="save-diagnostic-log" type="checkbox" class="switch" checked={data.saveDiagnosticLog} disabled={busy.has('save-diagnostic-log')} onChange={e => { const enabled = e.currentTarget.checked; void act(() => cave.setSaveDiagnosticLog(enabled), 'save-diagnostic-log'); }} /></Row>
       <div class="row end"><button id="export-diagnostic-log" type="button" class="btn" disabled={busy.has('export-diagnostic-log')} onClick={() => act(() => cave.exportDiagnosticLog(), 'export-diagnostic-log')}>{t('set.advanced.exportLog')}</button></div>
     </div>
-  </section>;
+  </Page>;
 }
 
 function formatUpdateError(err: UpdateError, hasRelease: boolean): string {
@@ -777,8 +767,7 @@ function AboutSection({ active, state, data, act, busy }: Props) {
 
   const statusClass = checking ? undefined : failed ? 'about-error' : u.status === 'ready' ? 'about-ready' : u.status === 'available' ? 'about-available' : undefined;
 
-  return <section data-section="about" class="entering" hidden={!active}>
-    <h2>{t('set.about.title')}</h2>
+  return <Page section="about" title={t('set.about.title')} hidden={!active}>
     <div class="about-head">
       <div class="about-mark"><Mark size={28} /></div>
       <div class="about-identity">
@@ -804,31 +793,22 @@ function AboutSection({ active, state, data, act, busy }: Props) {
           </div>
         </div>
         {downloading && <AboutProgress progress={u.progress} />}
-        <label class="row">
-          <div class="label">
-            <b>{t('set.about.autoCheck')}</b>
-            <small>{t('set.about.autoCheckHint')}</small>
-          </div>
+        <Row label title={t('set.about.autoCheck')} hint={t('set.about.autoCheckHint')}>
           <input id="auto-check-updates" type="checkbox" class="switch" checked={u.autoCheck} disabled={verifying || installing || installBusy} onChange={e => void cave.setAutoCheckUpdates(e.currentTarget.checked)} />
-        </label>
+        </Row>
       </div>
     </div>
     <div class="group">
       <h3>{t('set.about.infoHeading')}</h3>
       <div class="card">
-        <div class="row">
-          <div class="label"><b>{t('set.about.repo')}</b><small>github.com/5nix/anyu-browser</small></div>
+        <Row title={t('set.about.repo')} hint="github.com/5nix/anyu-browser">
           <button type="button" class="btn" onClick={() => void cave.openUpdateUrl(GITHUB_REPO_URL)}><Icon name="external-link" />{t('set.about.openRepo')}</button>
-        </div>
-        <div class="row">
-          <div class="label"><b>{t('set.about.runtime')}</b><small>{`Electron ${data.runtime.electron} · Chromium ${data.runtime.chrome} · mihomo ${data.runtime.mihomo}`}</small></div>
-        </div>
-        <div class="row">
-          <div class="label"><b>{t('set.about.license')}</b><small>{t('set.about.licenseDetail')}</small></div>
-        </div>
+        </Row>
+        <Row title={t('set.about.runtime')} hint={`Electron ${data.runtime.electron} · Chromium ${data.runtime.chrome} · mihomo ${data.runtime.mihomo}`} />
+        <Row title={t('set.about.license')} hint={t('set.about.licenseDetail')} />
       </div>
     </div>
-  </section>;
+  </Page>;
 }
 
 const sections: Record<SettingsSection, typeof OverviewSection> = {overview: OverviewSection, nodes: NodesSection, env: EnvSection, privacy: PrivacySection, downloads: DownloadsSection, appearance: AppearanceSection, advanced: AdvancedSection, about: AboutSection};
@@ -836,7 +816,7 @@ const sections: Record<SettingsSection, typeof OverviewSection> = {overview: Ove
 export function SettingsView() {
   const state = useCave();
   const [data, setData] = useState<PanelData | null>(null), [checks, setChecks] = useState<CheckItem[]>([]);
-  const [selectedSection, setSection] = useState<SettingsSection | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const [selectedSection, setSection] = useState<SettingsSection | null>(null), [notice, setNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const section = selectedSection ?? state?.settingsSection ?? 'overview';
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
@@ -844,12 +824,12 @@ export function SettingsView() {
   const contentRef = useRef<HTMLElement>(null);
   const refresh = async () => { const next = await cave.panelData(); if (next) setData(next); };
   const runChecks = async () => { const next = await cave.runChecks(); if (Array.isArray(next)) setChecks(next); };
-  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice(errorText(err)); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
+  const act = async (fn: () => Promise<unknown>, key?: string) => { if (key) setBusy(prev => new Set(prev).add(key)); try { await fn(); setNotice(null); } catch (err: any) { setNotice({ text: errorText(err), failed: true }); } finally { if (key) setBusy(prev => { const next = new Set(prev); next.delete(key); return next; }); await refresh(); } };
   const confirm = (title: string, body: string, ok: string, danger = false) => new Promise<boolean>(resolve => setDialog({title, body, ok, danger, resolve}));
   useEffect(() => { cave.on('section', setSection); void refresh(); void runChecks(); }, []);
   useEffect(() => { if (state) void refresh(); }, [state]);
   useEffect(() => { if (state) void runChecks(); }, [state?.gate.state, state?.locale]);
-  useEffect(() => { setNotice(state?.notice ?? null); }, [state?.notice]);
+  useEffect(() => { setNotice(state?.notice ? { text: state.notice, failed: false } : null); }, [state?.notice]);
   useEffect(() => { contentRef.current?.scrollTo(0, 0); void refresh(); }, [section]);
   if (!state || !data) return null;
   const u = state.update;
@@ -860,11 +840,9 @@ export function SettingsView() {
     ? t('set.about.bannerReady', { tag: u.ready.tag })
     : updateTag && t(u.available?.prerelease ? 'set.about.bannerPre' : 'set.about.banner', { tag: updateTag });
   const nav: [SettingsSection, string, string][] = [['overview','shield-check',t('set.overview.title')], ['nodes','network',t('set.nodes.title')], ['env','fingerprint',t('set.env.title')], ['privacy','database',t('set.privacy.title')], ['downloads','download',t('set.downloads.title')], ['appearance','palette',t('set.appearance.title')], ['advanced','wrench',t('set.advanced.title')], ['about','info',t('set.about.title')]];
-  return <><nav id="nav" aria-label={t('set.nav.label')}><h1>{t('set.nav.settings')}</h1>{nav.map(([id, icon, label]) => <a data-section={id} tabindex={0} role="button" aria-current={section === id ? 'page' : undefined} class={section === id ? 'current' : ''} onClick={() => setSection(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSection(id); } }}><Icon name={icon} /><span>{label}</span>{id === 'about' && hasUpdate && <span class="nav-dot" aria-hidden="true" />}</a>)}</nav><main ref={contentRef} id="content"><div id="restart-banner" class="banner" hidden={!data.restartNeeded}><Icon name="triangle-alert" /><span>{t('set.restart.banner')}</span><button id="restart-app" class="btn" onClick={() => cave.restart()}>{t('set.restart.now')}</button></div>
-    <div id="update-banner" class="banner info" hidden={!showUpdateBanner}>
-      <Icon name="info" /><span>{updateBanner}</span>
-      <button type="button" class="btn" onClick={() => setSection('about')}>{t('set.about.bannerView')}</button>
-      <button type="button" class="icon-btn sm" aria-label={t('set.nodes.close')} onClick={() => setUpdateDismissedTag(updateTag ?? null)}><Icon name="x" /></button>
-    </div>
-    <p id="notice" class="banner" hidden={!notice}>{notice ?? ''}</p>{Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><Dialog request={dialog} onClose={() => setDialog(null)} /></>;
+  return <><nav id="nav" aria-label={t('set.nav.label')}><h1>{t('set.nav.settings')}</h1>{nav.map(([id, icon, label]) => <a data-section={id} tabIndex={0} role="button" aria-current={section === id ? 'page' : undefined} class={section === id ? 'current' : ''} onClick={() => setSection(id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSection(id); } }}><Icon name={icon} /><span>{label}</span>{id === 'about' && hasUpdate && <span class="nav-dot" aria-hidden="true" />}</a>)}</nav><main ref={contentRef} id="content">
+    {notice && <Notice id="notice" tone={notice.failed ? 'danger' : 'warn'} sticky onClose={() => setNotice(null)}>{notice.text}</Notice>}
+    {data.restartNeeded && <Notice id="restart-banner" icon="rotate-cw" actions={<button id="restart-app" class="btn" onClick={() => cave.restart()}>{t('set.restart.now')}</button>}>{t('set.restart.banner')}</Notice>}
+    {showUpdateBanner && <Notice id="update-banner" tone="info" onClose={() => setUpdateDismissedTag(updateTag ?? null)} actions={<button type="button" class="btn" onClick={() => setSection('about')}>{t('set.about.bannerView')}</button>}>{updateBanner}</Notice>}
+    {Object.entries(sections).map(([id, Component]) => <Component active={section === id} state={state} data={data} act={act} confirm={confirm} checks={checks} runChecks={runChecks} busy={busy} />)}</main><Dialog request={dialog} onClose={() => setDialog(null)} /></>;
 }

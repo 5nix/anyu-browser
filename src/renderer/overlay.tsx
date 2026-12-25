@@ -3,10 +3,10 @@ import { t } from '../shared/i18n/index.ts';
 import { render } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { AddressQueryResult, ShellState, SurfaceName } from '../shared/ipc.ts';
-import { cave } from './bridge.ts';
+import { cave, platformClass } from './bridge.ts';
 import { status } from './gate.ts';
 import { gateReason } from '../shared/gate-conditions.ts';
-import { clockTime, useMinute } from './clock.ts';
+import { clockTime, sameClock, useMinute } from './clock.ts';
 import { ConditionList, gateStatus } from './gate-status.tsx';
 import { SiteInfo } from './surfaces/site-info.tsx';
 import { BookmarkEdit } from './surfaces/bookmark-edit.tsx';
@@ -16,6 +16,7 @@ import { HttpAuthPrompt } from './surfaces/http-auth.tsx';
 import { PermissionPrompt } from './surfaces/permission.tsx';
 import { ContextMenu } from './surfaces/context-menu.tsx';
 import { Icon, Surface, useCave, setSurfaceViewport } from './ui/index.tsx';
+import { Actions } from './ui/page.tsx';
 import { Avatar } from './avatar.tsx';
 
 function Status({ state, open }: { state: ShellState; open: boolean }) {
@@ -31,15 +32,17 @@ function Status({ state, open }: { state: ShellState; open: boolean }) {
   const cardRows = rows.map(row => row.id === 'node' && st !== 'open' ? { ...row, condition: 'unknown' as const } : row.id === 'exit' && st === 'checking' ? { ...row, condition: 'running' as const } : row.id === 'exit' && failed && !state.gate.egress ? { ...row, value: t('statusCard.failed'), condition: 'failed' as const } : row);
   const toggle = () => { setBusy(true); void (st === 'paused' ? cave.resume() : cave.pause()).finally(() => setBusy(false)); };
   const others = state.profiles.filter(p => !p.current);
-  return <Surface name="status" anchor={state.surface!.anchor} open={open} prefer={state.tabLayout === 'side' ? 'top' : 'bottom'}>
+  const clock = (label: string, zone: string) => <><dt><span>{label}</span><small title={zone}>{zone}</small></dt><dd>{clockTime(now, state.locale, zone, state.clock24Hour)}</dd></>;
+  const zone = state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return <Surface name="status" anchor={state.surface!.anchor} open={open} label={state.currentProfile.name}>
     <div class={`status-heading ${phase}`}>
       <Avatar name={state.currentProfile.name} accent={state.currentProfile.accent} big />
-      <div class="label"><b id="title" title={state.currentProfile.name}>{state.currentProfile.name}</b>
+      <div class="label"><b class="card-title" title={state.currentProfile.name}>{state.currentProfile.name}</b>
         <span class="status-line"><span class="dot" />{st === 'closed' ? t('statusCard.blocked') : title}</span>
         {st !== 'open' && st !== 'paused' && <div class="status-reason" id="detail"><span>{state.gate.reason}</span><button id="restart" class="btn primary" disabled={st === 'checking'} onClick={() => cave.restartAndCheck()}><Icon name={st === 'checking' ? 'loader-circle' : 'refresh-cw'} className={st === 'checking' ? 'spin' : undefined} />{t(st === 'checking' ? 'statusCard.checking' : failed ? 'statusCard.recheck' : 'welcome.checkExit')}</button></div>}</div>
     </div>
     <ConditionList st={st} rows={cardRows} switchControl={{ busy, toggle }} />
-    <div class="status-clock"><span>{clockTime(now, state.locale, state.timezone, state.clock24Hour)}</span><span>{state.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone}</span></div>
+    <dl class="status-clock">{clock(t('statusCard.environmentTime'), zone)}{!sameClock(now, zone, state.systemTimezone) && clock(t('statusCard.localTime'), state.systemTimezone)}</dl>
     {others.length > 0 && <ul class="profiles-list">{others.map(p => <li key={p.id} class="profile-item">
       <Avatar name={p.name} accent={p.accent} />
       <div class="profile-meta">
@@ -57,9 +60,9 @@ function Status({ state, open }: { state: ShellState; open: boolean }) {
 }
 
 function RestoreSession({ state, open }: { state: ShellState; open: boolean }) {
-  return <Surface name="restoreSession" anchor={state.surface!.anchor} placement="center" open={open}>
-    <h2>{t('session_offer')}</h2>
-    <div class="actions"><button class="btn" onClick={() => cave.discardSession()}>{t('session_discard')}</button><button class="btn primary" onClick={() => cave.restoreSession()}>{t('session_restore')}</button></div>
+  return <Surface name="restoreSession" anchor={state.surface!.anchor} placement="center" open={open} label={t('session_offer')}>
+    <h2 class="card-title">{t('session_offer')}</h2>
+    <Actions primary={<button class="btn primary" onClick={() => cave.restoreSession()}>{t('session_restore')}</button>}><button class="btn" onClick={() => cave.discardSession()}>{t('session_discard')}</button></Actions>
   </Surface>;
 }
 
@@ -79,7 +82,7 @@ function App() {
     return () => { document.removeEventListener('click', pointer); document.removeEventListener('keydown', key); };
   }, []);
   if (!state) return null;
-  document.body.className = status(state.gate);
+  document.body.className = `${platformClass} ${status(state.gate)}`;
   const viewport = (state.surface ?? last.current?.surface)?.viewport;
   setSurfaceViewport(viewport, (state.surface ?? last.current?.surface)?.generation);
   if (viewport) { document.documentElement.style.setProperty('--window-width', `${viewport.width}px`); document.documentElement.style.setProperty('--window-height', `${viewport.height}px`); }

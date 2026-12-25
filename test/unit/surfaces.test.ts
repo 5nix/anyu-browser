@@ -25,6 +25,25 @@ test('surface bounds acknowledge only the current open', () => {
   assert.deepEqual(bounds.at(-1), rect);
 });
 
+test('every card takes the keyboard, the address suggestions leave it, and cards in the address field hang below the field', () => {
+  let focused = 0;
+  const overlay = { setBounds() {}, webContents: { focus: () => { focused++; }, isFocused: () => false } };
+  const surfaces = new Surfaces({ getBounds: () => ({ width: 800, height: 600 }) } as never, overlay as never, () => null, () => {});
+  const field = { x: 100, y: 46, width: 500, height: 32 }, star = { x: 570, y: 48, width: 28, height: 28 };
+  surfaces.setAnchors({ suggestions: field, bookmarkEdit: star, status: star });
+  for (const name of ['siteInfo', 'status', 'menu', 'contextMenu', 'downloads', 'bookmarkEdit', 'permission', 'httpAuth', 'restoreSession'] as const) {
+    focused = 0; surfaces.open(name); assert.equal(focused, 1, name); surfaces.close();
+  }
+  focused = 0; surfaces.open('suggestions'); assert.equal(focused, 0); surfaces.close();
+  surfaces.open('bookmarkEdit');
+  assert.deepEqual(surfaces.state!.anchor, { x: 570, y: 46, width: 28, height: 32 });
+  surfaces.outsidePress(575, 47);
+  assert.equal(surfaces.state, null, 'beside the button is outside, even inside the field');
+  surfaces.open('status');
+  assert.deepEqual(surfaces.state!.anchor, star);
+  surfaces.dispose();
+});
+
 test('disposing a surface cancels layout after its window closes', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const bounds: unknown[] = [];

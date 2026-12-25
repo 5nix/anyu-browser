@@ -33,7 +33,7 @@ const slide = {
     if (slide.open.target === open && slide.room.target === room && !(atOnce && slide.moving)) return;
     if (!slide.moving) slide.measure();
     slide.open.target = open; slide.room.target = room;
-    if (atOnce) { slide.open.jump(open); slide.room.jump(room); void cave.slidePage(room, open); }
+    if (atOnce) { cancelAnimationFrame(slide.frame); slide.frame = 0; slide.open.jump(open); slide.room.jump(room); void cave.slidePage(room, open); }
     slide.draw();
     if (slide.moving && !slide.frame) { slide.last = 0; slide.frame = requestAnimationFrame(slide.step); }
     reportAnchors();

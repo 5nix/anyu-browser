@@ -13,16 +13,18 @@ export function PermissionPrompt({ state, open }: { state: ShellState; open: boo
   const prompt = state.permissionPrompt;
   useLayoutEffect(() => { if (open) deny.current?.focus(); }, [prompt?.id, open]);
   if (!prompt) return null;
-  return <Surface name="permission" anchor={state.surface!.anchor} placement="center" open={open}>
-    <h2 id="title" class="prompt-heading"><Icon name="shield" /><span>{prompt.origin}</span></h2>
-    <p>{t('permission_request_body', { permissions: prompt.permissions.map(p => t(labels[p])).join(', ') })}</p>
+  const request = t('permission_request_body', { permissions: new Intl.ListFormat(state.locale === 'zh' ? 'zh-CN' : 'en-US').format(prompt.permissions.map(p => t(labels[p]))) });
+  return <Surface name="permission" anchor={state.surface!.anchor} placement="center" open={open} label={`${prompt.origin} ${request}`}>
+    <h2 class="card-title prompt-heading"><Icon name="globe" /><span>{prompt.origin}</span></h2>
+    <p>{request}</p>
     {prompt.error && <p role="alert">{t('permission_save_failed')}</p>}
+    {/* None is filled: a private browser does not steer towards a lasting grant. */}
     <div class="actions" onKeyDown={e => {
-      if (!['Tab', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
       const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      const step = e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1;
+      const step = e.key === 'ArrowLeft' ? -1 : 1;
       e.preventDefault(); buttons[(index + step + buttons.length) % buttons.length]?.focus();
-    }}><button ref={deny} class="btn" onClick={() => cave.respondPermission(prompt.id, 'deny')}>{t('permission_deny')}</button><button class="btn" onClick={() => cave.respondPermission(prompt.id, 'once')}>{t('permission_allow_once')}</button><button class="btn primary" onClick={() => cave.respondPermission(prompt.id, 'allow')}>{t('permission_allow')}</button></div>
+    }}><button ref={deny} class="btn" onClick={() => cave.respondPermission(prompt.id, 'deny')}>{t('permission_deny')}</button><button class="btn" onClick={() => cave.respondPermission(prompt.id, 'once')}>{t('permission_allow_once')}</button><button class="btn" onClick={() => cave.respondPermission(prompt.id, 'allow')}>{t('permission_allow')}</button></div>
   </Surface>;
 }

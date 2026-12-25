@@ -5,8 +5,8 @@ import { settingsZh } from './settings.zh.ts';
 import { welcomeZh } from './welcome.zh.ts';
 
 export const zh = {
-  siteInfo_details: '证书详情', siteInfo_subject: '使用者', siteInfo_issuer: '颁发者', siteInfo_validFrom: '生效日期', siteInfo_validTo: '到期日期', siteInfo_title: '网站信息', siteInfo_secure: '连接安全', siteInfo_insecure: '连接不安全', siteInfo_certificate: '证书存在问题', siteInfo_internal: '这是 Anyu 页面', siteInfo_unknown: '连接状态未知', siteInfo_cookies: 'Cookie', siteInfo_cookieCount: '{count} 个', siteInfo_ua: 'UA', siteInfo_uaDefault: '默认（{mode}）', siteInfo_uaNotice: '切换后需刷新页面才能生效，部分网站还需清除 Cookie。', siteInfo_settings: '网站设置',
-  bookmark_title: '标题', bookmark_remove: '移除', bookmark_done: '完成', bookmark_count: '移除此页面的全部 {count} 个书签', bookmark_error: '保存失败，请重试。',
+  siteInfo_details: '证书详情', siteInfo_subject: '使用者', siteInfo_issuer: '颁发者', siteInfo_validFrom: '生效日期', siteInfo_validTo: '到期日期', siteInfo_title: '网站信息', siteInfo_secure: '连接安全', siteInfo_insecure: '连接不安全', siteInfo_certificate: '证书存在问题', siteInfo_internal: '这是 Anyu 页面', siteInfo_unknown: '连接状态未知', siteInfo_cookies: 'Cookie', siteInfo_cookieCount: '{count} 个', siteInfo_ua: '浏览器标识', siteInfo_uaDefault: '默认（{mode}）', siteInfo_uaNotice: '切换后需刷新页面才能生效，部分网站还需清除 Cookie。', siteInfo_settings: '网站设置',
+  bookmark_edit: '编辑书签', bookmark_title: '标题', bookmark_remove: '移除', bookmark_done: '完成', bookmark_count: '移除此页面的全部 {count} 个书签', bookmark_error: '保存失败，请重试。',
   command_bookmark_toggle: '添加或编辑书签',
   bookmarks_import: '导入', bookmarks_imported: '已导入', bookmarks_import_result: '已添加 {added}，已跳过 {skipped}',
   command_bookmarks_open: '书签管理器', bookmarks_empty: '没有书签', bookmarks_root: '书签', bookmarks_folder: '新建文件夹', bookmarks_link: '添加链接', bookmarks_title: '名称', bookmarks_url: '网址', bookmarks_save: '保存', bookmarks_cancel: '取消', bookmarks_edit: '编辑', bookmarks_up: '上移', bookmarks_down: '下移', bookmarks_move: '移动到文件夹', bookmarks_delete: '删除', bookmarks_confirm: '删除此文件夹及其内容？', bookmarks_error: '操作失败，请重试。',
@@ -23,8 +23,8 @@ export const zh = {
   auth_title: '网站登录', auth_realm: '认证范围：{realm}', auth_username: '用户名', auth_password: '密码', auth_submit: '登录', auth_cancel: '取消', auth_insecure: '连接不安全 — 密码将以明文发送', auth_invalid: '输入过长，请修改',
   permission_allow: '始终允许', permission_save_failed: '保存失败，请重试',
   notification_new: '你有一条新通知',
-  permission_request_body: '想要{permissions}',
-  permission_camera: '使用相机', permission_microphone: '使用麦克风', permission_location: '获取位置', permission_notifications: '显示通知', permission_clipboard_read: '读取剪贴板', permission_deny: '拒绝', permission_allow_once: '允许一次',
+  permission_request_body: '想{permissions}',
+  permission_camera: '使用你的相机', permission_microphone: '使用你的麦克风', permission_location: '使用你的位置信息', permission_notifications: '显示通知', permission_clipboard_read: '读取你的剪贴板', permission_deny: '拒绝', permission_allow_once: '允许一次',
   command_address_pasteAndGo: '粘贴并转到',
   addressHttps: 'HTTPS 连接',
   addressInsecure: '不安全的 HTTP 连接',
@@ -190,6 +190,8 @@ export const zh = {
   findPrevious: "上一个匹配项",
   findNext: "下一个匹配项",
   downloads: "下载",
+  'statusCard.environmentTime': '环境时间',
+  'statusCard.localTime': '本机时间',
   'statusCard.failed': '核对失败',
   'statusCard.blocked': '外网未放行',
   'statusCard.checking': '核对中',

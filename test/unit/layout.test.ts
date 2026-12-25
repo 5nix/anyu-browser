@@ -6,7 +6,7 @@ import { CALLS, EVENTS } from '../../src/shared/ipc.ts';
 import { COMMANDS, accelerators, isCommand } from '../../src/shared/commands.ts';
 
 /** Stylesheets held to the token rules in docs/DESIGN.md. */
-const TOKEN_FILES = ['style.css', 'ui/ui.css'];
+const TOKEN_FILES = ['style.css', 'ui/ui.css', 'overlay.css', 'shadow.css'];
 
 const read = (file: string) => readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
 

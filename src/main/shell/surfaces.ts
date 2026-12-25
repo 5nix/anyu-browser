@@ -3,6 +3,9 @@
 import type { View, WebContents, WebContentsView } from 'electron';
 import type { Rect, ShellState, SurfaceName } from '../../shared/ipc.ts';
 
+/** Questions that cover the window and wait for an answer; everything else is a card or a menu. */
+const isPrompt = (name: SurfaceName): boolean => name === 'permission' || name === 'httpAuth' || name === 'restoreSession';
+
 export class Surfaces {
   private open_: SurfaceName | null = null;
   private generation = 0;
@@ -36,7 +39,13 @@ export class Surfaces {
   }
 
   get state(): ShellState['surface'] {
-    return this.open_ && { name: this.open_, generation: this.generation, anchor: this.anchors[this.open_] ?? { x: 0, y: 0, width: 0, height: 0 }, viewport: this.windowSize() };
+    return this.open_ && { name: this.open_, generation: this.generation, anchor: this.anchorOf(this.open_), viewport: this.windowSize() };
+  }
+
+  /** What the card is placed against. The small buttons inside the address field lend it their x; its y is the whole field's, so every card there hangs at the same height. */
+  private anchorOf(name: SurfaceName): Rect {
+    const own = this.anchors[name] ?? { x: 0, y: 0, width: 0, height: 0 }, field = this.anchors.suggestions;
+    return field && (name === 'siteInfo' || name === 'bookmarkEdit') ? { ...own, y: field.y, height: field.height } : own;
   }
 
   anchor(name: SurfaceName): Rect | undefined { return this.anchors[name]; }
@@ -52,13 +61,14 @@ export class Surfaces {
     if (this.open_ === name) { if (anchor) this.anchors[name] = anchor; this.changed(); return; }
     if (this.open_) this.closed();
     if (anchor) this.anchors[name] = anchor;
-    if (name !== 'permission' && name !== 'httpAuth' && name !== 'restoreSession') this.park();
+    if (!isPrompt(name)) this.park();
     if (this.hideTimer) { clearTimeout(this.hideTimer); this.hideTimer = null; }
     if (!this.open_) this.focusBefore = this.focusedPage();
     this.generation++;
     this.open_ = name;
-    if (name === 'permission' || name === 'httpAuth' || name === 'restoreSession') this.fullBounds();
-    if (['siteInfo', 'menu', 'contextMenu', 'bookmarkEdit', 'permission', 'httpAuth', 'restoreSession'].includes(name)) this.overlay.webContents.focus();
+    if (isPrompt(name)) this.fullBounds();
+    // The address field keeps the keyboard while it suggests; everything else is worked from the keyboard itself.
+    if (name !== 'suggestions') this.overlay.webContents.focus();
     this.changed();
   }
 
@@ -84,16 +94,16 @@ export class Surfaces {
 
   outsidePress(x?: number, y?: number): void {
     if (this.disposed) return;
-    const state = this.state;
-    if (!state || ['permission', 'httpAuth', 'restoreSession'].includes(state.name)) return;
-    const a = state.anchor;
-    if (x !== undefined && y !== undefined && x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height) return;
+    if (!this.open_ || isPrompt(this.open_)) return;
+    // The button itself, not what the card is placed against: only the button closes its card by its own click.
+    const a = this.anchors[this.open_];
+    if (a && x !== undefined && y !== undefined && x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height) return;
     this.close(false);
   }
 
   escape(): void {
     if (this.disposed) return;
-    if (this.open_ && !['permission', 'httpAuth', 'restoreSession', 'suggestions'].includes(this.open_)) this.close();
+    if (this.open_ && !isPrompt(this.open_) && this.open_ !== 'suggestions') this.close();
   }
 
   private park(): void {
@@ -114,7 +124,7 @@ export class Surfaces {
 
   fullBounds(): void {
     if (this.disposed) return;
-    if ((this.open_ && !['permission', 'httpAuth', 'restoreSession'].includes(this.open_)) || (!this.open_ && this.hideTimer)) return;
+    if ((this.open_ && !isPrompt(this.open_)) || (!this.open_ && this.hideTimer)) return;
     if (!this.open_) { this.park(); return; }
     const { width, height } = this.windowSize();
     this.overlay.setBounds({ x: 0, y: 0, width, height });

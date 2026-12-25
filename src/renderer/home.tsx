@@ -18,6 +18,15 @@ function Home() {
   // Only what is added while the page is open fades in, not the page's first tiles.
   const [settled, setSettled] = useState(false);
   useEffect(() => { if (state) setSettled(true); }, [!!state]);
+  // With the chrome hidden a new tab is typed into here instead of the address.
+  const hidden = !!state?.chromeHidden;
+  useEffect(() => {
+    if (!hidden) return;
+    const take = () => { if (document.activeElement === document.body) search.current?.focus(); };
+    if (document.hasFocus()) take();
+    addEventListener('focus', take);
+    return () => removeEventListener('focus', take);
+  }, [hidden]);
   const open = (item: Shortcut | 'new') => { setName(item === 'new' ? '' : item.name); setUrl(item === 'new' ? '' : item.url); setInvalid(false); setEditing(item); };
   const shortcuts = useRef<Shortcut[]>([]);
   shortcuts.current = state?.shortcuts ?? [];

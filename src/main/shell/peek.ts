@@ -1,7 +1,5 @@
 /** Resting on the edge this long shows the hidden chrome; it goes this long after the pointer has left. */
 export const PEEK_ENTER_MS = 120;
-/** On the rail a little longer: most visits there are for one of its icons. */
-export const PEEK_RAIL_MS = 260;
 const PEEK_LEAVE_MS = 300;
 
 /** When the hidden chrome floats over the page, and when it goes again. Knows reasons and time, not views. */

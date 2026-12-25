@@ -572,7 +572,7 @@ async function start(): Promise<void> {
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
     setSidebarWidth: (width, commit) => browser.setSidebarWidth(width, commit),
     peekChrome: (on) => win.peekChrome(on),
-    slidePage: (share) => win.slidePage(share),
+    slidePage: (room, open) => win.slidePage(room, open),
     chromeAway: () => win.chromeAway(),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
     setSearchEngine: (engine) => browser.setSearchEngine(engine),

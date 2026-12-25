@@ -220,10 +220,10 @@ export interface CaveCalls {
   setClock24Hour(enabled: boolean): void;
   /** Without `commit` the window only follows a drag; nothing is saved or announced. */
   setSidebarWidth(width: number, commit: boolean): void;
-  /** The pointer rests on (or leaves) the button that shows the hidden chrome. */
+  /** The pointer rests in (or leaves) the free space below the icons that stay of a hidden sidebar. */
   peekChrome(on: boolean): void;
-  /** One frame of the chrome being shown or hidden: how much room the page leaves for it, from 0 to 1. */
-  slidePage(share: number): void;
+  /** One frame of the chrome being shown or hidden, both from 0 to 1: how much room the page leaves for it, and how much of it is there. */
+  slidePage(room: number, open: number): void;
   /** The peeking chrome has slid away. */
   chromeAway(): void;
   setAccent(accent: Accent): void;

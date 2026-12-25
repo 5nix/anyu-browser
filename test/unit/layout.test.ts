@@ -30,15 +30,18 @@ test('hiding the chrome leaves the icons or the tab strip, and in fullscreen onl
     assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'collapsed'), { x: 0, y: edge, width: 1280, height: 860 - edge });
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'collapsed'), { x: edge, y: 0, width: 1280 - edge, height: 860 });
     assert.deepEqual(pageBounds('side', 1280, 860, mac, side, false, 'collapsed'), { x: rail, y: mac ? bar : caption, width: 1280 - rail - gap, height: 860 - (mac ? bar : caption) - gap });
-    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: strip, width: 1280 - 2 * gap, height: 860 - strip - gap });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: mac ? bar : strip, width: 1280 - 2 * gap, height: 860 - (mac ? bar : strip) - gap });
     for (const layout of ['top', 'side'] as const) {
       const tiny = pageBounds(layout, 0, 4, mac, side, false, 'collapsed');
       assert.deepEqual([tiny.width, tiny.height], [0, 0], 'never negative');
       assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, 'hidden'), { x: 0, y: 0, width: 1280, height: 860 });
     }
   }
-  // The window buttons do not move when the sidebar goes.
-  assert.equal(bar, METRICS.sideTop);
+  // Beside the sidebar the window buttons do not move; from the tab strip they go up to the middle of the title band.
+  assert.deepEqual(trafficLights('side', 0), trafficLights('side', 1));
+  assert.deepEqual(trafficLights('top', 0), trafficLights('side'));
+  assert.equal(trafficLights('side').y + METRICS.light / 2, bar / 2);
+  assert.equal(trafficLights('top').y + METRICS.light / 2, strip - METRICS.tab / 2);
   assert.deepEqual([captionHeight('top'), captionHeight('side')], [strip, METRICS.caption]);
   assert.deepEqual(peekBounds('side', 1280, 860, 300), { x: 0, y: 0, width: 300, height: 860 });
   assert.deepEqual(peekBounds('top', 1280, 860, 300), { x: 0, y: 0, width: 1280, height: strip + toolbar });

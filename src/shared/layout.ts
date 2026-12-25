@@ -7,7 +7,7 @@ import type { Rect, TabLayout } from './ipc.ts';
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
-  /** Title band above the page card while the sidebar is hidden. */
+  /** Title band above the page card while the chrome is hidden (macOS; elsewhere it is as high as the caption buttons). */
   bar: 36,
   /** Beside the page card while the sidebar is hidden: one icon for each tab, in the column where the sidebar has them. */
   rail: 48,
@@ -43,15 +43,14 @@ export const LIGHTS_WIDTH = METRICS.light + 2 * METRICS.lightPitch;
 export const captionHeight = (layout: TabLayout): number => layout === 'top' ? METRICS.strip : METRICS.caption;
 
 /**
- * Top-left of the macOS close button. Top layout: the red light's centre is the back button's
- * centre (x) and the tab's centre (y). Side layout: centred in the navigation row. Hiding the chrome
- * makes no difference: the title band is as high as what it stands in for.
+ * Top-left of the macOS close button. Side layout, and the title band of either: centred in the row. Top layout: the red
+ * light's centre is the back button's centre (x) and the tab's centre (y), which is lower, as tabs stand on the strip's
+ * bottom edge. `open` is how much of the chrome is there: the buttons go from the one to the other with it.
  */
-export function trafficLights(layout: TabLayout): { x: number; y: number } {
-  const { gap, button, strip, tab, light, sideTop } = METRICS;
-  return layout === 'top'
-    ? { x: gap + button / 2 - light / 2, y: strip - tab / 2 - light / 2 }
-    : { x: 14, y: (sideTop - light) / 2 };
+export function trafficLights(layout: TabLayout, open = 1): { x: number; y: number } {
+  const { gap, button, strip, tab, light, bar } = METRICS, share = layout === 'top' ? open : 0;
+  const row = { x: 14, y: (bar - light) / 2 }, tabs = { x: gap + button / 2 - light / 2, y: strip - tab / 2 - light / 2 };
+  return { x: Math.round(row.x + (tabs.x - row.x) * share), y: Math.round(row.y + (tabs.y - row.y) * share) };
 }
 
 /** Room for the window buttons, the sidebar button and the three navigation buttons. */
@@ -83,7 +82,7 @@ export function pageBounds(layout: TabLayout, width: number, height: number, mac
     const { edge, gap, bar, rail, strip, caption } = METRICS, side = layout === 'side';
     const box = fullscreen
       ? { left: side ? edge : 0, top: side ? 0 : edge, inset: 0 }
-      : { left: side ? rail : gap, top: side ? (mac ? bar : caption) : strip, inset: gap };
+      : { left: side ? rail : gap, top: mac ? bar : side ? caption : strip, inset: gap };
     return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
   }
   const { strip, toolbar, gap, caption } = METRICS;

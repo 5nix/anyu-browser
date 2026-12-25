@@ -45,20 +45,23 @@ body.top #ground { width: 100%; height: calc(var(--strip) + var(--toolbar)); bac
 
 /* The button for it stands beside the window buttons in every state, above all else. */
 #chrome-toggle { position: fixed; z-index: 3; left: var(--toggle-x); width: var(--h-md); height: var(--h-md); border-radius: 50%; }
+body { --band-h: var(--bar); }
+body.win.side { --band-h: var(--caption); } body.win.top { --band-h: var(--strip); }
 body { --toggle-x: calc(var(--gap) + env(titlebar-area-x, 0px)); }
 body.mac.side:not(.fullscreen) { --toggle-x: calc(var(--traffic-light-x) + var(--lights) + var(--s-3)); }
-body.mac.top:not(.fullscreen) { --toggle-x: calc(var(--traffic-light-x) + var(--lights) + 10px); }
+/* The window buttons go up into the band as the tabs leave (layout.ts, trafficLights), and this one with them. */
+body.mac.top:not(.fullscreen) { --toggle-x: calc(14px + 3px * var(--open) + var(--lights) + var(--s-3)); }
 body.side #chrome-toggle { top: calc((var(--side-top) - var(--h-md)) / 2); }
 body.win.side:not(.fullscreen) #chrome-toggle { top: calc((var(--caption) - var(--h-md)) / 2); }
-body.top #chrome-toggle { top: calc(var(--strip) - var(--tab) / 2 - var(--h-md) / 2); }
+body.top #chrome-toggle { --up: calc((var(--band-h) - var(--h-md)) / 2); top: calc(var(--up) + (var(--strip) - var(--tab) / 2 - var(--h-md) / 2 - var(--up)) * var(--open)); }
 body.collapsed.fullscreen #chrome-toggle { translate: var(--away); }
 body.collapsed.fullscreen.folded #chrome-toggle { visibility: hidden; }
 
-#band { position: fixed; inset: 0 0 auto; height: var(--bar); display: flex; align-items: center; gap: var(--s-1); padding-left: calc(var(--toggle-x) + var(--h-md) + var(--s-3)); padding-right: var(--gap); opacity: clamp(0, 1 - var(--open) / .35, 1); }
+#band { position: fixed; inset: 0 0 auto; height: var(--band-h); display: flex; align-items: center; gap: var(--s-1); padding-left: calc(var(--toggle-x) + var(--h-md) + var(--s-3)); padding-right: 6px; opacity: clamp(0, 1 - var(--open) / .35, 1); }
 body.win #band { padding-right: max(var(--gap), 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--gap)); }
-body.win.side #band { height: var(--caption); }
-body.top #band { height: var(--strip); padding-top: calc(var(--strip) - var(--tab)); }
-#band-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--text-2); font-size: var(--fs-sm); mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); pointer-events: none; }
+#band-title { flex: 0 1 auto; min-width: 0; height: var(--h-md); padding: 0 var(--s-3); margin-left: calc(-1 * var(--s-3)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-size: var(--fs-sm); }
+#band-title:hover { background: var(--hover); color: var(--text); }
+#band .grow { flex: 1; }
 #band .icon-btn { width: var(--h-md); height: var(--h-md); border-radius: 50%; }
 body:not(.collapsed):not(.sliding) :is(#band, #rail) { visibility: hidden; }
 body.floating.peek #band { opacity: 0; }
@@ -277,6 +280,7 @@ body :is(#tools, #band) .status:has(.status-time) { display: flex; align-items: 
 .status.on { color: var(--text); }
 #band .avatar { width: 20px; height: 20px; }
 #band .status:has(.status-time) { height: var(--h-md); padding: 0 var(--s-3) 0 var(--s-2); gap: 6px; }
+#rail-rest { flex: 1; width: 100%; }
 
 #zoom-reset, #zoom-error { position: relative; z-index: 1; flex: none; font-size: var(--fs-sm); }
 #zoom-reset { margin-right: 4px; height: var(--h-sm); padding: 0 var(--s-3); border-radius: var(--r-pill); font-variant-numeric: tabular-nums; }
@@ -299,7 +303,7 @@ body.top .tab.pinned .audio { position: absolute; right: 0; bottom: 0; width: 14
 #sheet { position: fixed; right: var(--gap); bottom: var(--gap); border-radius: var(--r-card); box-shadow: var(--shadow-card); pointer-events: none; }
 body.side #sheet { left: calc(var(--rail) + (var(--side) - var(--rail)) * var(--room)); top: calc(var(--bar) + (var(--gap) - var(--bar)) * var(--room)); }
 body.win.side #sheet { top: var(--caption); }
-body.top #sheet { left: var(--gap); top: calc(var(--strip) + var(--toolbar) * var(--room)); }
+body.top #sheet { left: var(--gap); top: calc(var(--band-h) + (var(--strip) + var(--toolbar) - var(--band-h)) * var(--room)); }
 body.collapsed.fullscreen #sheet { visibility: hidden; }
 
 #side-resize { position: fixed; left: calc(var(--side) - 4px); top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 10; -webkit-app-region: no-drag; touch-action: none; }

@@ -34,9 +34,9 @@ const slide = {
     // The first frame moves too: waiting for a second time stamp would look like hesitation. A late frame is not made up for in one leap.
     const seconds = slide.last ? Math.min(.034, (now - slide.last) / 1000) : 1 / 120, { open, room } = slide;
     slide.last = now;
-    const wasOpen = open.moving, wasRoom = room.moving;
+    const wasOpen = open.moving;
     open.step(seconds); room.step(seconds);
-    if (wasRoom) void cave.slidePage(room.value);
+    void cave.slidePage(room.value, open.value);
     slide.draw();
     if (open.moving || room.moving) { slide.frame = requestAnimationFrame(slide.step); return; }
     if (wasOpen && open.value === 0) void cave.chromeAway();
@@ -61,10 +61,9 @@ const slide = {
   },
   to(open: number, room: number, atOnce: boolean) {
     if (slide.open.target === open && slide.room.target === room && !atOnce) return;
-    const roomChanged = slide.room.target !== room;
     if (atOnce) {
       slide.open.jump(open); slide.room.jump(room); slide.draw();
-      if (roomChanged) void cave.slidePage(room);
+      void cave.slidePage(room, open);
       if (open === 0) void cave.chromeAway();
       return;
     }
@@ -412,6 +411,8 @@ function Rail({ state, inert }: { state: ShellState; inert: boolean }) {
       class={`rail-tab${tab.id === state.active ? ' active' : ''}`} onClick={() => cave.activate(tab.id)} onAuxClick={(e) => { if (e.button === 1) void cave.closeTab(tab.id); }}
       onContextMenu={(e) => { e.preventDefault(); void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}><Favicon tab={tab} />{(tab.audible || tab.muted) && <span class="rail-audio"><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></span>}</button>)}</div>
     <button type="button" class="rail-tab" title={t('newTabTooltip', { shortcut: platformClass === 'mac' ? '⌘T' : 'Ctrl+T' })} aria-label={t('newTab')} onClick={() => cave.run('tab.new')}><Icon name="plus" /></button>
+    {/* The icons are there to be pressed. Only here, where there is nothing to press, does resting bring the sidebar. */}
+    <div id="rail-rest" onPointerEnter={() => cave.peekChrome(true)} onPointerLeave={() => cave.peekChrome(false)} />
   </div>;
 }
 /** The sidebar's edge. The drag follows the pointer exactly and is saved once, at its end; let go far to the left it hides the sidebar. */
@@ -609,14 +610,13 @@ function App() {
     </div>
     {state && <Tabs state={state} />}
     {state && !state.fullscreen && <div id="band" class="drag" data-when="hidden" inert={!collapsed || state.peek} onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-      <span id="band-title">{bandTitle}</span>
+      <button id="band-title" type="button" title={t('command_address_focus')} onClick={() => cave.run('address.focus')}>{bandTitle}</button><span class="grow" />
       {statusButton('band-status')}{menuButton('band-menu')}
     </div>}
     {state?.tabLayout === 'side' && !state.fullscreen && <Rail state={state} inert={!collapsed || state.peek} />}
     {/* Last, and so above everything: it is in the same place whatever is shown. */}
     {state && <button id="chrome-toggle" type="button" class="icon-btn" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed}
-      onPointerEnter={() => { if (collapsed && state.tabLayout === 'top') void cave.peekChrome(true); }} onPointerLeave={() => { if (collapsed) void cave.peekChrome(false); }}
-      onPointerDown={() => cave.peekChrome(false)} onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>}
+      onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>}
   </>;
 }
 render(<App />, document.body);

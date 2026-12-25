@@ -14,7 +14,7 @@ import { canBookmarkTab, searchUrl, selectedUrl, toUrl } from '../../shared/url.
 import { FRAME, METRICS, SETUP_CAPTION, between, captionHeight, pageBounds, peekBounds, setupTrafficLights, trafficLights, type ChromeMode } from '../../shared/layout.ts';
 import { channel, type CaveEvents, type SettingsSection, type ShellState, type TabLayout, type MenuEntry, type Rect, type SurfaceName, type Permission } from '../../shared/ipc.ts';
 import { frameMaterial, mac, titleBar } from '../platform.ts';
-import { Peek, PEEK_ENTER_MS, PEEK_RAIL_MS } from './peek.ts';
+import { Peek, PEEK_ENTER_MS } from './peek.ts';
 import { addressMenu, offers, pageMenu, shortcutMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb, type WindowMenuState } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
@@ -137,9 +137,11 @@ export class ShellWindow implements TabHost {
   private raised = false;
   /** How much room the page leaves for the chrome now: 1 shown, 0 hidden. The chrome page moves it frame by frame together with itself. */
   private room: number;
+  /** How much of the chrome is there: more than `room` while it peeks. */
+  private open: number;
   /** The chrome page is hidden, stuck or gone: whatever it was moving arrives without it. */
   private arrive: ReturnType<typeof setTimeout> | null = null;
-  private pressedOnRail = false;
+
   /** A card asked for while its button was hidden; it opens when the peeking chrome reports the button. */
   private awaitingAnchor: 'status' | 'bookmarkEdit' | null = null;
   private lastGate: string | null = null;
@@ -173,7 +175,7 @@ export class ShellWindow implements TabHost {
     const t = theme();
     const layout = host.tabLayout();
     this.chromeHidden = host.chromeCollapsed();
-    this.room = this.chromeHidden ? 0 : 1;
+    this.room = this.open = this.chromeHidden ? 0 : 1;
     this.caption = captionHeight(layout);
     this.win = new BaseWindow({
       width: 1280,
@@ -756,7 +758,7 @@ export class ShellWindow implements TabHost {
       this.showTabsBriefly();
     }
     if (url) this.host.load(tab.wc, url);
-    else if (!saved && !adopt && foreground && !this.setup) this.focusAddress();
+    else if (!saved && !adopt && foreground && !this.setup) this.focusNewTab();
     this.broadcast();
     return tab.wc;
   }
@@ -1319,6 +1321,12 @@ export class ShellWindow implements TabHost {
     if (tab && !tab.wc.isDestroyed()) { if (this.recoveryState) { this.recovery.webContents.focus(); return; } const home = this.homes.get(tab.id); if (home && (!tab.wc.getURL() || tab.wc.getURL() === 'about:blank')) home.webContents.focus(); else tab.wc.focus(); }
   }
 
+  /** Where a new tab is typed into: the address, or while the chrome is hidden the page's own field, so that nothing has to unfold. */
+  focusNewTab(): void {
+    if (this.chromeHidden && this.visibleHome !== null) this.focusPage();
+    else this.focusAddress();
+  }
+
   focusAddress(): void {
     this.exitHtmlFullscreen();
     this.showChrome();
@@ -1386,14 +1394,16 @@ export class ShellWindow implements TabHost {
     this.broadcast();
   }
 
-  slidePage(share: number): void {
-    if (!this.alive || this.setup || typeof share !== 'number' || !Number.isFinite(share)) return;
-    const target = this.chromeHidden ? 0 : 1;
-    this.room = Math.max(0, Math.min(1, share));
-    if (this.room === target) { this.arrived(); return; }
+  slidePage(room: number, open: number): void {
+    if (!this.alive || this.setup || ![room, open].every((n) => typeof n === 'number' && Number.isFinite(n))) return;
+    this.room = Math.max(0, Math.min(1, room));
+    this.open = Math.max(0, Math.min(1, open));
+    if (this.room === (this.chromeHidden ? 0 : 1) && this.open === this.openTarget) { this.arrived(); return; }
     this.awaitArrival();
     this.layout({ visibleOnly: true });
   }
+
+  private get openTarget(): number { return this.chromeHidden && !this.peek.shown ? 0 : 1; }
 
   chromeAway(): void {
     if (!this.alive || this.peek.shown || !this.raised) return;
@@ -1406,6 +1416,7 @@ export class ShellWindow implements TabHost {
     if (this.arrive) clearTimeout(this.arrive);
     this.arrive = null;
     this.room = this.chromeHidden ? 0 : 1;
+    this.open = this.openTarget;
     if (!this.peek.shown) this.raised = false;
     this.layout();
   }
@@ -1424,7 +1435,7 @@ export class ShellWindow implements TabHost {
   /** The pointer moved over the page. */
   pagePointer(): void { this.chromePressed = false; this.peek.leave(); }
 
-  /** The button that shows the hidden chrome, in the title band. */
+  /** The free space below the icons that stay of a hidden sidebar. The icons themselves are there to be pressed: resting on one shows nothing. */
   peekChrome(on: boolean): void {
     if (this.chromeMode !== 'collapsed' || this.setup) return;
     if (on === true) this.peek.enter(PEEK_ENTER_MS * 2);
@@ -1454,15 +1465,12 @@ export class ShellWindow implements TabHost {
       if (mouse.type === 'mouseLeave') this.peek.leave();
       return;
     }
-    const { edge, rail, bar } = METRICS, side = this.host.tabLayout() === 'side';
-    const over = mouse.type !== 'mouseLeave' && (this.fullscreen ? (side ? mouse.x : mouse.y) < edge : side && mouse.x < rail && mouse.y >= bar);
-    // A press on the rail already does what it was for; the sidebar need not follow it.
-    if (mouse.type === 'mouseDown') this.pressedOnRail = over && !this.fullscreen;
-    else if (!over) this.pressedOnRail = false;
-    if (over && this.fullscreen && mouse.type === 'mouseDown') this.peek.enter();
-    else if (over && !this.chromePressed && !this.pressedOnRail) this.peek.enter(this.fullscreen ? PEEK_ENTER_MS : PEEK_RAIL_MS);
-    // Overshooting the window's edge a little still counts as resting on it.
-    else if (over || !this.pointerJustOutside()) this.peek.cancelEnter();
+    // Fullscreen only: there the edge has nothing on it to press. Elsewhere the page says where resting counts (peekChrome).
+    const over = this.fullscreen && mouse.type !== 'mouseLeave' && (this.host.tabLayout() === 'side' ? mouse.x : mouse.y) < METRICS.edge;
+    if (over && mouse.type === 'mouseDown') this.peek.enter();
+    else if (over && !this.chromePressed) this.peek.enter(PEEK_ENTER_MS);
+    // Overshooting the screen's edge a little still counts as resting on it.
+    else if (this.fullscreen && !this.pointerJustOutside()) this.peek.cancelEnter();
   }
 
   private pointerOverPeek(): boolean {
@@ -1474,7 +1482,7 @@ export class ShellWindow implements TabHost {
 
   private pointerJustOutside(): boolean {
     const { x, y } = this.pointer();
-    return this.host.tabLayout() === 'side' ? x >= -24 && x < METRICS.rail && y >= 0 && y < this.win.getContentBounds().height : false;
+    return this.host.tabLayout() === 'side' ? x >= -24 && x < METRICS.edge && y >= 0 && y < this.win.getContentBounds().height : false;
   }
 
   private pointer(): { x: number; y: number } {
@@ -1601,7 +1609,7 @@ export class ShellWindow implements TabHost {
     }
     const chromeMode = this.chromeMode;
     const caption = captionHeight(layout);
-    if (mac) this.tell('buttons', [layout, this.fullscreen], () => this.win.setWindowButtonPosition(trafficLights(layout)));
+    if (mac) this.tell('buttons', [trafficLights(layout, this.open), this.fullscreen], () => this.win.setWindowButtonPosition(trafficLights(layout, this.open)));
     else if (caption !== this.caption) { this.caption = caption; this.win.setTitleBarOverlay({ height: caption }); }
     this.tell('chrome shown', chromeMode !== 'hidden', () => this.chrome.setVisible(chromeMode !== 'hidden'));
     // The chrome fills the window beneath the page. Raised, it is only as large as it looks, so the page beside it keeps its presses.

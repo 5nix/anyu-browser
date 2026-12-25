@@ -121,7 +121,7 @@ export class Browser extends EventEmitter {
       this.setNotice(() => t('navigationNotice', { host: new URL(url).host }));
       this.windows.find((w) => w.hasTab(wc))?.openAnchored('status');
     });
-    this.commands = bindCommands(() => this.newWindow().focusAddress());
+    this.commands = bindCommands(() => this.newWindow().focusNewTab());
     this.host = {
       bookmarkMatches: (url) => canBookmarkUrl(url) ? o.bookmarks.find(url) : [],
       toggleBookmark: (win) => { const wc = win.current; const url = wc?.getURL(); if (!win.canBookmark || !wc || !url || !canBookmarkUrl(url)) return; if (!o.bookmarks.find(url).length) { o.bookmarks.add({ parent: null, kind: 'link', title: wc.getTitle().slice(0, 1024), url }); this.broadcast(); } else win.editBookmark(); },

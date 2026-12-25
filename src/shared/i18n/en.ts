@@ -5,8 +5,8 @@ import { settingsEn } from './settings.en.ts';
 import { welcomeEn } from './welcome.en.ts';
 
 export const en: Record<keyof typeof zh, string> = {
-  siteInfo_details: 'Certificate details', siteInfo_subject: 'Subject', siteInfo_issuer: 'Issuer', siteInfo_validFrom: 'Valid from', siteInfo_validTo: 'Valid until', siteInfo_title: 'Site information', siteInfo_secure: 'Connection is secure', siteInfo_insecure: 'Connection is not secure', siteInfo_certificate: 'Certificate problem', siteInfo_internal: 'This is an Anyu page', siteInfo_unknown: 'Connection status unknown', siteInfo_cookies: 'Cookies', siteInfo_cookieCount: '{count}', siteInfo_ua: 'User-Agent', siteInfo_uaDefault: 'Default ({mode})', siteInfo_uaNotice: 'Reload the page to apply; some sites also require clearing cookies.', siteInfo_settings: 'Site settings',
-  bookmark_title: 'Title', bookmark_remove: 'Remove', bookmark_done: 'Done', bookmark_count: 'Remove all {count} bookmarks for this page', bookmark_error: 'Could not save. Try again.',
+  siteInfo_details: 'Certificate details', siteInfo_subject: 'Subject', siteInfo_issuer: 'Issuer', siteInfo_validFrom: 'Valid from', siteInfo_validTo: 'Valid until', siteInfo_title: 'Site information', siteInfo_secure: 'Connection is secure', siteInfo_insecure: 'Connection is not secure', siteInfo_certificate: 'Certificate problem', siteInfo_internal: 'This is an Anyu page', siteInfo_unknown: 'Connection status unknown', siteInfo_cookies: 'Cookies', siteInfo_cookieCount: '{count}', siteInfo_ua: 'Browser identity', siteInfo_uaDefault: 'Default ({mode})', siteInfo_uaNotice: 'Reload the page to apply; some sites also require clearing cookies.', siteInfo_settings: 'Site settings',
+  bookmark_edit: 'Edit bookmark', bookmark_title: 'Title', bookmark_remove: 'Remove', bookmark_done: 'Done', bookmark_count: 'Remove all {count} bookmarks for this page', bookmark_error: 'Could not save. Try again.',
   command_bookmark_toggle: 'Bookmark This Page',
   bookmarks_import: 'Import', bookmarks_imported: 'Imported', bookmarks_import_result: 'Added {added}, skipped {skipped}',
   command_bookmarks_open: 'Bookmark Manager', bookmarks_empty: 'No bookmarks', bookmarks_root: 'Bookmarks', bookmarks_folder: 'Add folder', bookmarks_link: 'Add link', bookmarks_title: 'Name', bookmarks_url: 'URL', bookmarks_save: 'Save', bookmarks_cancel: 'Cancel', bookmarks_edit: 'Edit', bookmarks_up: 'Move up', bookmarks_down: 'Move down', bookmarks_move: 'Move to folder', bookmarks_delete: 'Delete', bookmarks_confirm: 'Delete this folder and its contents?', bookmarks_error: 'Could not complete the action. Try again.',
@@ -195,6 +195,8 @@ export const en: Record<keyof typeof zh, string> = {
   findPrevious: "Previous match",
   findNext: "Next match",
   downloads: "Downloads",
+  'statusCard.environmentTime': 'Environment time',
+  'statusCard.localTime': 'Local time',
   'statusCard.failed': 'Check failed',
   'statusCard.blocked': 'Network access blocked',
   'statusCard.checking': 'Checking',

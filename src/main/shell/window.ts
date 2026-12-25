@@ -16,7 +16,7 @@ import { channel, type CaveEvents, type SettingsSection, type ShellState, type T
 import { frameMaterial, mac, titleBar } from '../platform.ts';
 import { Peek, PEEK_ENTER_MS } from './peek.ts';
 import { ViewMover } from './view-mover.ts';
-import { addressMenu, pageMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb } from './context-menu.ts';
+import { addressMenu, offers, pageMenu, shortcutMenu, tabMenu, tabStripMenu, toolbarMenu, validWeb, type WindowMenuState } from './context-menu.ts';
 import { type CommandId } from '../../shared/commands.ts';
 import { DEFAULT_PROFILE_ID } from '../../shared/profiles.ts';
 import type { LocalSuggestion, LocalTab } from './suggestions.ts';
@@ -826,6 +826,22 @@ export class ShellWindow implements TabHost {
     tab.close();
   }
 
+  /** What closeOtherTabs and closeTabsAfter would close: pinned tabs stay. */
+  private closableTabs(id: number, after: boolean): Tab[] {
+    const index = this.tabs.findIndex(t => t.id === id);
+    return index < 0 ? [] : this.tabs.filter((t, i) => !t.pinned && (after ? i > index : i !== index));
+  }
+
+  closeOtherTabs(id: number): void { this.closeTabs(id, this.closableTabs(id, false)); }
+
+  closeTabsAfter(id: number): void { this.closeTabs(id, this.closableTabs(id, true)); }
+
+  private closeTabs(keep: number, tabs: Tab[]): void {
+    if (tabs.some(t => t.id === this.active)) this.activate(keep);
+    // Last first: reopening then brings them back from the left, each to its own place.
+    for (const tab of tabs.reverse()) this.closeTab(tab.id);
+  }
+
   reopenClosedTab(): void {
     const saved = this.closedTabs.pop();
     if (!saved) return;
@@ -1150,28 +1166,32 @@ export class ShellWindow implements TabHost {
     this.surfaces.open(kind === 'toolbar' ? 'menu' : 'contextMenu', anchor);
   }
 
+  /** What the menus may offer now; the menu bar is rebuilt when it changes. */
+  get menuState(): WindowMenuState {
+    const wc = this.current, live = wc && !wc.isDestroyed() ? wc : null;
+    return {
+      web: !!live, page: !!live && this.visibleHome === null && !this.recoveryState, zoomable: !!live && !this.recoveryState && !!zoomOrigin(live.getURL()),
+      back: !!live?.navigationHistory.canGoBack(), forward: !!live?.navigationHistory.canGoForward(),
+      canReopen: this.canReopenTab, canBookmark: this.canBookmark,
+      fullscreen: this.fullscreen, chromeHidden: this.chromeHidden, canToggleChrome: this.htmlFullscreenTabId === null, layout: this.host.tabLayout(),
+    };
+  }
+
   toggleMenu(): void {
     if (this.surfaces.state?.name === 'menu') { this.surfaces.close(); return; }
     this.host.updateMenuOpened(this);
-    this.showMenu('toolbar', () => toolbarMenu(
-      !!this.current,
-      !!this.current && !this.recoveryState && !!zoomOrigin(this.current.getURL()),
-      this.host.updateMenuTag(),
-      this.fullscreen,
-      this.chromeHidden,
-      this.htmlFullscreenTabId === null,
-    ));
+    this.showMenu('toolbar', () => toolbarMenu(this.menuState, this.zoomValue, this.host.updateMenuTag()));
   }
 
   openTabMenu(id: number, anchor: Rect): void {
     if (!Number.isInteger(id) || !fits(anchor, this.win.getContentBounds())) return;
     const tab = this.tabs.find(t => t.id === id);
-    if (tab) this.showMenu('tab', tabMenu(tab.kind === 'web', tab.pinned, tab.state.muted, this.canReopenTab), anchor, tab);
+    if (tab) this.showMenu('tab', tabMenu({ web: tab.kind === 'web', pinned: tab.pinned, muted: tab.state.muted, others: this.closableTabs(id, false).length > 0, after: this.closableTabs(id, true).length > 0 }, this.host.tabLayout()), anchor, tab);
   }
 
   openTabStripMenu(anchor: Rect): void {
     if (!fits(anchor, this.win.getContentBounds())) return;
-    this.showMenu('tabStrip', () => tabStripMenu(this.host.tabLayout(), this.chromeHidden, this.htmlFullscreenTabId === null), anchor);
+    this.showMenu('tabStrip', () => tabStripMenu(this.menuState), anchor);
   }
 
   isActiveHome(wc: WebContents): boolean { return this.visibleHome !== null && this.homes.get(this.visibleHome)?.webContents === wc; }
@@ -1181,14 +1201,15 @@ export class ShellWindow implements TabHost {
     if (!home || !Number.isInteger(id) || !this.host.shared().shortcuts.some(item => item.id === id)) return;
     const page = home.getBounds();
     if (!fits(anchor, page)) return;
-    if (this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
-    this.showMenu('shortcut', [{ id: 'edit', label: t('homeEditAction'), enabled: true }, { id: 'remove', label: t('homeRemove'), enabled: true }], { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
+    // The button closes its own menu again; a right click opens one at the pointer.
+    if (anchor.width > 0 && this.menu?.kind === 'shortcut' && this.menu.shortcutId === id && this.surfaces.state?.name === 'contextMenu') { this.surfaces.close(); return; }
+    this.showMenu('shortcut', shortcutMenu(), { x: page.x + anchor.x, y: page.y + anchor.y, width: anchor.width, height: anchor.height });
     if (this.menu) this.menu.shortcutId = id;
   }
 
-  openAddressMenu(anchor: Rect): void {
+  openAddressMenu(anchor: Rect, field: { selection: boolean; text: boolean }): void {
     if (!fits(anchor, this.win.getContentBounds())) return;
-    this.showMenu('address', addressMenu(), anchor);
+    void Promise.resolve().then(() => clipboard.has('text/plain')).catch(() => true).then((paste) => { if (this.alive) this.showMenu('address', addressMenu(field?.selection === true, field?.text === true, paste), anchor); });
   }
 
   contextMenu(tab: Tab, p: Electron.ContextMenuParams): void {
@@ -1208,12 +1229,15 @@ export class ShellWindow implements TabHost {
 
   contextAction(token: string, id: string): void {
     const menu = this.menu;
-    if (!this.alive || typeof token !== 'string' || typeof id !== 'string' || !menu || menu.token !== token || !menu.items.some(i => !('separator' in i) && i.id === id && i.enabled)) return;
+    if (!this.alive || typeof token !== 'string' || typeof id !== 'string' || !menu || menu.token !== token || !offers(menu.items, id)) return;
+    // Not through host.run, which closes the menu: the percentage changes under the pointer.
+    if (menu.kind === 'toolbar' && id.startsWith('zoom.')) { this.zoom(id === 'zoom.in' ? 1 : id === 'zoom.out' ? -1 : 0); return; }
     this.surfaces.close();
     const tab = menu.tab, p = menu.params;
     if (menu.kind === 'shortcut') {
       const home = this.visibleHome === null ? undefined : this.homes.get(this.visibleHome);
-      if (home && menu.shortcutId !== undefined && (id === 'edit' || id === 'remove')) this.send(home, 'shortcutAction', { id: menu.shortcutId, action: id });
+      if (id === 'open') { const url = this.host.shared().shortcuts.find(s => s.id === menu.shortcutId)?.url; if (url) this.newTab(url); }
+      else if (home && menu.shortcutId !== undefined && (id === 'edit' || id === 'remove')) this.send(home, 'shortcutAction', { id: menu.shortcutId, action: id });
       return;
     }
     if (menu.kind === 'address') {
@@ -1230,8 +1254,7 @@ export class ShellWindow implements TabHost {
       return;
     }
     if (menu.kind === 'tabStrip') {
-      if (id === 'tab.new') this.host.run('tab.new', this);
-      else if (id === 'window.hideChrome') this.host.run('window.hideChrome', this);
+      if (id === 'tab.new' || id === 'tab.reopen' || id === 'window.hideChrome') this.host.run(id, this);
       else if (id === 'tabs.side') this.host.setTabLayout('side');
       else if (id === 'tabs.top') this.host.setTabLayout('top');
       return;
@@ -1241,7 +1264,7 @@ export class ShellWindow implements TabHost {
       return;
     }
     if (!tab || !this.tabs.includes(tab) || tab.wc.isDestroyed()) return;
-    if (menu.kind === 'tab') { if (id === 'tab.reopen') this.reopenClosedTab(); else if (id === 'tab.mute') this.setTabMuted(tab.id, !tab.wc.isAudioMuted()); else if (id === 'tab.duplicate') this.duplicateTab(tab.id); else if (id === 'tab.pin') this.pinTab(tab.id, !tab.pinned); else if (id === 'tab.close') this.closeTab(tab.id); else if (id === 'page.reload' && tab.kind === 'web') tab.wc.reload(); return; }
+    if (menu.kind === 'tab') { if (id === 'tab.closeOthers') this.closeOtherTabs(tab.id); else if (id === 'tab.closeAfter') this.closeTabsAfter(tab.id); else if (id === 'tab.mute') this.setTabMuted(tab.id, !tab.wc.isAudioMuted()); else if (id === 'tab.duplicate') this.duplicateTab(tab.id); else if (id === 'tab.pin') this.pinTab(tab.id, !tab.pinned); else if (id === 'tab.close') this.closeTab(tab.id); else if (id === 'page.reload' && tab.kind === 'web') tab.wc.reload(); return; }
     if (!p || tab.id !== this.active || !menu.pageContents || menu.pageContents.isDestroyed()) return;
     const wc = menu.pageContents;
     try {
@@ -1269,6 +1292,7 @@ export class ShellWindow implements TabHost {
         case 'cut': if (p.editFlags.canCut) wc.cut(); break;
         case 'copy': if (p.editFlags.canCopy) wc.copy(); break;
         case 'paste': if (p.editFlags.canPaste) wc.paste(); break;
+        case 'pastePlain': if (p.editFlags.canPaste) wc.pasteAndMatchStyle(); break;
         case 'selectAll': if (p.editFlags.canSelectAll) wc.selectAll(); break;
         case 'page.back': if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack(); break;
         case 'page.forward': if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward(); break;

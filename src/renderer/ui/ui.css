@@ -1,14 +1,26 @@
 .ui-menu, .ui-list { padding: 4px; background: var(--pop); color: var(--text); border-radius: var(--r-pop); min-width: 200px; }
-.ui-menu:focus { outline: none; }
-.ui-menu button, .ui-list button { width: 100%; min-height: 32px; text-align: left; padding: 4px 8px; }
-.ui-menu button { display: flex; align-items: center; gap: 8px; }
-.ui-menu button:hover:not(:disabled), .ui-menu button:focus, .ui-list button:hover:not(:disabled) { background: var(--hover); }
-.ui-menu button:focus { outline: none; box-shadow: none; }
-.ui-menu button:active:not(:disabled), .ui-list button:active:not(:disabled) { background: var(--press); }
-.ui-menu-check { width: 16px; flex: none; display: grid; place-items: center; color: var(--text-2); }
-.ui-menu-shortcut { margin-left: auto; padding-left: 24px; color: var(--text-2); white-space: nowrap; }
-.ui-menu-separator { height: 1px; background: var(--sep); margin: 4px 8px; }
+.ui-list button { width: 100%; min-height: 32px; text-align: left; padding: 4px 8px; }
+.ui-list button:hover:not(:disabled) { background: var(--hover); }
+.ui-list button:active:not(:disabled) { background: var(--press); }
+/* One row is lit, whether the pointer or the keyboard chose it: menu.tsx marks it data-active. */
 .ui-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.ui-menu:focus, .ui-menu button:focus { outline: none; }
+.ui-menu button, .ui-menu-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: var(--h-md); padding: 4px 8px; text-align: left; }
+.ui-menu button { border-radius: calc(var(--r-pop) - 4px); transition: none; }
+body.win .ui-menu button, body.win .ui-menu-row { min-height: var(--h-lg); }
+.ui-menu button[data-active] { background: var(--hover); }
+.ui-menu button[data-active]:active { background: var(--press); }
+.ui-menu [aria-disabled=true] { opacity: .45; }
+.ui-menu [aria-disabled=true] [aria-disabled=true] { opacity: 1; }
+.ui-menu-check { width: 16px; flex: none; display: grid; place-items: center; color: var(--text-2); }
+.ui-menu-label { min-width: 0; overflow-wrap: anywhere; }
+.ui-menu-shortcut { margin-left: auto; padding-left: 24px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-menu-separator { height: 1px; background: var(--sep); margin: 4px 8px; }
+.ui-menu-row { padding: 0 0 0 8px; }
+.ui-menu-steps { display: flex; margin-left: auto; }
+.ui-menu .ui-menu-steps button { width: auto; min-width: var(--h-lg); justify-content: center; font-variant-numeric: tabular-nums; }
+/* Wide enough for 300%, so the buttons beside it stay under the pointer. */
+.ui-menu .ui-menu-steps button.text { min-width: 56px; }
 
 /* The gate's summary (settings status page) and its release conditions (also the toolbar status card and setup), from gate-status.tsx. */
 .overview-summary { display: flex; align-items: center; gap: 12px; }

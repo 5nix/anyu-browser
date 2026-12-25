@@ -5,6 +5,7 @@ import type { Rect, ShellState, SurfaceName, TabState } from '../shared/ipc.ts';
 import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
 import { COLLAPSE_SIDEBAR, LIGHTS_WIDTH, METRICS, SLIDE_MS, sidebarWidth } from '../shared/layout.ts';
 import { canBookmarkTab } from '../shared/url.ts';
+import { chromeLabel } from '../shared/commands.ts';
 import { cave } from './bridge.ts';
 import { STATUS_TITLE, status } from './gate.ts';
 import { Icon } from './ui/index.tsx';
@@ -495,7 +496,7 @@ function App() {
   const display = addressDisplay(value);
   const collapsed = !!state && state.chromeHidden;
   const bandTitle = active?.title || display.domain || t('newTab');
-  const toggleLabel = t(state?.tabLayout === 'side' ? collapsed ? 'chrome_keep_side' : 'chrome_hide_side' : collapsed ? 'command_window_showChrome' : 'command_window_hideChrome');
+  const toggleLabel = chromeLabel(collapsed, state?.tabLayout ?? 'top');
   const security = addressSecurity(active);
   const indicator = { https: ['globe', 'addressHttps'], http: ['triangle-alert', 'addressInsecure'], exception: ['shield-alert', 'addressException'], internal: ['settings', 'addressInternal'], unknown: ['info', 'addressUnknown'] } as const;
   const [indicatorIcon, indicatorLabel] = indicator[security];
@@ -521,7 +522,7 @@ function App() {
       <button type="button" id="site-icon" data-anchor="siteInfo" aria-label={t('siteInfo_title')} title={internal?.title() ?? t(indicatorLabel)} aria-expanded={state?.surface?.name === 'siteInfo'} onClick={() => cave.toggleSurface('siteInfo')}>{!editing.current && active?.kind === 'web' && !active.loading && active.favicon ? <img src={active.favicon} alt="" /> : <Icon name={internal?.icon ?? indicatorIcon} />}</button>
       <input ref={address} id="address" spellcheck={false} autocomplete="off" placeholder={t('addressPlaceholder')} class={!editing.current && (internal || value) ? 'viewing' : ''}
         role="combobox" aria-expanded={state?.surface?.name === 'suggestions'} aria-autocomplete="list"
-        onContextMenu={e => { e.preventDefault(); addressMenuOpen.current = true; void cave.openAddressMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}
+        onContextMenu={e => { e.preventDefault(); addressMenuOpen.current = true; const { selectionStart, selectionEnd, value: text } = e.currentTarget; void cave.openAddressMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }, { selection: selectionStart !== selectionEnd, text: text !== '' }); }}
         onFocus={() => { const returningFromMenu = addressMenuOpen.current; addressMenuOpen.current = false; editing.current = true; refreshAddress(n => n + 1); if (!returningFromMenu) address.current?.select(); const el = address.current; void cave.beginAddress().then(start => { if (!editing.current || address.current !== el) { void cave.cancelAddress(start.session, 'none'); return; } session.current = start.session; sequence.current = 0; results.current = []; selected.current = -1; if (el && el.value !== start.initial) void query(el.value); }); }}
         onBlur={e => { if (addressMenuOpen.current) return; e.currentTarget.setSelectionRange(0, 0); editing.current = false; refreshAddress(n => n + 1); const token = session.current; session.current = null; if (token) void cave.cancelAddress(token, 'none'); }}
         onBeforeInput={e => { const input = e.currentTarget; const event = e as InputEvent; mayComplete.current = !composing.current && event.inputType === 'insertText' && input.selectionStart === input.value.length && input.selectionEnd === input.value.length; }}

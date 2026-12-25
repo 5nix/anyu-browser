@@ -17,7 +17,6 @@ body { user-select: none; }
 
 .ui-menu { max-height: calc(var(--window-height) - 16px); }
 #contextMenu .ui-menu { max-width: calc(var(--window-width) - 16px); }
-#contextMenu .ui-menu button > span:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
 
 /* Shared by the cards: one title, one row of answers, one text button whose label sits on the card's column. */
 .surface .card-title { margin: 0; font-size: var(--fs-title); font-weight: var(--fw-title); line-height: var(--lh); }

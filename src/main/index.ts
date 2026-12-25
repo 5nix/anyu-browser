@@ -555,7 +555,7 @@ async function start(): Promise<void> {
       return imported;
     },
     revealProfileDir: (id) => electronShell.openPath(id ? profileManager.dirFor(id) : profileDir),
-    openAddressMenu: (anchor) => win.openAddressMenu(anchor),
+    openAddressMenu: (anchor, field) => win.openAddressMenu(anchor, field),
     openTabMenu: (id, anchor) => win.openTabMenu(id, anchor),
     openTabStripMenu: (anchor) => win.openTabStripMenu(anchor),
     openShortcutMenu: (id, anchor) => win.openShortcutMenu(id, anchor),

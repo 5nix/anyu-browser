@@ -31,6 +31,8 @@
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent); --accent-nav: color-mix(in srgb, var(--accent) 8%, transparent);
   --ok: #17773f; --warn: #94590a; --danger: #c2352b; --danger-fill: #c2352b; --idle: #7e8084;
   --focus-ring: 1.5px solid var(--accent); --focus-offset: -1.5px;
+  /* The page card's shadow; its hairline is a native view (window.ts). */
+  --shadow-card: 0 1px 2px rgb(27 28 30 / .06), 0 10px 28px -10px rgb(27 28 30 / .18);
   --shadow-sheet: 0 0 0 1px rgb(27 28 30 / .07), 0 1px 2px rgb(27 28 30 / .06), 0 10px 28px -10px rgb(27 28 30 / .18);
   --shadow-raised: 0 0 0 1px rgb(27 28 30 / .06), 0 1px 2px rgb(27 28 30 / .1);
   --shadow-ctl: 0 1px 1px rgb(27 28 30 / .05);
@@ -60,6 +62,7 @@ body[data-material] { --frame-material: color-mix(in srgb, var(--frame) 68%, tra
     --accent-fill-press: oklch(from var(--accent) .48 calc(c * .9) h);
     --accent-soft: color-mix(in srgb, var(--accent) 18%, transparent); --accent-nav: color-mix(in srgb, var(--accent) 12%, transparent);
     --ok: #52c985; --warn: #e0a030; --danger: #ff6a5e; --danger-fill: #c4382e; --idle: #8b8c8f;
+    --shadow-card: 0 16px 40px -16px rgb(0 0 0 / .9);
     --shadow-sheet: 0 0 0 1px rgb(255 255 255 / .06), 0 16px 40px -16px rgb(0 0 0 / .9);
     --shadow-raised: inset 0 1px 0 rgb(255 255 255 / .05);
     --shadow-ctl: 0 1px 1px rgb(0 0 0 / .2);

@@ -261,6 +261,8 @@ async function start(): Promise<void> {
     systemTimezone,
     tabLayout: prefs.get<TabLayout>('tabLayout', 'top') === 'side' ? 'side' : 'top',
     saveTabLayout: (tabLayout) => prefs.set('tabLayout', tabLayout),
+    chromeCollapsed: prefs.get<boolean>('chromeCollapsed', false) === true,
+    saveChromeCollapsed: (collapsed) => prefs.set('chromeCollapsed', collapsed),
     sidebarWidth: prefs.get<number>('sidebarWidth', 256),
     saveSidebarWidth: (width) => prefs.set('sidebarWidth', width),
     locale: (['zh', 'en'].includes(prefs.get<string>('locale', 'system')) ? prefs.get<LocalePreference>('locale', 'system') : 'system'),
@@ -562,13 +564,14 @@ async function start(): Promise<void> {
     restoreSession: () => browser.acceptSession(),
     discardSession: () => browser.discardSession(),
     setSurfaceBounds: (session, sequence, bounds, generation) => win.setSuggestionBounds(session, sequence, bounds, generation),
-    setAnchors: (anchors) => win.surfaces.setAnchors(anchors),
+    setAnchors: (anchors) => win.setAnchors(anchors),
     setAccent: (accent) => browser.setAccent(accent),
     setTheme: (theme) => browser.setTheme(theme),
     setShowTime: (enabled) => browser.setShowTime(enabled),
     setClock24Hour: (enabled) => browser.setClock24Hour(enabled),
     setTabLayout: (layout) => browser.setTabLayout(layout === 'side' ? 'side' : 'top'),
-    setSidebarWidth: (width) => browser.setSidebarWidth(width),
+    setSidebarWidth: (width, commit) => browser.setSidebarWidth(width, commit),
+    peekChrome: (on) => win.peekChrome(on),
     setRestoreSession: (enabled) => browser.setRestoreSession(enabled),
     setSearchEngine: (engine) => browser.setSearchEngine(engine),
     setLocale: (locale) => browser.setLocale(locale === 'zh' || locale === 'en' ? locale : 'system'),
@@ -835,7 +838,7 @@ async function start(): Promise<void> {
       if (name === 'testSuggestionBounds' && (process.env.CAVE_TEST_HARNESS !== '1' || e.sender !== win.chrome.webContents)) return;
       if (['beginAddress', 'suggestAddress', 'submitAddress', 'closeFind'].includes(name) && e.sender !== win.chrome.webContents) return;
       if (['selectAddress', 'chooseAddress', 'cancelAddress'].includes(name) && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
-      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors') && e.sender !== win.chrome.webContents) return;
+      if ((name === 'openTabMenu' || name === 'openTabStripMenu' || name === 'openAddressMenu' || name === 'setAnchors' || name === 'peekChrome') && e.sender !== win.chrome.webContents) return;
       if (name === 'openShortcutMenu' && !win.isActiveHome(e.sender)) return;
       if (name === 'toggleSurface' && e.sender !== win.chrome.webContents && e.sender !== win.overlay.webContents) return;
       if (name === 'setSurfaceBounds' && e.sender !== win.overlay.webContents) return;

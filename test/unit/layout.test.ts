@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FRAME, METRICS, captionHeight, pageBounds, sidebarWidth } from '../../src/shared/layout.ts';
+import { FRAME, METRICS, MIN_SIDEBAR, captionHeight, pageBounds, peekBounds, sidebarWidth, trafficLights } from '../../src/shared/layout.ts';
+import { Peek } from '../../src/main/shell/peek.ts';
 import { CALLS, EVENTS } from '../../src/shared/ipc.ts';
 import { COMMANDS, accelerators, isCommand } from '../../src/shared/commands.ts';
 
 /** Stylesheets held to the token rules in docs/DESIGN.md. */
-const TOKEN_FILES = ['style.css', 'ui/ui.css'];
+const TOKEN_FILES = ['style.css', 'ui/ui.css', 'shell.css'];
 
 const read = (file: string) => readFileSync(new URL(`../../src/${file}`, import.meta.url), 'utf8');
 
@@ -19,42 +20,50 @@ test('the page fills what the chrome leaves free and clamps at tiny sizes', () =
   assert.deepEqual(pageBounds('side', 100, 4, true), { x: side, y: gap, width: 0, height: 0 }, 'never negative');
 });
 
-test('fullscreen removes the caption band and supports edge strip and hidden modes', () => {
-  const { gap, strip, toolbar, fullscreenEdge } = METRICS;
+test('hiding the chrome leaves the page a title band, or in fullscreen only an edge', () => {
+  const { gap, bar, strip, toolbar, edge } = METRICS;
   const side = 300;
   for (const mac of [true, false]) {
-    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), {
-      x: side, y: gap, width: 1280 - side - gap, height: 860 - 2 * gap,
-    });
-    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), {
-      x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap,
-    });
-    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'edge'), {
-      x: 0, y: fullscreenEdge, width: 1280, height: 860 - fullscreenEdge,
-    });
-    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'edge'), {
-      x: fullscreenEdge, y: 0, width: 1280 - fullscreenEdge, height: 860,
-    });
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true), { x: side, y: gap, width: 1280 - side - gap, height: 860 - 2 * gap });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true), { x: gap, y: strip + toolbar, width: 1280 - 2 * gap, height: 860 - strip - toolbar - gap });
+    assert.deepEqual(pageBounds('top', 1280, 860, mac, side, true, 'collapsed'), { x: 0, y: edge, width: 1280, height: 860 - edge });
+    assert.deepEqual(pageBounds('side', 1280, 860, mac, side, true, 'collapsed'), { x: edge, y: 0, width: 1280 - edge, height: 860 });
     for (const layout of ['top', 'side'] as const) {
+      assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, false, 'collapsed'), { x: gap, y: bar, width: 1280 - 2 * gap, height: 860 - bar - gap });
+      assert.deepEqual(pageBounds(layout, 0, 4, mac, side, false, 'collapsed'), { x: gap, y: bar, width: 0, height: 0 });
       assert.deepEqual(pageBounds(layout, 1280, 860, mac, side, true, 'hidden'), { x: 0, y: 0, width: 1280, height: 860 });
+      assert.equal(captionHeight(layout, true), bar);
     }
   }
+  assert.equal(captionHeight('top'), strip);
+  assert.equal(captionHeight('side'), METRICS.caption);
 });
 
-test('windowed immersive mode keeps the same compact title bar in either tab layout', () => {
-  const { compactBar } = METRICS;
-  for (const layout of ['top', 'side'] as const) {
-    assert.equal(captionHeight(layout, true), compactBar);
-    assert.equal(captionHeight(layout), layout === 'top' ? METRICS.strip : METRICS.caption);
-    for (const mac of [true, false]) {
-      assert.deepEqual(pageBounds(layout, 1280, 860, mac, 300, false, 'compact'), {
-        x: 0, y: compactBar, width: 1280, height: 860 - compactBar,
-      });
-      assert.deepEqual(pageBounds(layout, 0, 4, mac, 300, false, 'compact'), {
-        x: 0, y: compactBar, width: 0, height: 0,
-      });
-    }
-  }
+test('the peeking chrome stands where it does when shown, and the window buttons stay put beside the sidebar', () => {
+  assert.deepEqual(peekBounds('side', 1280, 860, 300), { x: 0, y: 0, width: 300, height: 860 });
+  assert.deepEqual(peekBounds('top', 1280, 860, 300), { x: 0, y: 0, width: 1280, height: METRICS.strip + METRICS.toolbar });
+  assert.deepEqual(trafficLights('side', true), trafficLights('side'));
+  assert.deepEqual(trafficLights('top', true), trafficLights('side'));
+});
+
+test('the hidden chrome comes after a pause, stays while in use and leaves once', async () => {
+  const seen: boolean[] = [];
+  let held = false;
+  const peek: Peek = new Peek(() => seen.push(peek.shown), () => held, () => false);
+  peek.enter(20); peek.cancelEnter();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(seen, [], 'passing over the edge shows nothing');
+  held = true;
+  peek.enter(); peek.leave();
+  await new Promise((r) => setTimeout(r, 330));
+  assert.deepEqual(seen, [true], 'something in it is in use');
+  held = false;
+  const from = Date.now();
+  const moves = setInterval(() => peek.leave(), 50);
+  while (peek.shown && Date.now() - from < 1000) await new Promise((r) => setTimeout(r, 10));
+  clearInterval(moves);
+  assert.deepEqual(seen, [true, false]);
+  assert.ok(Date.now() - from < 600, 'pointer moves over the page do not put it off');
 });
 
 test('the chrome takes its frame colours from the shared values', () => {
@@ -112,7 +121,7 @@ test('commands have unique shortcuts and bridge names never collide', () => {
 test('sidebar width defaults and clamps', () => {
   assert.equal(sidebarWidth(undefined), METRICS.side);
   assert.equal(sidebarWidth(NaN), METRICS.side);
-  assert.equal(sidebarWidth(100), 200);
+  assert.equal(sidebarWidth(100), MIN_SIDEBAR);
   assert.equal(sidebarWidth(500), 420);
   assert.equal(pageBounds('side', 1000, 800, true, 300).x, 300);
 });

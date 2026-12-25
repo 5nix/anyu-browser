@@ -1,14 +1,14 @@
 // The window's geometry and frame colours, in one place. The main process places the page view
 // with pageBounds() and the window buttons with trafficLights(); the chrome page turns METRICS
-// into CSS variables (--strip, --compact-bar, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
+// into CSS variables (--strip, --bar, --tab, --toolbar, --button, --caption, --side, --gap, --lights)
 // and draws around the same hole, so the two cannot drift apart.
 import type { Rect, TabLayout } from './ipc.ts';
 
 export const METRICS = {
   /** Tab strip height (top layout); on Windows/Linux the caption buttons share this band. */
   strip: 40,
-  /** Title bar height in windowed immersive mode, for either tab layout. */
-  compactBar: 32,
+  /** Title band above the page card while the chrome is hidden, in either tab layout. */
+  bar: 36,
   /** Setup: the band across the top of the welcome page; dragging the window, window buttons inside it. */
   setupBand: 52,
   /** Tab height (top layout); tabs sit on the strip's bottom edge and join the toolbar below. */
@@ -19,16 +19,16 @@ export const METRICS = {
   button: 32,
   /** Windows/Linux caption-button band above the page card (side layout). */
   caption: 44,
-  /** Navigation row height (side layout). */
-  sideTop: 48,
+  /** Navigation row height (side layout). The same as `bar`, so the window buttons do not move when the sidebar goes. */
+  sideTop: 36,
   /** Sidebar width (side layout). */
   side: 256,
   /** Gap around the page card. */
   gap: 8,
   /** Corner radius of the page card. */
   radius: 10,
-  /** Visible edge strip when toolbar is hidden in immersive fullscreen (8px strip + centered handle). */
-  fullscreenEdge: 8,
+  /** The strip along the edge that shows the hidden chrome: beside the page card, or left free of the page in fullscreen. */
+  edge: 8,
   /** macOS window buttons: 14px circles at a 23px pitch (measured on macOS 27). */
   light: 14,
   lightPitch: 23,
@@ -38,54 +38,67 @@ export const METRICS = {
 export const LIGHTS_WIDTH = METRICS.light + 2 * METRICS.lightPitch;
 
 /** Height of the Windows/Linux caption-button band in this layout. */
-export const captionHeight = (layout: TabLayout, compact = false): number => compact ? METRICS.compactBar : layout === 'top' ? METRICS.strip : METRICS.caption;
+export const captionHeight = (layout: TabLayout, collapsed = false): number => collapsed ? METRICS.bar : layout === 'top' ? METRICS.strip : METRICS.caption;
 
 /**
  * Top-left of the macOS close button. Top layout: the red light's centre is the back button's
- * centre (x) and the tab's centre (y). Side layout: centred in the navigation row.
+ * centre (x) and the tab's centre (y). Side layout, and either layout while the chrome is hidden:
+ * centred in the navigation row, which is as high as the title band.
  */
-export function trafficLights(layout: TabLayout): { x: number; y: number } {
+export function trafficLights(layout: TabLayout, collapsed = false): { x: number; y: number } {
   const { gap, button, strip, tab, light, sideTop } = METRICS;
-  return layout === 'top'
+  return layout === 'top' && !collapsed
     ? { x: gap + button / 2 - light / 2, y: strip - tab / 2 - light / 2 }
     : { x: 14, y: (sideTop - light) / 2 };
 }
 
-/** Top-left of the macOS close button in the compact title bar. */
-export function compactTrafficLights(): { x: number; y: number } {
-  return { x: 12, y: (METRICS.compactBar - METRICS.light) / 2 };
-}
+/** Room for the window buttons, the sidebar button and the three navigation buttons. */
+export const MIN_SIDEBAR = 216;
+/** Dragging the sidebar narrower than this and letting go hides it. */
+export const COLLAPSE_SIDEBAR = 140;
 
 export function sidebarWidth(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.max(200, Math.min(420, Math.round(value))) : METRICS.side;
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(MIN_SIDEBAR, Math.min(420, Math.round(value))) : METRICS.side;
 }
 
-/** Window background and caption-button colour per theme; style.css repeats them as --frame and --text. */
+/**
+ * Window background and caption-button colour per theme; style.css repeats them as --frame and --text. `tint` (#AARRGGBB) is the
+ * frame laid over the system's window material, `rim` the page card's hairline: both are painted by plain native views,
+ * so they stay in place while the chrome page is drawn over the web page.
+ */
 export const FRAME = {
-  light: { frame: '#e5e6e8', symbol: '#1b1c1e', surface: '#ffffff' },
-  dark: { frame: '#121214', symbol: '#ebeced', surface: '#222325' },
+  light: { frame: '#e5e6e8', symbol: '#1b1c1e', surface: '#ffffff', tint: '#ade5e6e8', rim: '#141b1c1e' },
+  dark: { frame: '#121214', symbol: '#ebeced', surface: '#222325', tint: '#c7121214', rim: '#12ffffff' },
 } as const;
 
 /** How long the page card takes to move when the chrome is hidden, shown or switched; CSS that moves with it uses --dur-3 and --ease-native. */
 export const SLIDE_MS = 240;
 
-export type ChromeMode = 'shown' | 'compact' | 'edge' | 'hidden';
+/** Whether the page leaves room for the chrome. Peeking is not a mode: the chrome then floats, and the page cannot change size. */
+export type ChromeMode = 'shown' | 'collapsed' | 'hidden';
 
 /** Where the page (the active tab or the settings page) sits in a window of this content size. */
 export function pageBounds(layout: TabLayout, width: number, height: number, mac: boolean, sidebar: number = METRICS.side, fullscreen = false, chromeMode: ChromeMode = 'shown'): Rect {
   if (chromeMode === 'hidden') return { x: 0, y: 0, width: Math.max(0, width), height: Math.max(0, height) };
-  if (chromeMode === 'compact') return { x: 0, y: METRICS.compactBar, width: Math.max(0, width), height: Math.max(0, height - METRICS.compactBar) };
-  if (chromeMode === 'edge') {
-    const edge = METRICS.fullscreenEdge;
-    return layout === 'side'
-      ? { x: edge, y: 0, width: Math.max(0, width - edge), height: Math.max(0, height) }
-      : { x: 0, y: edge, width: Math.max(0, width), height: Math.max(0, height - edge) };
+  if (chromeMode === 'collapsed') {
+    const { edge, gap, bar } = METRICS;
+    const box = fullscreen
+      ? layout === 'side' ? { left: edge, top: 0, right: 0, bottom: 0 } : { left: 0, top: edge, right: 0, bottom: 0 }
+      : { left: gap, top: bar, right: gap, bottom: gap };
+    return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.right), height: Math.max(0, height - box.top - box.bottom) };
   }
   const { strip, toolbar, gap, caption } = METRICS;
   // Side layout: the page is a rounded card beside the sidebar; on Windows/Linux it starts
   // below the caption-button band.
   const box = layout === 'side' ? { left: sidebarWidth(sidebar), top: mac || fullscreen ? gap : caption, inset: gap } : { left: gap, top: strip + toolbar, inset: gap };
   return { x: box.left, y: box.top, width: Math.max(0, width - box.left - box.inset), height: Math.max(0, height - box.top - box.inset) };
+}
+
+/** The hidden chrome while it peeks: where it stands when shown, over the page. */
+export function peekBounds(layout: TabLayout, width: number, height: number, sidebar: number): Rect {
+  return layout === 'side'
+    ? { x: 0, y: 0, width: Math.min(width, sidebarWidth(sidebar)), height }
+    : { x: 0, y: 0, width, height: Math.min(height, METRICS.strip + METRICS.toolbar) };
 }
 
 /** Windows/Linux caption-button band during setup; it sits inside the page's own 52px band. */

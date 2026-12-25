@@ -51,6 +51,8 @@ export interface BrowserOptions {
   systemTimezone: string;
   tabLayout: TabLayout;
   saveTabLayout: (layout: TabLayout) => void;
+  chromeCollapsed: boolean;
+  saveChromeCollapsed: (collapsed: boolean) => void;
   sidebarWidth: number;
   saveSidebarWidth: (width: number) => void;
   locale: LocalePreference;
@@ -82,6 +84,7 @@ export class Browser extends EventEmitter {
   private showTime: boolean;
   private clock24Hour: boolean;
   private tabLayout: TabLayout;
+  private chromeCollapsed: boolean;
   private sidebarWidth: number;
   private localePreference: LocalePreference;
   private readonly seenUpdateTags: Set<string>;
@@ -105,6 +108,7 @@ export class Browser extends EventEmitter {
     this.showTime = o.showTime;
     this.clock24Hour = o.clock24Hour;
     this.tabLayout = o.tabLayout;
+    this.chromeCollapsed = o.chromeCollapsed;
     this.sidebarWidth = sidebarWidth(o.sidebarWidth);
     this.localePreference = o.locale;
     this.seenUpdateTags = new Set(o.seenUpdateTags);
@@ -115,7 +119,7 @@ export class Browser extends EventEmitter {
     });
     this.navigator = new Navigator(o.canBrowse, (wc, url) => {
       this.setNotice(() => t('navigationNotice', { host: new URL(url).host }));
-      this.windows.find((w) => w.hasTab(wc))?.surfaces.open('status');
+      this.windows.find((w) => w.hasTab(wc))?.openAnchored('status');
     });
     this.commands = bindCommands(() => this.newWindow().focusAddress());
     this.host = {
@@ -126,6 +130,8 @@ export class Browser extends EventEmitter {
       tabLayout: () => this.tabLayout,
       setTabLayout: (layout) => this.setTabLayout(layout),
       sidebarWidth: () => this.sidebarWidth,
+      chromeCollapsed: () => this.chromeCollapsed,
+      saveChromeCollapsed: (collapsed) => { this.chromeCollapsed = collapsed; o.saveChromeCollapsed(collapsed); },
       refreshProfiles: o.refreshProfiles,
       shared: () => ({
         shortcuts: o.shortcuts().map(item => ({ ...item, favicon: o.favicons.getForShortcut(item.url) })),
@@ -428,8 +434,9 @@ export class Browser extends EventEmitter {
     this.broadcast();
   }
 
-  setSidebarWidth(value: number): void {
+  setSidebarWidth(value: number, commit = true): void {
     this.sidebarWidth = sidebarWidth(value);
+    if (!commit) { for (const w of this.windows) w.layout({ visibleOnly: true }); return; }
     this.o.saveSidebarWidth(this.sidebarWidth);
     for (const w of this.windows) w.layout();
     this.broadcast();
@@ -452,7 +459,7 @@ export class Browser extends EventEmitter {
   setTabLayout(layout: TabLayout): void {
     this.tabLayout = layout;
     this.o.saveTabLayout(layout);
-    for (const w of this.windows) w.layout();
+    for (const w of this.windows) w.layout({ slide: true });
     this.broadcast();
   }
 

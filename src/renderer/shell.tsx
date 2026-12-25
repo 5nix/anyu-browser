@@ -3,7 +3,7 @@ import { render } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Rect, ShellState, SurfaceName, TabState } from '../shared/ipc.ts';
 import { formatTime, setLocale, t } from '../shared/i18n/index.ts';
-import { LIGHTS_WIDTH, METRICS } from '../shared/layout.ts';
+import { COLLAPSE_SIDEBAR, LIGHTS_WIDTH, METRICS, SLIDE_MS, sidebarWidth } from '../shared/layout.ts';
 import { canBookmarkTab } from '../shared/url.ts';
 import { cave } from './bridge.ts';
 import { STATUS_TITLE, status } from './gate.ts';
@@ -13,20 +13,33 @@ import { addressSecurity } from './address-display.ts';
 import { completion } from './address-completion.ts';
 import { useMinute } from './clock.ts';
 import { Avatar } from './avatar.tsx';
+import { internalPage } from './internal-pages.ts';
 
-for (const [name, px] of Object.entries({ strip: METRICS.strip, 'compact-bar': METRICS.compactBar, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
+for (const [name, px] of Object.entries({ strip: METRICS.strip, bar: METRICS.bar, edge: METRICS.edge, tab: METRICS.tab, toolbar: METRICS.toolbar, button: METRICS.button, caption: METRICS.caption, 'side-top': METRICS.sideTop, side: METRICS.side, gap: METRICS.gap, lights: LIGHTS_WIDTH }))
   document.documentElement.style.setProperty(`--${name}`, `${px}px`);
 
 const STATUS_MARK: Record<string, string | undefined> = { open: 'check', closed: 'x', paused: 'pause' };
+/** Marks the parts of the address that do not fit, so that only those fade out at the cut. */
+function fitAddress() {
+  for (const id of ['address-sub', 'address-rest']) {
+    const el = document.getElementById(id);
+    el?.classList.toggle('cut', el.scrollWidth > el.clientWidth || (el.firstElementChild?.getBoundingClientRect().width ?? 0) > el.clientWidth + .5);
+  }
+}
+
 let reported = '';
 function reportAnchors() {
   const anchors: Partial<Record<SurfaceName, Rect>> = {};
-  const { classList } = document.body;
-  const selector = classList.contains('chrome-compact') ? '#compact-bar [data-anchor]' : '[data-anchor]';
-  const visible = classList.contains('chrome-edge') ? [] : document.querySelectorAll<HTMLElement>(selector);
+  const { classList } = document.body, peek = classList.contains('peek');
+  // While the chrome is hidden only the title band's buttons are there, and in fullscreen none.
+  const band = document.getElementById('band'), hidden = classList.contains('collapsed') && !peek;
+  const visible = hidden ? band?.querySelectorAll<HTMLElement>('[data-anchor]') ?? [] : [...document.querySelectorAll<HTMLElement>('[data-anchor]')].filter((el) => !band?.contains(el));
+  // A peeking chrome may still be on its way in; its cards belong where it will come to rest.
+  const nav = document.getElementById('nav'), sliding = peek && nav ? nav.getBoundingClientRect() : null;
+  const dx = sliding ? sliding.x - nav!.offsetLeft : 0, dy = sliding ? sliding.y - nav!.offsetTop : 0;
   for (const el of visible) {
     const r = el.getBoundingClientRect();
-    anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+    if (r.width && r.height) anchors[el.dataset.anchor as SurfaceName] = { x: Math.round(r.x - dx), y: Math.round(r.y - dy), width: Math.round(r.width), height: Math.round(r.height) };
   }
   const report = JSON.stringify(anchors);
   if (report === reported) return;
@@ -280,7 +293,7 @@ function Tabs({ state }: { state: ShellState }) {
     el.addEventListener('scroll', sync);
     sync();
     return () => { observer.disconnect(); el.removeEventListener('scroll', sync); el.removeEventListener('wheel', wheel); };
-  });
+  }, [state.tabLayout, state.tabs.map((tab) => `${tab.id}${tab.pinned}`).join()]);
   const ordered = usePendingOrder
     ? pending.order.map(tab => state.tabs.find(current => current.id === tab.id)!)
     : state.tabs;
@@ -302,8 +315,19 @@ function Tabs({ state }: { state: ShellState }) {
     next.splice(Math.min(index, next.length), 0, item);
   }
   list.current = next;
+  // One stop for Tab; the arrows go through the tabs without loading them, as reading a list should.
+  const keys = (e: KeyboardEvent) => {
+    const tabs = [...e.currentTarget instanceof HTMLElement ? e.currentTarget.querySelectorAll<HTMLElement>('.tab:not(.leaving)') : []];
+    const at = tabs.indexOf(e.target as HTMLElement);
+    if (at < 0 || e.metaKey || e.ctrlKey || e.altKey) return;
+    const [back, on] = state.tabLayout === 'top' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
+    const to = e.key === back ? at - 1 : e.key === on ? at + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+    if (e.key === 'Delete') { e.preventDefault(); tabs[at + 1 < tabs.length ? at + 1 : at - 1]?.focus(); void cave.closeTab(Number(tabs[at].dataset.tabId)); }
+    else if (tabs[to]) { e.preventDefault(); tabs[to].focus(); tabs[to].scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  };
+  const lastPinned = ordered.filter((tab) => tab.pinned).at(-1)?.id;
   return <div id="tabs" onContextMenu={e => { if ((e.target as HTMLElement).closest('.tab, button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-    <div id="tablist" ref={tablist} role="tablist" class={settle ? 'settling' : draggingId !== null ? 'reordering' : ''}
+    <div id="tablist" ref={tablist} role="tablist" aria-label={t('tabs')} aria-orientation={state.tabLayout === 'top' ? 'horizontal' : 'vertical'} onKeyDown={keys} class={settle ? 'settling' : draggingId !== null ? 'reordering' : ''}
       onPointerDown={startDrag} onPointerMove={moveDrag}
       onPointerUp={e => {
         if (drag.current?.pointer !== e.pointerId) return;
@@ -315,7 +339,7 @@ function Tabs({ state }: { state: ShellState }) {
       onLostPointerCapture={e => { if (drag.current?.pointer === e.pointerId) finish(false); }}
       onClickCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}
       onContextMenuCapture={e => { if (suppressClick.current) { e.preventDefault(); e.stopPropagation(); } }}>
-      {next.map(({ tab, leaving }) => <Tab key={tab.id} tab={tab} active={tab.id === state.active} leaving={leaving}
+      {next.map(({ tab, leaving }) => <Tab key={tab.id} tab={tab} active={tab.id === state.active} lastPinned={tab.id === lastPinned && ordered.length > 1} leaving={leaving}
         dragging={tab.id === draggingId} settling={tab.id === settle?.drag.id} canScroll={() => !drag.current && !settle}
         remove={() => {
           list.current = list.current.filter((item) => item.tab.id !== tab.id);
@@ -325,21 +349,53 @@ function Tabs({ state }: { state: ShellState }) {
     <button id="new-tab" class="icon-btn" title={t('newTabTooltip')} onClick={() => cave.run('tab.new')}><Icon name="plus" /><span class="label">{t('newTab')}</span></button>
   </div>;
 }
-function Tab({ tab, active, leaving, dragging, settling, canScroll, remove }: { tab: TabState; active: boolean; leaving: boolean; dragging: boolean; settling: boolean; canScroll: () => boolean; remove: () => void }) {
+function Tab({ tab, active, lastPinned, leaving, dragging, settling, canScroll, remove }: { tab: TabState; active: boolean; lastPinned: boolean; leaving: boolean; dragging: boolean; settling: boolean; canScroll: () => boolean; remove: () => void }) {
   const [entering, setEntering] = useState(true);
-  return <div data-tab-id={tab.id} class={`tab${tab.pinned ? ' pinned' : ''}${entering ? ' entering' : ''}${active ? ' active' : ''}${leaving ? ' leaving' : ''}${dragging ? ' dragging' : ''}${settling ? ' settling' : ''}`} role="tab" tabIndex={0} aria-selected={active} title={tab.title}
+  return <div data-tab-id={tab.id} class={`tab${tab.pinned ? ' pinned' : ''}${lastPinned ? ' last-pinned' : ''}${entering ? ' entering' : ''}${active ? ' active' : ''}${leaving ? ' leaving' : ''}${dragging ? ' dragging' : ''}${settling ? ' settling' : ''}`} role="tab" tabIndex={active ? 0 : -1} aria-selected={active} title={tab.title} aria-label={[tab.title, tab.pinned && t('tab_pinned'), tab.muted && t('tab_muted')].filter(Boolean).join(', ')}
     onContextMenu={(e) => { e.preventDefault(); if (!leaving) void cave.openTabMenu(tab.id, { x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}
     onKeyDown={(e) => { if (!leaving && (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) { e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const x = Math.max(0, r.x), y = Math.max(0, r.y); void cave.openTabMenu(tab.id, { x, y, width: Math.max(0, Math.min(innerWidth, r.right) - x), height: Math.max(0, Math.min(innerHeight, r.bottom) - y) }); }
       else if (!leaving && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cave.activate(tab.id); } }}
     onAnimationEnd={(e) => { if (e.target !== e.currentTarget) return; if (leaving) remove(); else { setEntering(false); if (active && canScroll()) e.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } }}
     onClick={() => cave.activate(tab.id)} onAuxClick={(e) => { if (e.button === 1) cave.closeTab(tab.id); }}>
-    <span class="fav">{tab.kind === 'web' && tab.loading ? <Icon name="loader-circle" className="spin" /> : tab.kind === 'web' && tab.favicon ? <img src={tab.favicon} alt="" /> : <Icon name={tab.kind === 'settings' ? 'settings' : tab.kind === 'history' ? 'history' : tab.kind === 'bookmarks' ? 'bookmark' : 'globe'} />}</span>
-    <span class="title">{tab.title}</span>{(tab.audible || tab.muted) && <button class="audio" title={t(tab.muted ? 'tab_unmute' : 'tab_mute')} aria-label={t(tab.muted ? 'tab_unmute' : 'tab_mute')} onClick={(e) => { e.stopPropagation(); void cave.setTabMuted(tab.id, !tab.muted); }}><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></button>}<button class="close" title={t('command_tab_close')} onClick={(e) => { e.stopPropagation(); cave.closeTab(tab.id); }}><Icon name="x" /></button>
+    <span class="fav">{tab.kind === 'web' && tab.favicon ? <img src={tab.favicon} alt="" /> : <Icon name={internalPage(tab.kind)?.icon ?? 'globe'} />}{tab.kind === 'web' && tab.loading && <Icon name="loader-circle" className="spin" />}</span>
+    <span class="title">{tab.title}</span>{(tab.audible || tab.muted) && <button class="audio" tabIndex={-1} title={t(tab.muted ? 'tab_unmute' : 'tab_mute')} aria-label={t(tab.muted ? 'tab_unmute' : 'tab_mute')} onClick={(e) => { e.stopPropagation(); void cave.setTabMuted(tab.id, !tab.muted); }}><Icon name={tab.muted ? 'volume-x' : 'volume-2'} /></button>}{tab.pinned && <button class="unpin" tabIndex={-1} title={t('tab_unpin')} aria-label={t('tab_unpin')} onClick={(e) => { e.stopPropagation(); void cave.pinTab(tab.id, false); }}><Icon name="pin" /></button>}<button class="close" tabIndex={-1} title={t('command_tab_close')} aria-label={t('command_tab_close')} onClick={(e) => { e.stopPropagation(); cave.closeTab(tab.id); }}><Icon name="x" /></button>
   </div>;
+}
+/** The sidebar's edge. The drag follows the pointer exactly and is saved once, at its end; let go far to the left it hides the sidebar. */
+function SideResize({ width, preview }: { width: number; preview: (width: number | null) => void }) {
+  const drag = useRef<{ offset: number; x: number; frame: number } | null>(null);
+  const end = (e: PointerEvent, commit: boolean) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    cancelAnimationFrame(d.frame);
+    document.body.classList.remove('letting-go');
+    const to = e.clientX - d.offset, hide = commit && to < COLLAPSE_SIDEBAR;
+    void Promise.resolve(cave.setSidebarWidth(!commit || hide ? width : to, true)).then(() => preview(null));
+    if (hide && !document.body.classList.contains('collapsed')) void cave.run('window.hideChrome');
+  };
+  return <div id="side-resize"
+    onPointerDown={e => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { offset: e.clientX - width, x: e.clientX, frame: 0 }; }}
+    onPointerMove={e => {
+      const d = drag.current;
+      if (!d) return;
+      d.x = e.clientX;
+      d.frame ||= requestAnimationFrame(() => {
+        d.frame = 0;
+        const to = d.x - d.offset;
+        document.body.classList.toggle('letting-go', to < COLLAPSE_SIDEBAR);
+        preview(to);
+        void cave.setSidebarWidth(to, false);
+      });
+    }}
+    onPointerUp={e => end(e, true)} onPointerCancel={e => end(e, false)}
+    onDblClick={() => cave.setSidebarWidth(METRICS.side, true)} />;
 }
 function App() {
   const [state, setState] = useState<ShellState | null>(null);
   const previous = useRef<ShellState | null>(null);
+  const slide = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
   const address = useRef<HTMLInputElement>(null);
   const findBox = useRef<HTMLDivElement>(null);
   const findInput = useRef<HTMLInputElement>(null);
@@ -375,8 +431,19 @@ function App() {
       if (!editing.current && s.focus === 'page' && previous.current?.focus !== 'page') (document.activeElement as HTMLElement | null)?.blur();
       if (addressMenuOpen.current && previous.current?.surface?.name === 'contextMenu' && s.surface?.name !== 'contextMenu' && s.focus !== 'chrome') { addressMenuOpen.current = false; editing.current = false; }
       document.body.classList.toggle('fullscreen', s.fullscreen);
-      document.body.classList.toggle('chrome-edge', s.fullscreen && s.chromeHidden && !s.chromeRevealed);
-      document.body.classList.toggle('chrome-compact', !s.fullscreen && s.chromeHidden && !s.chromeRevealed);
+      const body = document.body.classList, before = previous.current;
+      const collapsed = s.chromeHidden && s.setup.step === 'normal';
+      if (before && collapsed !== body.contains('collapsed') && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        // The page is sliding over the chrome: what it has not covered yet fades in place.
+        body.toggle('going', collapsed && !before.peek);
+        clearTimeout(slide.current);
+        slide.current = setTimeout(() => body.remove('going'), SLIDE_MS);
+      }
+      body.toggle('collapsed', collapsed);
+      body.toggle('peek', s.peek);
+      document.body.dataset.gate = status(s.gate);
+      body.toggle('inactive', !s.windowFocused);
+      if (s.material) document.body.dataset.material = ''; else delete document.body.dataset.material;
       previous.current = s;
       setState(s);
     };
@@ -397,20 +464,26 @@ function App() {
     void cave.getState().then(receive);
     const pointer = (e: PointerEvent) => { if (editing.current && !(e.target as Element).closest('#address-form')) address.current?.blur(); };
     document.addEventListener('pointerdown', pointer, true);
-    const observer = new ResizeObserver(reportAnchors); observer.observe(document.body);
+    const observer = new ResizeObserver(() => { fitAddress(); reportAnchors(); }); observer.observe(document.body); observer.observe(document.getElementById('address-form')!);
     addEventListener('resize', reportAnchors);
     return () => { document.removeEventListener('pointerdown', pointer, true); observer.disconnect(); removeEventListener('resize', reportAnchors); };
   }, []);
   const now = useMinute();
   const active = state?.tabs.find((t) => t.id === state.active);
+  const internal = internalPage(active?.kind);
+  // The star answers the act of adding a bookmark, not the arrival at a page that has one.
+  const starred = useRef({ url: '', bookmarked: false });
+  const added = !!state && starred.current.url === active?.url && !starred.current.bookmarked && state.bookmarked;
+  useLayoutEffect(() => { starred.current = { url: active?.url ?? '', bookmarked: !!state?.bookmarked }; }, [active?.url, state?.bookmarked]);
   useLayoutEffect(() => {
     if (!state) return;
-    document.documentElement.style.setProperty('--side', `${state.sidebarWidth}px`);
+    document.documentElement.style.setProperty('--side', `${sidebarWidth(dragWidth ?? state.sidebarWidth)}px`);
     document.body.classList.toggle('top', state.tabLayout === 'top');
     document.body.classList.toggle('side', state.tabLayout === 'side');
     document.body.classList.toggle('covered', !!state.surface);
     document.documentElement.style.setProperty('--traffic-light-x', `${state.trafficLightPosition?.x ?? 0}px`);
-    if (!editing.current && address.current) address.current.value = active?.kind === 'settings' ? '' : addressDisplay(active?.url ?? '').full;
+    if (!editing.current && address.current) address.current.value = internal ? '' : addressDisplay(active?.url ?? '').full;
+    fitAddress();
     reportAnchors();
   });
   const stepFind = (forward: boolean) => {
@@ -420,28 +493,33 @@ function App() {
   };
   const value = active?.url ?? '';
   const display = addressDisplay(value);
-  const settings = active?.kind === 'settings';
-  const compact = !!state && !state.fullscreen && state.chromeHidden && !state.chromeRevealed;
-  const compactTitle = settings ? t('caveSettings') : active?.title || display.domain || t('newTab');
+  const collapsed = !!state && state.chromeHidden;
+  const bandTitle = active?.title || display.domain || t('newTab');
+  const toggleLabel = t(state?.tabLayout === 'side' ? collapsed ? 'chrome_keep_side' : 'chrome_hide_side' : collapsed ? 'command_window_showChrome' : 'command_window_hideChrome');
   const security = addressSecurity(active);
   const indicator = { https: ['globe', 'addressHttps'], http: ['triangle-alert', 'addressInsecure'], exception: ['shield-alert', 'addressException'], internal: ['settings', 'addressInternal'], unknown: ['info', 'addressUnknown'] } as const;
   const [indicatorIcon, indicatorLabel] = indicator[security];
   const st = state && status(state.gate);
   const unchecked = st === 'closed' && !['checkFailed', 'mismatch'].includes(gateReason(state!.gate));
   const label = state && st ? [state.currentProfile.name, STATUS_TITLE[st], state.gate.egress?.node].filter(Boolean).join(' · ') : undefined;
+  const statusButton = (id: string) => <button id={id} class={`icon-btn status${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} aria-expanded={state?.surface?.name === 'status'} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
+    <span class="status-mark"><Avatar name={state?.currentProfile.name ?? ''} accent={state?.currentProfile.accent} /><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></span>
+    {id === 'status' && state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
+  </button>;
   const running = state?.downloads.filter((d) => d.state === 'progressing').length ?? 0;
   return <>
-    <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" />
+    <div id="drag-bar" class="drag" /><div id="drag-side" class="drag" /><div id="sheet" />{collapsed && <div id="handle" aria-hidden="true" />}
     {cave.platform === 'win32' && state?.tabLayout === 'side' && !state.fullscreen && <div id="app-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3.5C9.3 8 7.5 10.8 3.6 10.6C2.5 10.5 2.4 11.9 3.5 12C7 12.4 9.8 10.5 12 8.8C14.2 10.5 17 12.4 20.5 12C21.6 11.9 21.5 10.5 20.4 10.6C16.5 10.8 14.7 8 12 3.5Z" /><circle cx="12" cy="16" r="2.2" /></svg></div>}
-    {state?.tabLayout === 'side' && <div id="side-resize" onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) void cave.setSidebarWidth(e.clientX); }} onDblClick={() => cave.setSidebarWidth(METRICS.side)} />}
+    {state?.tabLayout === 'side' && <SideResize width={state.sidebarWidth} preview={setDragWidth} />}
     <nav id="nav">
+      {state?.tabLayout === 'side' && <button id="chrome-toggle" class="icon-btn" title={toggleLabel} aria-label={toggleLabel} aria-expanded={!collapsed} onClick={() => cave.run('window.hideChrome')}><Icon name="panel-left" /></button>}
       <button id="back" class="icon-btn" title={t('command_page_back')} disabled={!active?.canBack} onClick={() => cave.run('page.back')}><Icon name="arrow-left" /></button>
       <button id="forward" class="icon-btn" title={t('command_page_forward')} disabled={!active?.canForward} onClick={() => cave.run('page.forward')}><Icon name="arrow-right" /></button>
       <button id="reload" class="icon-btn" title={active?.loading ? t('stop') : t('command_page_reload')} disabled={active?.kind !== 'web'} onClick={() => cave.run(active?.loading ? 'page.stop' : 'page.reload')}><Icon name={active?.loading ? 'x' : 'rotate-cw'} /></button>
     </nav>
     <form id="address-form" data-anchor="suggestions" onSubmit={(e) => { e.preventDefault(); if (composing.current) return; if (!session.current) { const input = address.current!.value; editing.current = false; if (input.trim()) void cave.navigate(input); else void cave.focusPage(); address.current!.blur(); return; } const token = session.current; session.current = null; editing.current = false; if (selected.current >= 0 && results.current[selected.current]) void cave.chooseAddress(token, sequence.current, results.current[selected.current].id); else void cave.submitAddress(token, address.current!.value); address.current!.blur(); }}>
-      <button type="button" id="site-icon" data-anchor="siteInfo" aria-label={t('siteInfo_title')} title={t(indicatorLabel)} aria-expanded={state?.surface?.name === 'siteInfo'} onClick={() => cave.toggleSurface('siteInfo')}>{!editing.current && active?.kind === 'web' && !active.loading && active.favicon ? <img src={active.favicon} alt="" /> : <Icon name={indicatorIcon} />}</button>
-      <input ref={address} id="address" spellcheck={false} autocomplete="off" placeholder={t('addressPlaceholder')} class={!editing.current && (settings || value) ? 'viewing' : ''}
+      <button type="button" id="site-icon" data-anchor="siteInfo" aria-label={t('siteInfo_title')} title={internal?.title() ?? t(indicatorLabel)} aria-expanded={state?.surface?.name === 'siteInfo'} onClick={() => cave.toggleSurface('siteInfo')}>{!editing.current && active?.kind === 'web' && !active.loading && active.favicon ? <img src={active.favicon} alt="" /> : <Icon name={internal?.icon ?? indicatorIcon} />}</button>
+      <input ref={address} id="address" spellcheck={false} autocomplete="off" placeholder={t('addressPlaceholder')} class={!editing.current && (internal || value) ? 'viewing' : ''}
         role="combobox" aria-expanded={state?.surface?.name === 'suggestions'} aria-autocomplete="list"
         onContextMenu={e => { e.preventDefault(); addressMenuOpen.current = true; void cave.openAddressMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}
         onFocus={() => { const returningFromMenu = addressMenuOpen.current; addressMenuOpen.current = false; editing.current = true; refreshAddress(n => n + 1); if (!returningFromMenu) address.current?.select(); const el = address.current; void cave.beginAddress().then(start => { if (!editing.current || address.current !== el) { void cave.cancelAddress(start.session, 'none'); return; } session.current = start.session; sequence.current = 0; results.current = []; selected.current = -1; if (el && el.value !== start.initial) void query(el.value); }); }}
@@ -460,13 +538,13 @@ function App() {
             if (session.current) void cave.selectAddress(session.current, sequence.current, selected.current);
           } else if (e.key === 'Escape') {
             e.preventDefault();
-            e.currentTarget.value = active?.kind === 'settings' ? '' : addressDisplay(active?.url ?? '').full; const token = session.current; session.current = null; editing.current = false; if (token) void cave.cancelAddress(token, 'page'); else void cave.focusPage(); e.currentTarget.blur();
+            e.currentTarget.value = internal ? '' : addressDisplay(active?.url ?? '').full; const token = session.current; session.current = null; editing.current = false; if (token) void cave.cancelAddress(token, 'page'); else void cave.focusPage(); e.currentTarget.blur();
           }
         }} />
       <span aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)">{selected.current >= 0 ? results.current[selected.current]?.title : ''}</span>
-      <span id="address-view" aria-hidden="true">{!settings && display.sub && <span id="address-sub"><span class="address-sub-inner">{display.sub}</span></span>}<b id="address-domain">{settings ? t('caveSettings') : display.domain}</b><span id="address-rest">{display.rest}</span></span>
+      <span id="address-view" aria-hidden="true">{!internal && display.sub && <span id="address-sub"><span class="address-sub-inner">{display.sub}</span></span>}<b id="address-domain">{internal ? internal.title() : display.domain}</b><span id="address-rest">{display.rest}</span></span>
       {state && state.zoom !== 100 && <button id="zoom-reset" type="button" title={t('zoomReset', { percent: state.zoom })} aria-label={t('zoomReset', { percent: state.zoom })} onClick={() => cave.run('zoom.reset')}>{state.zoom}%</button>}
-      {canBookmarkTab(active) && <button id="bookmark" type="button" class={`icon-btn${state?.bookmarked ? ' bookmarked' : ''}`} title={t('command_bookmark_toggle')} aria-label={t('command_bookmark_toggle')} data-anchor="bookmarkEdit" onClick={() => cave.run('bookmark.toggle')}><Icon name="star" /></button>}
+      {canBookmarkTab(active) && <button id="bookmark" type="button" class={`icon-btn${state?.bookmarked ? ' bookmarked' : ''}${added ? ' added' : ''}`} title={t('command_bookmark_toggle')} aria-label={t('command_bookmark_toggle')} data-anchor="bookmarkEdit" onClick={() => cave.run('bookmark.toggle')}><Icon name="star" /></button>}
       {(state?.addressTooLong || state?.zoomError) && <span id="zoom-error" role="status">{t(state.addressTooLong ? 'addressTooLong' : 'zoomSaveFailed')}</span>}
     </form>
     <div id="find" ref={findBox} hidden onKeyDown={e => { if (e.key === 'Escape') void cave.closeFind(); }}><input id="find-input" ref={findInput} placeholder={t('findPlaceholder')} spellcheck={false}
@@ -476,20 +554,15 @@ function App() {
       <button id="find-next" class="icon-btn" title={t('findNext')} aria-label={t('findNext')} disabled={!findText} onClick={() => stepFind(true)}><Icon name="chevron-down" /></button>
       <button id="find-close" class="icon-btn" title={t('closeFind')} onClick={() => cave.closeFind()}><Icon name="x" /></button></div>
     <div id="tools">
-      <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
-      <button id="status" class={`icon-btn${st ? ` ${st}` : ''}${unchecked ? ' unchecked' : ''}${state?.surface?.name === 'status' ? ' on' : ''}`} title={label} aria-label={label} data-anchor="status" onClick={() => cave.toggleSurface('status')}>
-        <Avatar name={state?.currentProfile.name ?? ''} accent={state?.currentProfile.accent}><span class="dot">{st && STATUS_MARK[st] && !unchecked && <Icon name={STATUS_MARK[st]} />}</span></Avatar>
-        {state?.showTime && <span class="status-time">{formatTime(now, state.timezone || undefined, state.clock24Hour)}</span>}
-      </button>
-      <button id="menu-button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
+      <button id="downloads" class="icon-btn" title={t('downloads')} aria-label={t('downloads')} aria-expanded={state?.surface?.name === 'downloads'} data-anchor="downloads" hidden={!state?.downloads.length} onClick={() => cave.toggleSurface('downloads')}><Icon name="download" /><span id="download-count">{running || ''}</span></button>
+      {statusButton('status')}
+      <button id="menu-button" class="icon-btn" title={t('menu')} aria-label={t('menu')} aria-haspopup="menu" aria-expanded={state?.surface?.name === 'menu'} data-anchor="menu" data-update-unseen={state?.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
     </div>
     {state && <Tabs state={state} />}
-    {compact && <div id="compact-bar" class="drag" onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
-      <span id="compact-title">{compactTitle}</span>
-      <div id="compact-actions">
-        <button id="compact-show-chrome" type="button" class="icon-btn" title={t('command_window_showChrome')} aria-label={t('command_window_showChrome')} onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>
-        <button id="compact-menu-button" type="button" class="icon-btn" title={t('menu')} aria-label={t('menu')} data-anchor="menu" data-update-unseen={state.updateMenuUnseen ? '' : undefined} onClick={() => cave.toggleSurface('menu')}><Icon name="ellipsis" /></button>
-      </div>
+    {state && collapsed && !state.fullscreen && <div id="band" class="drag" inert={state.peek} onContextMenu={e => { if ((e.target as HTMLElement).closest('button')) return; e.preventDefault(); void cave.openTabStripMenu({ x: e.clientX, y: e.clientY, width: 0, height: 0 }); }}>
+      <button id="band-toggle" type="button" class="icon-btn" title={toggleLabel} aria-label={toggleLabel} aria-expanded={false} onPointerEnter={() => cave.peekChrome(true)} onPointerLeave={() => cave.peekChrome(false)} onClick={() => cave.run('window.hideChrome')}><Icon name={state.tabLayout === 'side' ? 'panel-left' : 'panel-top'} /></button>
+      {statusButton('band-status')}
+      <span id="band-title">{bandTitle}</span>
     </div>}
   </>;
 }
